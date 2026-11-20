@@ -259,6 +259,7 @@ func TestVersionGateAndFixedErrorMessages(t *testing.T) {
 	}{
 		"streaming":       {`{"jsonrpc":"2.0","id":"s","method":"SendStreamingMessage","params":{}}`, -32004, ""},
 		"resubscribe":     {`{"jsonrpc":"2.0","id":"s","method":"SubscribeToTask","params":{"id":"x"}}`, -32004, ""},
+		"extended card":   {`{"jsonrpc":"2.0","id":"s","method":"GetExtendedAgentCard","params":{}}`, -32004, ""},
 		"parse error":     {`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{zzz}`, -32700, "zzz"},
 		"unknown method":  {`{"jsonrpc":"2.0","id":1,"method":"DropTables","params":{}}`, -32601, "DropTables"},
 		"unknown task":    {`{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"task-probe-4242"}}`, -32001, "4242"},
@@ -523,5 +524,18 @@ func TestStoreFailuresFailTheTask(t *testing.T) {
 				t.Fatalf("state %s reason %q text %q", state(task), reason(task), statusText(task))
 			}
 		})
+	}
+}
+
+// Until PR 9 every caller is anonymous: tasks belong to one shared owner, so ListTasks answers as
+// comms-agent does with authorization off, instead of the SDK's unauthenticated error.
+func TestListTasksServesAnonymousCallers(t *testing.T) {
+	a := start(t, nil, false)
+	created := a.sendRaw(t, card.SkillPropose, string(fixture(t, "propose-ticket-input.v1", "r2n-signalling-fault")))
+	out := a.rpc(t, `{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":{}}`, withV1)
+	result, _ := out["result"].(map[string]any)
+	tasks, _ := result["tasks"].([]any)
+	if len(tasks) != 1 || tasks[0].(map[string]any)["id"] != created["id"] {
+		t.Fatalf("%s", mustJSON(out))
 	}
 }

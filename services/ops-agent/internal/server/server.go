@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/health"
@@ -27,7 +28,13 @@ const MaxRequestBytes = 256 << 10
 
 // New mounts the signed card, its JWKS, the liveness probe and the JSON-RPC endpoint at "/".
 func New(signed card.Signed, executor a2asrv.AgentExecutor, logger *slog.Logger) http.Handler {
-	handler := a2asrv.NewHandler(executor,
+	// TODO(PR 9): callers are anonymous until Keycloak client credentials arrive, so every task has
+	// one shared owner (comms-agent runs with authorization off for the same reason); without an
+	// owner the SDK's store refuses ListTasks as unauthenticated.
+	tasks := taskstore.NewInMemory(&taskstore.InMemoryStoreConfig{
+		Authenticator: func(context.Context) (string, error) { return "anonymous", nil },
+	})
+	handler := a2asrv.NewHandler(executor, a2asrv.WithTaskStore(tasks),
 		a2asrv.WithCallInterceptors(a2asrv.NewErrorSanitizer()), a2asrv.WithLogger(logger))
 	mux := http.NewServeMux()
 	mux.Handle("/.well-known/agent-card.json", only(http.MethodGet, static(signed.Card)))
@@ -91,11 +98,13 @@ var messages = map[int]string{
 	-32007: "Extended agent card not configured",
 	-32008: "Extension support required",
 	-32009: "This agent only supports A2A-Version 1.0; a missing header means 0.3",
+	-31401: "Unauthenticated",
+	-31403: "Unauthorized",
 }
 
 // gate checks a JSON-RPC request before the SDK reads it: application/json, at most maxBytes
 // (declared or streamed), exactly one A2A-Version 1.0 (header, or query parameter as the SDK
-// allows) and no streaming method, since the card offers none. The body read here is handed to
+// allows) and no method the card does not offer (streaming, extended card). The body read here is handed to
 // the skills through the context so they hash the bytes as received.
 func gate(next http.Handler, maxBytes int64) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,7 +142,9 @@ func gate(next http.Handler, maxBytes int64) http.Handler {
 		case len(versions) != 1 || !v1.MatchString(strings.TrimSpace(versions[0])):
 			rpcError(w, id, -32009)
 			return
-		case envelope.Method == "SendStreamingMessage" || envelope.Method == "SubscribeToTask":
+		// The card declares neither streaming nor an extended card.
+		case envelope.Method == "SendStreamingMessage" || envelope.Method == "SubscribeToTask" ||
+			envelope.Method == "GetExtendedAgentCard":
 			rpcError(w, id, -32004)
 			return
 		}
