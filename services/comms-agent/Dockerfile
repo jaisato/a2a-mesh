@@ -25,7 +25,7 @@ COPY --from=build /app/ /app/
 USER 10001:10001
 # Container-aware heap, leaving room for metaspace, threads and the health check JVM; the root
 # filesystem can be read-only because the JVM and Tomcat only write to /tmp.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=65 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp" \
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp" \
     MESH_AGENT_PORT=8080
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=3 \

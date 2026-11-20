@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -25,6 +26,8 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 class NoticeServiceTest {
 
@@ -125,7 +128,8 @@ class NoticeServiceTest {
   }
 
   @Test
-  void fallsBackWhenTheLlmFails() throws Exception {
+  @ExtendWith(OutputCaptureExtension.class)
+  void fallsBackWhenTheLlmFailsAndLogsOnlyTheErrorClass(CapturedOutput output) throws Exception {
     ChatModel failing =
         prompt -> {
           throw new IllegalStateException("503 from the gateway");
@@ -137,6 +141,8 @@ class NoticeServiceTest {
             .getFirst();
 
     assertThat(drafted.fallbackReason()).isEqualTo("llm_error");
+    assertThat(output).contains("LLM call failed with java.lang.IllegalStateException");
+    assertThat(output).doesNotContain("503 from the gateway");
   }
 
   @Test

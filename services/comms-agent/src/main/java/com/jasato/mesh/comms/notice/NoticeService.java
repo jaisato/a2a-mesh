@@ -22,6 +22,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -38,6 +40,8 @@ public class NoticeService {
 
   /** The usage model and {@code generated_by.model} of template drafts. */
   public static final String TEMPLATE_MODEL = "template";
+
+  private static final Logger LOG = LoggerFactory.getLogger(NoticeService.class);
 
   private static final JsonMapper SNAKE =
       JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
@@ -108,6 +112,10 @@ public class NoticeService {
         reason = "timeout";
         break;
       } catch (ExecutionException e) {
+        // The class only: messages of LLM client errors can quote the prompt or the completion.
+        LOG.warn(
+            "LLM call failed with {}; drafting from the template",
+            e.getCause().getClass().getName());
         reason = "llm_error";
         break;
       } catch (InterruptedException e) {
