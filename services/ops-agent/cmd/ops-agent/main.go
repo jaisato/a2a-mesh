@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	addrEnv         = "OPS_AGENT_ADDR"
-	defaultAddr     = "127.0.0.1:18302"
-	shutdownTimeout = 10 * time.Second
+	addrEnv     = "OPS_AGENT_ADDR"
+	defaultAddr = "127.0.0.1:18302"
+	// Below Docker's default 10 s stop timeout, so the drain finishes before SIGKILL.
+	shutdownTimeout = 8 * time.Second
 )
 
 type config struct {
@@ -60,6 +61,8 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// After the first signal, restore default handling so a second one kills immediately.
+	context.AfterFunc(ctx, stop)
 	listener, err := net.Listen("tcp", cfg.addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.addr, err)
