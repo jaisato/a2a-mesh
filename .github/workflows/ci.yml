@@ -9,9 +9,10 @@ on:
 
 permissions: {}
 
+# PR runs cancel superseded ones; main runs never do, so every merge is validated against its parent.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -26,9 +27,12 @@ jobs:
       go: ${{ steps.filter.outputs.go }}
       deps: ${{ steps.filter.outputs.deps }}
     steps:
+      # Full history: on push, paths-filter diffs against `before`, which a depth-1 checkout lacks and
+      # cannot fetch without credentials in a private repository.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
@@ -57,12 +61,16 @@ jobs:
               - services/ops-agent/**
               - scripts/test-go.sh
               - scripts/check-go-coverage.py
+            # What `make audit` covers (Python lock and Go modules; Maven is covered by Dependabot alerts).
             deps:
               - uv.lock
-              - services/comms-agent/pom.xml
+              - pyproject.toml
               - services/ops-agent/go.mod
               - services/ops-agent/go.sum
               - docker/versions.env
+              - Makefile
+              - scripts/test-go.sh
+              - .github/workflows/ci.yml
 
   python:
     needs: changes
