@@ -10,9 +10,11 @@ COMPOSE := docker compose --env-file docker/versions.env $(if $(wildcard .env.lo
 	-f compose.yaml -f compose.local.yaml
 export MESH_UID := $(shell id -u)
 export MESH_GID := $(shell id -g)
-# One ES256 card signing key per agent (PR 8 adds ops-agent's) and the trust file that pins them.
-AGENT_KEYS := .local/keys/comms-agent.pem .local/keys/diagnosis-agent.pem
+# One ES256 card signing key per agent and the trust file that pins them, plus a TEST approver key
+# whose public JWKS ops-agent pins for open_ticket (PR 7 replaces it with the console's key).
+AGENT_KEYS := .local/keys/comms-agent.pem .local/keys/diagnosis-agent.pem .local/keys/ops-agent.pem
 TRUST_FILE := .local/keys/trust.json
+APPROVER_JWKS := .local/keys/approver-test.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
@@ -92,12 +94,16 @@ lint-compose:
 		-f compose.yaml -f compose.local.yaml -f compose.conformance.yaml config --quiet
 
 # Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten; then the trust
-# file pins each key's RFC 7638 thumbprint for the registry (no trust on first use).
-keys: $(AGENT_KEYS) $(TRUST_FILE)
+# file pins each key's RFC 7638 thumbprint for the registry (no trust on first use), and the test
+# approver's public JWKS is written for ops-agent.
+keys: $(AGENT_KEYS) $(TRUST_FILE) $(APPROVER_JWKS)
 
 $(TRUST_FILE): $(AGENT_KEYS)
 	@$(UV) python scripts/write-trust-file.py --out $@ \
 		$(foreach key,$(AGENT_KEYS),--key $(basename $(notdir $(key)))=$(key))
+
+$(APPROVER_JWKS): .local/keys/approver-test.pem
+	@$(UV) python scripts/write-jwks.py --key $< --out $@
 
 .local/keys/%.pem:
 	@mkdir -p -m 700 .local/keys
@@ -114,18 +120,21 @@ down:
 logs:
 	$(COMPOSE) logs --no-color --timestamps
 
-# Against `make up`: comms-agent's signed card and one draft_notice round trip, then the five
-# eval scenarios through diagnosis-agent, which delegates the drafts to the real comms-agent.
+# Against `make up`: comms-agent's signed card and one draft_notice round trip; ops-agent's signed
+# card, propose_ticket and an open_ticket sent twice (one ticket) with a test approval; then the
+# five eval scenarios through diagnosis-agent, which delegates the drafts to the real comms-agent.
 check:
 	$(UV) python scripts/check-comms.py
+	$(UV) python scripts/check-ops.py
 	$(UV) python scripts/check-diagnosis.py
 
-# The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent runs with
-# the TCK scenarios only while the TCK runs, then is recreated as `make up` left it.
+# The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent and
+# ops-agent run with the TCK scenarios only while the TCK runs, then are recreated as `make up`
+# left them. Both agents are always run; the target fails if either run fails.
 conformance:
-	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent
-	scripts/conformance.sh; status=$$?; \
-		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent; exit $$status
+	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent ops-agent
+	status=0; scripts/conformance.sh comms-agent || status=$$?; scripts/conformance.sh ops-agent || status=$$?; \
+		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent ops-agent; exit $$status
 
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.

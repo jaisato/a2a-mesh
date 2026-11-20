@@ -46,6 +46,36 @@ services:
       start_period: 60s
       retries: 3
 
+  ops-agent:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: services/ops-agent/Dockerfile
+      args:
+        GO_IMAGE: ${GO_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/ops-agent:local
+    mem_limit: 64m
+    environment:
+      # Unset means production, which refuses the in-memory ticket store and the TCK scenarios.
+      MESH_ENV: ${MESH_ENV:-production}
+      OPS_AGENT_ADDR: ":8080"
+      MESH_AGENT_PUBLIC_URL: http://ops-agent:8080
+      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/ops_agent_signing_key
+      MESH_APPROVAL_JWKS_FILE: /run/secrets/ops_approval_jwks
+      # Empty selects the in-memory store (local and test only). The Postgres store takes a URL
+      # here (postgres://user:password@host:5432/db); compose gets a database for ops once the
+      # stack's Postgres service exists (PR 6).
+      MESH_TICKET_DATABASE_URL: ${MESH_TICKET_DATABASE_URL:-}
+    secrets:
+      - ops_agent_signing_key
+      - ops_approval_jwks
+    healthcheck:
+      test: ["CMD", "/ops-agent", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
   # The Python image serves both of the next services; only the command differs.
   mesh-tools:
     <<: *hardened
@@ -106,6 +136,12 @@ secrets:
     file: .local/keys/comms-agent.pem
   diagnosis_agent_signing_key:
     file: .local/keys/diagnosis-agent.pem
+  ops_agent_signing_key:
+    file: .local/keys/ops-agent.pem
+  # Public JWKS of the TEST approver key of `make keys` (scripts/write-jwks.py); PR 7 replaces it
+  # with the console's signing key.
+  ops_approval_jwks:
+    file: .local/keys/approver-test.jwks.json
   # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).
   mesh_trust:
     file: .local/keys/trust.json
