@@ -235,6 +235,18 @@ class A2aServerTest {
   }
 
   @Test
+  void failsTheTaskWhenTheDiagnosisBelongsToAnotherIncident() throws Exception {
+    ObjectNode input =
+        (ObjectNode) fixture("draft-notice-input.v1/valid/r4-strike-es-web-no-budget.json");
+    ((ObjectNode) input.path("diagnosis")).put("incident_id", "rp-other");
+
+    JsonNode task = send(input);
+
+    assertThat(task.path("status").path("state").asString()).isEqualTo("TASK_STATE_FAILED");
+    assertThat(statusText(task)).contains("another incident");
+  }
+
+  @Test
   void failsTheTaskWhenTheMessageIsNotOneDataPart() throws Exception {
     JsonNode response =
         rpc(
