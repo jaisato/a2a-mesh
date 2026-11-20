@@ -2,6 +2,7 @@ package com.jasato.mesh.comms.notice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.time.Duration;
 import java.util.List;
@@ -18,12 +19,13 @@ class NoticeConfigTest {
 
   @Test
   void wiresTheFakeOrAnOpenAiCompatibleEndpoint() {
-    assertThat(config.chatModel(llm("fake", null, null, "fake"), NOTICE))
+    assertThat(config.chatModel(llm("fake", null, null, "fake"), NOTICE, "local"))
         .isInstanceOf(FakeChatModel.class);
     var openAi =
         config.chatModel(
             llm("openai", "https://inferagate.test.invalid/v1", "sk-test", "gemini-2.5-flash"),
-            NOTICE);
+            NOTICE,
+            "production");
     assertThat(openAi).isInstanceOf(OpenAiChatModel.class);
     assertThat(openAi.getOptions().getModel()).isEqualTo("gemini-2.5-flash");
   }
@@ -31,14 +33,30 @@ class NoticeConfigTest {
   @Test
   void refusesAnUnknownProviderOrAnIncompleteEndpoint() {
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> config.chatModel(llm("ollama", "u", "k", "m"), NOTICE));
+        .isThrownBy(() -> config.chatModel(llm("ollama", "u", "k", "m"), NOTICE, "test"));
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> config.chatModel(llm("openai", null, "k", "m"), NOTICE))
+        .isThrownBy(() -> config.chatModel(llm("openai", null, "k", "m"), NOTICE, "test"))
         .withMessageContaining("MESH_LLM_BASE_URL");
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> config.chatModel(llm("openai", "u", " ", "m"), NOTICE));
+        .isThrownBy(() -> config.chatModel(llm("openai", "u", " ", "m"), NOTICE, "test"));
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> config.chatModel(llm("openai", "u", "k", ""), NOTICE));
+        .isThrownBy(() -> config.chatModel(llm("openai", "u", "k", ""), NOTICE, "test"));
+  }
+
+  @Test
+  void refusesTheFakeAndTheTckScenariosOutsideLocalOrTest() {
+    for (String env : new String[] {"production", "staging", ""}) {
+      assertThatIllegalStateException()
+          .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
+          .withMessageContaining("MESH_LLM_PROVIDER=fake");
+      assertThatIllegalStateException()
+          .isThrownBy(() -> config.agentExecutor(null, null, true, env))
+          .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
+    }
+    assertThat(config.agentExecutor(null, null, false, "production"))
+        .isInstanceOf(DraftNoticeExecutor.class);
+    assertThat(config.agentExecutor(null, null, true, "local"))
+        .isInstanceOf(com.jasato.mesh.comms.a2a.ConformanceExecutor.class);
   }
 
   @Test

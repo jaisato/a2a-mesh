@@ -26,6 +26,8 @@ services:
     image: a2a-mesh/comms-agent:local
     mem_limit: 512m
     environment:
+      # Unset means production, which refuses the fake LLM; compose.local.yaml sets local.
+      MESH_ENV: ${MESH_ENV:-production}
       MESH_AGENT_PUBLIC_URL: http://comms-agent:8080
       MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/comms_agent_signing_key
       # The deterministic fake keeps the stack offline and free; set the four MESH_LLM_* values in

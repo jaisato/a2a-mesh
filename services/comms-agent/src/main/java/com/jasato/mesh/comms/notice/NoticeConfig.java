@@ -3,6 +3,7 @@ package com.jasato.mesh.comms.notice;
 import com.jasato.mesh.comms.AgentProperties;
 import com.jasato.mesh.comms.a2a.ConformanceExecutor;
 import com.jasato.mesh.comms.contracts.ContractValidator;
+import java.util.Set;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
@@ -16,9 +17,14 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class NoticeConfig {
 
+  /** Where test doubles may run; anything else (unset included) is treated as production. */
+  static final Set<String> NON_PRODUCTION = Set.of("local", "test");
+
   @Bean
-  ChatModel chatModel(LlmProperties llm, NoticeProperties notice) {
+  ChatModel chatModel(
+      LlmProperties llm, NoticeProperties notice, @Value("${mesh.env:production}") String env) {
     if ("fake".equals(llm.provider())) {
+      requireNonProduction(env, "MESH_LLM_PROVIDER=fake");
       return new FakeChatModel(llm.fakeMode());
     }
     if (!"openai".equals(llm.provider())) {
@@ -65,8 +71,21 @@ public class NoticeConfig {
   AgentExecutor agentExecutor(
       ContractValidator validator,
       NoticeService notices,
-      @Value("${mesh.a2a.conformance-scenarios:false}") boolean conformanceScenarios) {
+      @Value("${mesh.a2a.conformance-scenarios:false}") boolean conformanceScenarios,
+      @Value("${mesh.env:production}") String env) {
     AgentExecutor skill = new DraftNoticeExecutor(validator, notices);
-    return conformanceScenarios ? new ConformanceExecutor(skill) : skill;
+    if (!conformanceScenarios) {
+      return skill;
+    }
+    requireNonProduction(env, "MESH_A2A_CONFORMANCE_SCENARIOS=true");
+    return new ConformanceExecutor(skill);
+  }
+
+  // Fail closed: a test double or the TCK scenarios never start outside MESH_ENV=local|test.
+  static void requireNonProduction(String env, String setting) {
+    if (!NON_PRODUCTION.contains(env)) {
+      throw new IllegalStateException(
+          setting + " is refused when MESH_ENV is " + env + " (allowed only in local or test)");
+    }
   }
 }

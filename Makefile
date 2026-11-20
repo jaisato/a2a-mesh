@@ -90,7 +90,7 @@ repo-checks: sync lint-compose
 # Validates the Compose files without secrets or keys: .env.example stands in for .env.local.
 lint-compose:
 	docker compose --env-file docker/versions.env --env-file .env.example \
-		-f compose.yaml -f compose.local.yaml config --quiet
+		-f compose.yaml -f compose.local.yaml -f compose.conformance.yaml config --quiet
 
 # Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten.
 keys: $(AGENT_KEYS)
@@ -110,9 +110,12 @@ down:
 check:
 	$(UV) $(A2A_SDK) python scripts/check-comms.py
 
-# The A2A TCK at the MUST level against `make up` (not part of `make ci`).
+# The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent runs with
+# the TCK scenarios only while the TCK runs, then is recreated as `make up` left it.
 conformance:
-	scripts/conformance.sh
+	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent
+	scripts/conformance.sh; status=$$?; \
+		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent; exit $$status
 
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.
