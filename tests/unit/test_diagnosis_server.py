@@ -230,5 +230,7 @@ def test_production_refuses_the_fake_llm_at_startup(
     key_path.write_bytes(generate_private_key_pem())
     monkeypatch.delenv("MESH_ENV", raising=False)
     monkeypatch.setenv("MESH_LLM_PROVIDER", "fake")
-    with pytest.raises(ValueError, match="MESH_LLM_PROVIDER=fake is refused when MESH_ENV is production"):
+    with pytest.raises(
+        ValueError, match="MESH_LLM_PROVIDER=fake is refused when MESH_ENV is production"
+    ):
         build_runtime(ServerSettings(BASE, key_path, "http://mesh-tools:8080/mcp", 8080))
