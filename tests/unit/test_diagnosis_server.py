@@ -138,13 +138,24 @@ async def test_invalid_input_is_rejected_without_echoing_it(data: Any) -> None:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("version", [None, "0.3"])
+@pytest.mark.parametrize("version", [None, "0.3", "2.0", "1.0<script>alert(1)</script>"])
 async def test_requests_without_a2a_version_1_0_are_refused(version: str | None) -> None:
     app = _app(TestKey(), FailingRunner())
     async with _client(app, version=version) as http:
         response = (await http.post("/", json=_send(_request()))).json()
-    assert "result" not in response
-    assert response["error"]["code"] < 0
+    assert response == {
+        "jsonrpc": "2.0",
+        "id": None,
+        "error": {"code": -32009, "message": "A2A-Version 1.0 is required"},
+    }
+
+
+@pytest.mark.anyio
+async def test_a_1_x_version_reaches_the_sdk() -> None:
+    app = _app(TestKey(), FailingRunner())
+    async with _client(app, version="1.0.1") as http:
+        response = (await http.post("/", json=_send(_request()))).json()
+    assert response["result"]["task"]["status"]["state"] == "TASK_STATE_FAILED"
 
 
 @pytest.mark.anyio

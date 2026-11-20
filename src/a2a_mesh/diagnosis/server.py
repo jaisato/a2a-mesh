@@ -12,7 +12,8 @@ SDK's in-memory store until PR 6 moves their state to Postgres.
 
 import logging
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -26,11 +27,15 @@ from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Part, TaskState
-from a2a.utils.constants import PROTOCOL_VERSION_1_0
-from a2a.utils.errors import UnsupportedOperationError
+from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
+from a2a.utils.errors import (
+    JSON_RPC_ERROR_CODE_MAP,
+    UnsupportedOperationError,
+    VersionNotSupportedError,
+)
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from a2a_mesh import __version__
@@ -59,6 +64,8 @@ SKILL: Final = "diagnose_incident"
 INPUT_CONTRACT: Final = "diagnose-incident-input.v1"
 CONTRACT_METADATA_KEY: Final = "mesh.contract"
 _JSON: Final = "application/json"
+_VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
+_VERSION_NOT_SUPPORTED: Final = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]
 _log = logging.getLogger(__name__)
 
 
@@ -156,6 +163,26 @@ class DiagnosisExecutor(AgentExecutor):
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
+def _require_version(
+    endpoint: Callable[[Request], Awaitable[Response]],
+) -> Callable[[Request], Awaitable[Response]]:
+    """Refuse anything but ``A2A-Version: 1.x`` before the SDK, whose error echoes the value."""
+
+    async def guarded(request: Request) -> Response:
+        if _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
+            return await endpoint(request)
+        # The body is not read: refusing must not parse untrusted input, so the id is null.
+        return JSONResponse(
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": _VERSION_NOT_SUPPORTED, "message": "A2A-Version 1.0 is required"},
+            }
+        )
+
+    return guarded
+
+
 async def _healthz(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
@@ -174,7 +201,10 @@ def build_app(card: AgentCard, jwks: Mapping[str, Any], runner: IncidentRunner) 
             *create_agent_card_routes(card),
             Route("/.well-known/jwks.json", serve_jwks, methods=["GET"]),
             Route("/healthz", _healthz, methods=["GET"]),
-            *create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=False),
+            *(
+                Route(route.path, _require_version(route.endpoint), methods=["POST"])
+                for route in create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=False)
+            ),
         ]
     )
 
