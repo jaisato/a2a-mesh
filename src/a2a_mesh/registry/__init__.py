@@ -230,9 +230,14 @@ class AgentRegistry:
     async def _get_json(self, agent: str, url: str, what: str) -> object:
         body = bytearray()
         try:
-            async with self._http.stream("GET", url, timeout=self._timeout) as response:
+            # identity: the cap counts what is read, and httpx would inflate gzip before it.
+            async with self._http.stream(
+                "GET", url, timeout=self._timeout, headers={"Accept-Encoding": "identity"}
+            ) as response:
                 if response.status_code != httpx.codes.OK:
                     raise UntrustedAgentError(agent, f"{what} returned HTTP {response.status_code}")
+                if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    raise UntrustedAgentError(agent, f"{what} is content-encoded")
                 async for chunk in response.aiter_bytes():
                     body += chunk
                     if len(body) > MAX_BODY_BYTES:

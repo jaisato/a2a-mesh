@@ -1,3 +1,4 @@
+import gzip
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -307,3 +308,19 @@ def test_missing_trust_file_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_pa
         load_trust()
     with pytest.raises(RegistryConfigError, match="cannot read"):
         load_trust(tmp_path / "absent.json")
+
+
+@pytest.mark.anyio
+async def test_card_and_jwks_are_fetched_uncompressed(key: TestKey) -> None:
+    headers: list[str] = []
+    bomb = gzip.compress(b" " * (1024 * 1024))  # 1 MiB of JSON whitespace in ~1 KiB
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers.append(request.headers["Accept-Encoding"])
+        return httpx.Response(200, content=bomb, headers={"Content-Encoding": "gzip"})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    registry = AgentRegistry(CONFIG, {"comms-agent": frozenset({key.kid})}, http)
+    with pytest.raises(UntrustedAgentError, match="content-encoded"):
+        await registry.resolve("draft_notice")
+    assert headers == ["identity"]
