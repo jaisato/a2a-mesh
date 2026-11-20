@@ -1,0 +1,63 @@
+package com.jasato.mesh.comms.notice;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.openai.OpenAiChatModel;
+
+class NoticeConfigTest {
+
+  private static final NoticeProperties NOTICE =
+      new NoticeProperties(
+          Map.of("es", "IA."), Duration.ofSeconds(20), 2, 1500, 600, 0.2, List.of(), Map.of());
+  private final NoticeConfig config = new NoticeConfig();
+
+  @Test
+  void wiresTheFakeOrAnOpenAiCompatibleEndpoint() {
+    assertThat(config.chatModel(llm("fake", null, null, "fake"), NOTICE))
+        .isInstanceOf(FakeChatModel.class);
+    var openAi =
+        config.chatModel(
+            llm("openai", "https://inferagate.test.invalid/v1", "sk-test", "gemini-2.5-flash"),
+            NOTICE);
+    assertThat(openAi).isInstanceOf(OpenAiChatModel.class);
+    assertThat(openAi.getOptions().getModel()).isEqualTo("gemini-2.5-flash");
+  }
+
+  @Test
+  void refusesAnUnknownProviderOrAnIncompleteEndpoint() {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.chatModel(llm("ollama", "u", "k", "m"), NOTICE));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.chatModel(llm("openai", null, "k", "m"), NOTICE))
+        .withMessageContaining("MESH_LLM_BASE_URL");
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.chatModel(llm("openai", "u", " ", "m"), NOTICE));
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.chatModel(llm("openai", "u", "k", ""), NOTICE));
+  }
+
+  @Test
+  void disclosuresMustFitTheContract() {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() ->
+            new NoticeProperties(Map.of("es", " "), Duration.ofSeconds(1), 2, 1, 1, 0, null, null))
+        .withMessageContaining("mesh.notice.disclosure.es");
+    assertThatIllegalArgumentException()
+        .isThrownBy(() ->
+            new NoticeProperties(
+                Map.of("es", "x".repeat(201)), Duration.ofSeconds(1), 2, 1, 1, 0, null, null));
+    var defaults =
+        new NoticeProperties(Map.of("es", "IA."), Duration.ofSeconds(1), 2, 1, 1, 0, null, null);
+    assertThat(defaults.urlAllowlist()).isEmpty();
+    assertThat(defaults.prices()).isEmpty();
+  }
+
+  private static LlmProperties llm(String provider, String baseUrl, String apiKey, String model) {
+    return new LlmProperties(provider, baseUrl, apiKey, model, FakeChatModel.Mode.OK);
+  }
+}
