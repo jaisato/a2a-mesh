@@ -13,6 +13,16 @@ on:
       - "compose*.yaml"
       - "docker/**"
       - "data/**"
+      - "evals/**"
+      - "policies/**"
+      - "config/**"
+      - "contracts/**"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Makefile"
+      - ".dockerignore"
+      - ".github/workflows/integration.yml"
 
 permissions: {}
 
@@ -35,5 +45,8 @@ jobs:
           version: "0.13.7"
           enable-cache: true
       - run: make keys up check
+      # Same Compose files and env files as `make up`; before `make down` removes the containers.
+      - if: failure()
+        run: make logs
       - if: always()
         run: make down

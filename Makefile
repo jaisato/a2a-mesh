@@ -16,7 +16,7 @@ TRUST_FILE := .local/keys/trust.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down check conformance
+	down logs check conformance
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -109,6 +109,10 @@ up: keys
 
 down:
 	$(COMPOSE) down --remove-orphans
+
+# Every service's logs, for a failed `make check` (integration.yml prints them before `make down`).
+logs:
+	$(COMPOSE) logs --no-color --timestamps
 
 # Against `make up`: comms-agent's signed card and one draft_notice round trip, then the five
 # eval scenarios through diagnosis-agent, which delegates the drafts to the real comms-agent.
