@@ -1,0 +1,42 @@
+# Orchestrator policy, evaluated OUTSIDE the LLM by a2a_mesh.policies and failing closed: the model
+# proposes, this file disposes (pattern from agentmesh/policies/policies.yaml and its ADR-0003).
+# Approval rules arrive with the console (PR 7); here each skill only says whether it has side effects.
+version: 1
+
+limits:
+  # Actions kept from one incident's plan after filtering (action-plan.v1 allows at most 5 too).
+  max_actions_per_incident: 5
+
+# Skills the mesh knows. Only `requestable` ones may appear in a plan; a skill with side effects is
+# never requestable (it runs only after a human approval token, PR 7). Anything not listed is denied.
+skills:
+  draft_notice:
+    side_effect: false
+    requestable: true
+    max_per_incident: 1
+  propose_ticket:
+    side_effect: false
+    requestable: true
+    max_per_incident: 1
+  publish_notice:
+    side_effect: true
+    requestable: false
+  open_ticket:
+    side_effect: true
+    requestable: false
+
+# Mandatory notice languages: every Rodalies line gets Catalan and Spanish; lines serving Barcelona
+# airport (El Prat Aeroport) add English. A notice covers the union over the incident's lines.
+languages:
+  default: [ca, es]
+  lines:
+    R2N: [ca, es, en]
+
+notices:
+  channels: [web, app, station_display]
+
+budget:
+  # Tokens per incident task; MESH_TASK_TOKEN_BUDGET overrides it and a smaller caller budget wins.
+  task_tokens: 60000
+  # An LLM node is skipped (deterministic fallback) when fewer tokens than this remain.
+  llm_call_floor_tokens: 2000
