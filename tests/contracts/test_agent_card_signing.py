@@ -19,7 +19,7 @@ from a2a_mesh.security import ALGORITHM, card_verifier, jwk_thumbprint
 from tests.support.cards import TestKey, build_card, card_bytes
 
 VECTORS = Path(__file__).resolve().parents[2] / "contracts" / "fixtures" / "agent-card-signing"
-FOUND = sorted(VECTORS.glob("*.json"))
+FOUND = sorted(VECTORS.glob("*-signed-card.json"))
 
 
 def _verify(vector: dict[str, Any]) -> None:
