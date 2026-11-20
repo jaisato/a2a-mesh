@@ -1,0 +1,84 @@
+{
+  "card": {
+    "supportedInterfaces": [
+      {
+        "url": "https://ops.test.invalid",
+        "protocolBinding": "JSONRPC",
+        "protocolVersion": "1.0"
+      }
+    ],
+    "capabilities": {
+      "pushNotifications": false,
+      "streaming": false
+    },
+    "defaultInputModes": [
+      "application/json"
+    ],
+    "defaultOutputModes": [
+      "application/json"
+    ],
+    "description": "Proposes and opens Rodalies support tickets with deterministic, auditable rules (no LLM). Proposals are side-effect free; opening a ticket needs a human approval token bound to the exact proposal.",
+    "name": "ops-agent",
+    "signatures": [
+      {
+        "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vb3BzLnRlc3QuaW52YWxpZC8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJraWQiOiJINXVOR0wwTVUzMHJ4dk43T05pU2g5MWJsUTJMVEJPNkdSdTkxNnA0Q3FNIiwidHlwIjoiSk9TRSJ9",
+        "signature": "_hxBZ81g23UcXkj6pzdpVvypT9n9IESmIIyLmZrjm3RhI35AWX4gQ_7xiO96Jdy06zWUCL2d6t9OaUYMxz8WPA"
+      }
+    ],
+    "skills": [
+      {
+        "description": "Input: one data part with a propose-ticket-input.v1 payload and message metadata mesh.skill=propose_ticket. Output: a completed task with one ticket-proposal.v1 data part (category, priority and text from versioned rules; dedupe_key per incident and category) and mesh.usage (usage.v1, model rules, zero tokens) in the task metadata. No side effect.",
+        "examples": [
+          "Propose the ticket for incident rp-20261120-0742-r2n (R2N signalling fault), sent as a propose-ticket-input.v1 data part"
+        ],
+        "id": "propose_ticket",
+        "inputModes": [
+          "application/json"
+        ],
+        "name": "Propose support ticket",
+        "outputModes": [
+          "application/json"
+        ],
+        "tags": [
+          "ticket",
+          "operations",
+          "rodalies"
+        ]
+      },
+      {
+        "description": "SIDE EFFECT: opens a support ticket. Input: one data part with an open-ticket-input.v1 payload (the exact ticket-proposal.v1 and the human approval token, JWS ES256 bound to it) and message metadata mesh.skill=open_ticket. Output: a completed task with one ticket-ref.v1 data part; idempotent by dedupe_key. Without a valid approval the task is rejected with a reason code.",
+        "examples": [
+          "Open the approved ticket proposal tkp-r2n-ticket, sent as an open-ticket-input.v1 data part with its approval token"
+        ],
+        "id": "open_ticket",
+        "inputModes": [
+          "application/json"
+        ],
+        "name": "Open support ticket (side effect)",
+        "outputModes": [
+          "application/json"
+        ],
+        "tags": [
+          "ticket",
+          "operations",
+          "side-effect",
+          "requires-approval"
+        ]
+      }
+    ],
+    "version": "0.1.0"
+  },
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "kid": "H5uNGL0MU30rxvN7ONiSh91blQ2LTBO6GRu916p4CqM",
+        "x": "-jbbmrs2DQxknlS93H3ULqgnBg0IwWKEDGrB9oiBDpI",
+        "y": "oYjXZXokgz4x5mFsEPev3DimxWrLzBnR5-82p58XImc",
+        "alg": "ES256"
+      }
+    ]
+  }
+}

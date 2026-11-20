@@ -70,6 +70,13 @@ func NewMemory(now func() time.Time) *Memory {
 	return &Memory{now: now, tickets: map[string]memoryTicket{}, jtis: map[string]string{}}
 }
 
+// Len is the number of tickets held.
+func (m *Memory) Len() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.tickets)
+}
+
 // Open implements Port.
 func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, error) {
 	m.mu.Lock()

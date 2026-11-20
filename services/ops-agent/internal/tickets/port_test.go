@@ -23,11 +23,7 @@ type store interface {
 	count(t *testing.T) int
 }
 
-func (m *Memory) count(*testing.T) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.tickets)
-}
+func (m *Memory) count(*testing.T) int { return m.Len() }
 
 func (p *Postgres) count(t *testing.T) int {
 	var n int
