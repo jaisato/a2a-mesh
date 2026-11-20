@@ -48,6 +48,8 @@ jobs:
               - tests/**
               - scripts/**
               - policies/**
+              - config/**
+              - data/**
               - evals/**
               - pyproject.toml
               - uv.lock

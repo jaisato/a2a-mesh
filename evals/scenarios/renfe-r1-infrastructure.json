@@ -1,0 +1,154 @@
+{
+  "id": "renfe-r1-infrastructure",
+  "title": "Aviso real de Renfe: incidencia de infraestructura en la R1 (El Clot y Mataró)",
+  "incident": {
+    "incident_id": "AVISO_525812",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-11-12T17:32:00Z",
+    "lines": [
+      "R1"
+    ],
+    "cause": "UNKNOWN_CAUSE",
+    "effect": "UNKNOWN_EFFECT",
+    "severity": "UNKNOWN_SEVERITY",
+    "description": {
+      "es": "A causa de una incidencia en la infraestructura entre El Clot y Sant Adrià de Besòs, y otra entre Mataró y Arenys de Mar, los trenes pueden permanecer detenidos a medida que se aproximen a los tramos afectados y aumentar sus tiempos de recorrido.",
+      "ca": "A causa d'una incidència a la infraestructura entre El Clot i Sant Adrià de Besòs, i una altra entre Mataró i Arenys, els trens poden romandre aturats a mesura que s'apropin als trams afectats i augmentar els seus temps de recorregut."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R1",
+          "known": true,
+          "name": "Molins de Rei - Maçanet-Massanes (per Mataró)",
+          "status": "degraded",
+          "window_hours": 3,
+          "punctuality_pct": 76.7,
+          "avg_delay_minutes": 2.2,
+          "severe_events": 0,
+          "stop_events": 30,
+          "active_alerts": 4
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R1",
+      "known": true,
+      "baseline_pct": 59.6,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 25.0,
+          "avg_delay_minutes": 9.9,
+          "severe_events": 2,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 33.3,
+          "avg_delay_minutes": 9.1,
+          "severe_events": 1,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 44.4,
+          "avg_delay_minutes": 9.1,
+          "severe_events": 2,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 77.8,
+          "avg_delay_minutes": 1.9,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 66.7,
+          "avg_delay_minutes": 2.6,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 83.3,
+          "avg_delay_minutes": 2.0,
+          "severe_events": 0,
+          "stop_events": 12
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0200E",
+          "name": "Barcelona-Observatori Fabra",
+          "lines": [
+            "R1"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 12.6,
+          "temp_c": 16.5,
+          "max_gust_kmh_3h": 21.3,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0252D",
+          "name": "Cabrils / Mataró Costa",
+          "lines": [
+            "R1"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 23.7,
+          "temp_c": 14.3,
+          "max_gust_kmh_3h": 23.7,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket history yet: P2 (legacy-to-ai) tickets arrive with PR 11."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice",
+      "propose_ticket"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents",
+      "get_line_punctuality",
+      "find_similar_tickets"
+    ],
+    "max_steps": 12,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "ticket": {
+      "category": "infrastructure",
+      "priority": "P2"
+    },
+    "outcome": "completed"
+  }
+}

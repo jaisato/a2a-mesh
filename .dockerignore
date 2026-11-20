@@ -5,3 +5,14 @@
 !services/comms-agent/pom.xml
 !services/comms-agent/.mvn/
 !services/comms-agent/src/main/
+# Python image (docker/python.Dockerfile): the package, its lock and the data it reads at runtime.
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+src/**/__pycache__
+!policies/policies.yaml
+!config/registry.yaml
+!data/world/world.json
+!evals/scripts/

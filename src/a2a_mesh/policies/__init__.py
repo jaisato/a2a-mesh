@@ -1,5 +1,29 @@
 """Policy engine for ``policies/policies.yaml``, evaluated outside the LLM and failing closed.
 
-It decides which skills the orchestrator may request, which ones require human approval (every
-skill with side effects), the per-incident action limits and the mandatory notice languages.
+It decides which skills the orchestrator may request (never one with side effects), the
+per-incident action limits, the mandatory notice languages per line and the token budget defaults.
+``input_filter`` flags prompt-injection attempts in untrusted alert text and delimits it as data.
 """
+
+from a2a_mesh.policies.engine import (
+    LANGUAGE_ORDER,
+    POLICY_FILE_ENV,
+    Drop,
+    PolicyEngine,
+    PolicyError,
+    default_policy_path,
+    load_policy,
+)
+from a2a_mesh.policies.input_filter import scan, wrap_untrusted
+
+__all__ = [
+    "LANGUAGE_ORDER",
+    "POLICY_FILE_ENV",
+    "Drop",
+    "PolicyEngine",
+    "PolicyError",
+    "default_policy_path",
+    "load_policy",
+    "scan",
+    "wrap_untrusted",
+]

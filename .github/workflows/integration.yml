@@ -1,0 +1,52 @@
+name: integration
+
+# The Compose stack end to end: keys, images, the five diagnosis scenarios through the real Java
+# comms-agent (`make keys up check down`). Pushes to main that touch the services and manual runs
+# only; it is not a required check (ci-ok is). Same hardening as ci.yml.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "services/**"
+      - "compose*.yaml"
+      - "docker/**"
+      - "data/**"
+      - "evals/**"
+      - "policies/**"
+      - "config/**"
+      - "contracts/**"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Makefile"
+      - ".dockerignore"
+      - ".github/workflows/integration.yml"
+
+permissions: {}
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - run: make keys up check
+      # Same Compose files and env files as `make up`; before `make down` removes the containers.
+      - if: failure()
+        run: make logs
+      - if: always()
+        run: make down

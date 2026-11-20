@@ -24,6 +24,7 @@ activada la carga remota.
 | `ticket-ref.v1` | Referencia del ticket abierto; `external_ref` es la `dedupe_key` | `ops` (`open_ticket`) | workflow e informe final |
 | `review-decision.v1` | Decisión humana sobre una acción: aprobar, rechazar o editar (con `edited_payload` si y solo si edita) | consola | Update `review` del workflow |
 | `approval-claims.v1` | Claims del token de aprobación JWS ES256 | consola | validador del Update, `comms` y `ops` |
+| `incident-report.v1` | Informe final de `diagnosis` para una incidencia: pasos, herramientas llamadas, acciones que la política quitó al plan del LLM, delegaciones y libro de consumo. No autoriza nada | `diagnosis` | consola, evals |
 | `usage.v1` | Consumo de LLM de una tarea delegada; viaja en los metadatos de la tarea o del artefacto A2A con la clave `mesh.usage`. Sus `$defs/budget` son el presupuesto que reciben los agentes | cada agente con LLM | libro de presupuesto del workflow |
 | `scenario.v1` | Formato de los escenarios de evals: incidencia, salidas grabadas de las herramientas y expectativas | autores de evals | evals (PR 13) |
 
@@ -95,7 +96,7 @@ La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que re
 
 ## Fixtures
 
-`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 44 y 159), con
+`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 47 y 168), con
 datos sintéticos de Rodalies y sin datos personales. Cada inválida parte de una válida y rompe **una sola** regla, y el
 nombre del fichero dice cuál (`edit-without-payload.json`, `description-too-long.json`). Los tres lenguajes recorren todas:
 aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si aparece una diferencia entre validadores, se

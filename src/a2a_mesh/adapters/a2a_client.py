@@ -1,0 +1,216 @@
+"""Typed A2A v1.0 client over ``a2a-sdk``'s JSON-RPC transport, for delegating one skill call.
+
+The client always sends ``A2A-Version: 1.0`` (without it a server silently falls back to 0.3), so
+it builds the transport itself instead of letting ``ClientFactory`` pick the 0.3 compat transport
+for a card that advertises it; the registry only hands out 1.x interfaces anyway. One call sends
+one ``DataPart`` validated against the skill's input contract, waits for a terminal task state
+within a timeout, validates every returned artifact against the output contract and reads the
+agent's ``mesh.usage`` (``usage.v1``) from the task metadata.
+"""
+
+import asyncio
+import functools
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+import httpx
+from a2a.client.errors import A2AClientError
+from a2a.client.transports.jsonrpc import JsonRpcTransport
+from a2a.types import (
+    GetTaskRequest,
+    Message,
+    Part,
+    Role,
+    SendMessageConfiguration,
+    SendMessageRequest,
+    Task,
+    TaskState,
+)
+from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
+from a2a.utils.errors import A2AError
+from google.protobuf import json_format, struct_pb2
+
+from a2a_mesh.contracts import ContractError, validate
+from a2a_mesh.registry import AgentEndpoint
+
+__all__ = [
+    "SKILL_METADATA_KEY",
+    "USAGE_METADATA_KEY",
+    "A2AClient",
+    "AgentRejected",
+    "AgentUnavailable",
+    "Delegation",
+    "InvalidAgentOutput",
+    "from_struct",
+    "to_value",
+]
+
+SKILL_METADATA_KEY: Final = "mesh.skill"
+USAGE_METADATA_KEY: Final = "mesh.usage"
+_JSON: Final = "application/json"
+_TERMINAL: Final = frozenset(
+    {
+        TaskState.TASK_STATE_COMPLETED,
+        TaskState.TASK_STATE_FAILED,
+        TaskState.TASK_STATE_CANCELED,
+        TaskState.TASK_STATE_REJECTED,
+        TaskState.TASK_STATE_INPUT_REQUIRED,
+        TaskState.TASK_STATE_AUTH_REQUIRED,
+    }
+)
+
+
+class AgentUnavailable(Exception):  # noqa: N818 - the delegation error names of the design
+    """The agent could not be reached or did not finish in time."""
+
+
+class AgentRejected(Exception):  # noqa: N818 - the delegation error names of the design
+    """The agent answered with an A2A error or ended the task in a non-completed state."""
+
+
+class InvalidAgentOutput(Exception):  # noqa: N818 - the delegation error names of the design
+    """The agent's artifacts or usage broke their contracts (the values are never echoed)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Delegation:
+    task_id: str
+    outputs: tuple[dict[str, Any], ...]
+    usage: dict[str, Any] | None
+
+
+def _integral(value: Any) -> Any:
+    # protobuf Struct numbers are doubles: give integers back their JSON form (20, not 20.0).
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _integral(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_integral(item) for item in value]
+    return value
+
+
+def to_value(payload: Mapping[str, Any]) -> struct_pb2.Value:
+    return json_format.ParseDict(dict(payload), struct_pb2.Value())
+
+
+def from_struct(message: struct_pb2.Value | struct_pb2.Struct) -> Any:
+    return _integral(json_format.MessageToDict(message))
+
+
+class A2AClient:
+    """One ``httpx`` client with the version header pinned, shared by every delegation."""
+
+    def __init__(
+        self,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout_seconds: float = 60.0,
+        poll_seconds: float = 0.5,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._http = httpx.AsyncClient(
+            headers={VERSION_HEADER: PROTOCOL_VERSION_1_0},
+            transport=transport,
+            timeout=timeout_seconds,
+        )
+        self._timeout = timeout_seconds
+        self._poll = poll_seconds
+        self._clock = clock
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def call(
+        self,
+        endpoint: AgentEndpoint,
+        skill: str,
+        payload: Mapping[str, Any],
+        *,
+        input_contract: str,
+        output_contract: str,
+        message_id: str,
+    ) -> Delegation:
+        validate(input_contract, payload)  # our own input: a violation here is a bug, not the agent
+        transport = JsonRpcTransport(self._http, endpoint.card, endpoint.url, is_shared_httpx=True)
+        request = SendMessageRequest(
+            message=Message(
+                message_id=message_id,
+                role=Role.ROLE_USER,
+                parts=[Part(data=to_value(payload), media_type=_JSON)],
+                metadata=json_format.ParseDict({SKILL_METADATA_KEY: skill}, struct_pb2.Struct()),
+            ),
+            configuration=SendMessageConfiguration(accepted_output_modes=[_JSON]),
+        )
+        deadline = self._clock() + self._timeout
+        response = await self._guard(endpoint, lambda: transport.send_message(request), deadline)
+        if not response.HasField("task"):
+            raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
+        task = response.task
+        while task.status.state not in _TERMINAL:
+            if self._clock() >= deadline:
+                raise AgentUnavailable(f"{endpoint.name} did not finish {skill} in time")
+            await asyncio.sleep(self._poll)
+            poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id))
+            task = await self._guard(endpoint, poll, deadline)
+        if task.status.state != TaskState.TASK_STATE_COMPLETED:
+            raise AgentRejected(
+                f"{endpoint.name} ended {skill} as {TaskState.Name(task.status.state)}"
+            )
+        return Delegation(
+            task.id, self._outputs(endpoint, task, output_contract), self._usage(task)
+        )
+
+    async def _guard[T](
+        self, endpoint: AgentEndpoint, call: Callable[[], Awaitable[T]], deadline: float
+    ) -> T:
+        """One SDK call within what is left of the deadline, with every failure typed."""
+        remaining = deadline - self._clock()
+        if remaining <= 0:
+            raise AgentUnavailable(f"{endpoint.name} did not answer in time")
+        try:
+            result: T = await asyncio.wait_for(call(), remaining)
+        except json_format.Error as error:
+            # A JSON-RPC result that is not a SendMessageResponse/Task (a string, a list, wrong
+            # field types) fails in the SDK's protobuf parsing.
+            raise InvalidAgentOutput(f"{endpoint.name} sent a malformed result") from error
+        except (TimeoutError, A2AClientError) as error:
+            raise AgentUnavailable(
+                f"{endpoint.name} unavailable: {type(error).__name__}"
+            ) from error
+        except A2AError as error:
+            raise AgentRejected(
+                f"{endpoint.name} rejected the call: {type(error).__name__}"
+            ) from error
+        return result
+
+    @staticmethod
+    def _outputs(endpoint: AgentEndpoint, task: Task, contract: str) -> tuple[dict[str, Any], ...]:
+        outputs: list[dict[str, Any]] = []
+        for artifact in task.artifacts:
+            for part in artifact.parts:
+                if not part.HasField("data"):
+                    raise InvalidAgentOutput(f"{endpoint.name} returned a non-data part")
+                value = from_struct(part.data)
+                try:
+                    validate(contract, value)
+                except ContractError as error:
+                    raise InvalidAgentOutput(f"{endpoint.name} broke {contract}: {error}") from None
+                outputs.append(value)
+        if not outputs:
+            raise InvalidAgentOutput(f"{endpoint.name} returned no artifacts")
+        return tuple(outputs)
+
+    @staticmethod
+    def _usage(task: Task) -> dict[str, Any] | None:
+        metadata = from_struct(task.metadata) if task.HasField("metadata") else {}
+        usage = metadata.get(USAGE_METADATA_KEY)
+        if usage is None:
+            return None
+        try:
+            validate("usage.v1", usage)
+        except ContractError as error:
+            raise InvalidAgentOutput(f"usage broke usage.v1: {error}") from None
+        return dict(usage)

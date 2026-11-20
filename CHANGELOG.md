@@ -7,6 +7,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- `diagnosis-agent` (PR 5 del plan): servidor A2A v1.0 con `a2a-sdk` 1.3.0 (JSON-RPC, skill `diagnose_incident`), tarjeta
+  firmada al arrancar (ES256, `kid` RFC 7638, JWKS en `/.well-known/jwks.json`), rechazo sin `A2A-Version: 1.x` con un
+  error que no repite el valor, entrada `diagnose-incident-input.v1` validada sin devolverla y un artefacto por contrato
+  (diagnóstico, plan, borradores, informe) más `mesh.usage`; `IncidentRunner` en proceso, listo para Temporal (PR 6).
+- Grafo LangGraph `gather_context → diagnose → plan_actions → delegate_drafts → report`: dos herramientas fijas y como
+  mucho cuatro rondas y cuatro llamadas pedidas por el LLM, JSON validado contra `diagnosis.v1` y `action-plan.v1` con un
+  reintento de reparación y alternativas deterministas, plan filtrado por la política con ids de acción inyectivos,
+  descripción de la alerta delimitada como dato y marcada por heurísticas de inyección, y libro de presupuesto por tarea
+  (`MESH_TASK_TOKEN_BUDGET`, suelo por llamada, remanente para `comms`); ADR-0004.
+- `mesh-tools`: servidor MCP 2026-07-28 sin estado (`mcp` 2.3.0, HTTP con respuestas JSON en `/mcp`) con
+  `get_line_status`, `get_line_punctuality`, `get_weather`, `get_active_incidents` y `find_similar_tickets` (vacía hasta la
+  PR 11), todas de solo lectura y con entradas y salidas acotadas, sobre un puerto `WorldProvider`.
+- `a2a_mesh.registry`: solo admite tarjetas firmadas por claves cuyo `kid` está fijado en `MESH_TRUST_FILE` y es su huella
+  RFC 7638, con skills y origen esperados (`config/registry.yaml`), lectura sin compresión con tope de 64 KiB y caché con
+  TTL; `scripts/write-trust-file.py` escribe el fichero de confianza.
+- `policies/policies.yaml` y `a2a_mesh.policies`: skills solicitables (nunca con efectos), una acción por skill y cinco
+  por incidencia, idiomas por línea (ca + es; + en en la R2 Nord), canales y presupuesto, con esquema y fallo cerrado.
+- Adaptadores: modelo de chat OpenAI-compatible o guion determinista por incidencia (`MESH_LLM_PROVIDER=fake`, con
+  tiempos de espera y salidas inválidas simuladas), cliente A2A tipado que siempre envía `A2A-Version: 1.0` y cliente MCP.
+- Contrato `incident-report.v1` con sus fixtures en los tres lenguajes.
+- `data/world/world.json` y `scripts/build-world-snapshot.py`: avisos reales de Renfe (GTFS-RT, CC BY 4.0) y el replay
+  sintético de rodalies-pulse con prefijo `SYN-`; cinco escenarios `scenario.v1` en `evals/scenarios/` con sus guiones de
+  LLM en `evals/scripts/`.
+- Imagen Python (`docker/python.Dockerfile`, Python 3.13.18 slim fijado por digest, uid 10001), `diagnosis-agent` y
+  `mesh-tools` en `compose.yaml` (127.0.0.1:18092 y 18093 en local), `make keys` con la clave de `diagnosis-agent` y el
+  fichero de confianza, `make check` con los cinco escenarios contra el `comms-agent` real, y
+  `.github/workflows/integration.yml` (`make keys up check down`, push a `main` y manual); `docs/architecture.md`.
 - `comms-agent` (PR 4 del plan): servidor A2A v1.0 sobre spring-ai-a2a 0.4.0 (JSON-RPC, solo `A2A-Version: 1.0`, sin
   cabecera responde `VersionNotSupportedError`) con la Agent Card firmada al arrancar (ES256 sobre JCS, `kid` RFC 7638,
   JWKS pública) y vectores de interoperabilidad con `a2a-sdk` 1.3.0 en ambos sentidos más los cinco oficiales del SDK de
@@ -59,6 +86,10 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Changed
 
+- `MESH_ENV` también en Python: sin definir es producción y `diagnosis-agent` y `mesh-tools` niegan el LLM doble y el
+  mundo grabado; solo `local` y `test` los permiten.
+- `ci.yml` ejecuta el job de Python también cuando cambian `config/` o `data/`; `check-comms.py` y
+  `gen-card-signing-vectors.py` importan `a2a-sdk` como dependencia normal.
 - `scripts/scan-secrets.sh` recorre el historial completo de `HEAD` en vez de todas las refs locales (local y CI
   escanean lo mismo) y se niega a correr en un clon superficial.
 - Regla de dos semanas como ventana móvil (`exclude-newer = "14 days"`): el lock guarda el intervalo, no una fecha.

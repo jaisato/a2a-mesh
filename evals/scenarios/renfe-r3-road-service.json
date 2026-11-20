@@ -1,0 +1,148 @@
+{
+  "id": "renfe-r3-road-service",
+  "title": "Aviso real de Renfe: servicio alternativo por carretera en la R3",
+  "incident": {
+    "incident_id": "AVISO_521823",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-10-25T07:02:00Z",
+    "lines": [
+      "R3"
+    ],
+    "cause": "UNKNOWN_CAUSE",
+    "effect": "UNKNOWN_EFFECT",
+    "severity": "UNKNOWN_SEVERITY",
+    "description": {
+      "es": "Circulación ferroviaria entre La Garriga - Puigcerdà/La Tor de Querol. Servicio alternativo por carretera entre Fabra i Puig - La Garriga. Servicio complementario por carretera entre La Garriga - Puigcerdà/La Tor de Querol.",
+      "ca": "Circulació ferroviària entre la Garriga i Puigcerdà/La Tor de Querol. Servei alternatiu per carretera entre Fabra i Puig - La Garriga. Servei complementari per carretera entre La Garriga - Puigcerdà/La Tor de Querol."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R3",
+          "known": true,
+          "name": "L'Hospitalet de Llobregat - Puigcerdà (per Vic)",
+          "status": "disrupted",
+          "window_hours": 3,
+          "punctuality_pct": 53.8,
+          "avg_delay_minutes": 4.0,
+          "severe_events": 0,
+          "stop_events": 26,
+          "active_alerts": 4
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R3",
+      "known": true,
+      "baseline_pct": 50.9,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 33.3,
+          "avg_delay_minutes": 5.3,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 22.2,
+          "avg_delay_minutes": 9.4,
+          "severe_events": 2,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 55.6,
+          "avg_delay_minutes": 5.7,
+          "severe_events": 1,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 62.5,
+          "avg_delay_minutes": 3.6,
+          "severe_events": 0,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 44.4,
+          "avg_delay_minutes": 4.8,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 55.6,
+          "avg_delay_minutes": 3.6,
+          "severe_events": 0,
+          "stop_events": 9
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0200E",
+          "name": "Barcelona-Observatori Fabra",
+          "lines": [
+            "R3"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 12.6,
+          "temp_c": 16.5,
+          "max_gust_kmh_3h": 21.3,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0367",
+          "name": "Vic / Vallès Interior",
+          "lines": [
+            "R3"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 21.9,
+          "temp_c": 18.2,
+          "max_gust_kmh_3h": 21.9,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket history yet: P2 (legacy-to-ai) tickets arrive with PR 11."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed"
+  }
+}

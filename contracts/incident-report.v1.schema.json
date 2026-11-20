@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/incident-report.v1.schema.json",
+  "title": "IncidentReport",
+  "description": "Final artifact of the diagnosis agent for one incident: the steps it ran, the tools it called, what the policy removed from the LLM plan, what it delegated and what it cost. It informs humans and evals; it authorises nothing.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "incident_id",
+    "outcome",
+    "diagnosis_source",
+    "plan_source",
+    "input_flags",
+    "steps",
+    "llm_calls",
+    "tool_calls",
+    "policy_drops",
+    "actions",
+    "budget",
+    "usage"
+  ],
+  "properties": {
+    "incident_id": {
+      "$ref": "incident.v1.schema.json#/$defs/incident_id"
+    },
+    "outcome": {
+      "description": "partial when a delegation failed; the diagnosis and plan are still valid.",
+      "enum": [
+        "completed",
+        "partial"
+      ]
+    },
+    "diagnosis_source": {
+      "$ref": "#/$defs/source"
+    },
+    "plan_source": {
+      "$ref": "#/$defs/source"
+    },
+    "input_flags": {
+      "description": "Prompt-injection heuristics that matched the UNTRUSTED incident description.",
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "llm_calls": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "tool_calls": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool",
+          "origin",
+          "ok"
+        ],
+        "properties": {
+          "tool": {
+            "$ref": "diagnosis.v1.schema.json#/$defs/tool_name"
+          },
+          "origin": {
+            "enum": [
+              "deterministic",
+              "llm"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "policy_drops": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "skill",
+          "reason"
+        ],
+        "properties": {
+          "skill": {
+            "$ref": "#/$defs/name"
+          },
+          "reason": {
+            "enum": [
+              "skill_not_allowed",
+              "skill_limit",
+              "max_actions",
+              "malformed"
+            ]
+          }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action_id",
+          "skill",
+          "agent",
+          "status",
+          "languages",
+          "notice_ids"
+        ],
+        "properties": {
+          "action_id": {
+            "$ref": "action-plan.v1.schema.json#/$defs/action_id"
+          },
+          "skill": {
+            "enum": [
+              "draft_notice",
+              "propose_ticket"
+            ]
+          },
+          "agent": {
+            "$ref": "approval-claims.v1.schema.json#/$defs/slug"
+          },
+          "status": {
+            "description": "drafted: comms returned its drafts; pending_agent: no agent for the skill yet (ops-agent arrives in PR 8); failed: the delegation failed.",
+            "enum": [
+              "drafted",
+              "pending_agent",
+              "failed"
+            ]
+          },
+          "languages": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "incident.v1.schema.json#/$defs/language"
+            }
+          },
+          "notice_ids": {
+            "type": "array",
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "maxLength": 44,
+              "pattern": "^ntc-[a-z0-9-]{1,40}$"
+            }
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limit_tokens",
+        "used_tokens",
+        "remaining_tokens"
+      ],
+      "properties": {
+        "limit_tokens": {
+          "$ref": "usage.v1.schema.json#/$defs/tokens"
+        },
+        "used_tokens": {
+          "$ref": "usage.v1.schema.json#/$defs/tokens"
+        },
+        "remaining_tokens": {
+          "$ref": "usage.v1.schema.json#/$defs/tokens"
+        }
+      }
+    },
+    "usage": {
+      "description": "Append-only budget ledger: one entry per LLM call of this agent or delegated task; estimated entries are flagged.",
+      "type": "array",
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step",
+          "agent",
+          "usage"
+        ],
+        "properties": {
+          "step": {
+            "$ref": "#/$defs/step"
+          },
+          "agent": {
+            "$ref": "approval-claims.v1.schema.json#/$defs/slug"
+          },
+          "usage": {
+            "$ref": "usage.v1.schema.json"
+          },
+          "estimated": {
+            "description": "true when the gateway reported no usage and the tokens were estimated (4 characters per token).",
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "source": {
+      "enum": [
+        "llm",
+        "fallback"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+    },
+    "step": {
+      "enum": [
+        "gather_context",
+        "diagnose",
+        "plan_actions",
+        "delegate_drafts",
+        "report"
+      ]
+    }
+  }
+}

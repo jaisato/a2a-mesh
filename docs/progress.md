@@ -5,8 +5,8 @@
 | 0 Fundaciones | 1 `chore/bootstrap` | fusionada (#1) | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
 | 0 Fundaciones | 2 `ci/github-actions` | fusionada (#2) | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
 | 1 Contratos y A2A | 3 `feat/contracts` | fusionada (#4) | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
-| 1 Contratos y A2A | 4 `feat/comms-agent` | en revisión | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
-| 1 Contratos y A2A | 5 `feat/diagnosis-agent` | pendiente | — |
+| 1 Contratos y A2A | 4 `feat/comms-agent` | fusionada (#5) | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
+| 1 Contratos y A2A | 5 `feat/diagnosis-agent` | en revisión | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
 | 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
 | 3 Go, seguridad e integración | 8 `feat/ops-agent` | pendiente | — |
@@ -24,7 +24,8 @@ del plan se fusionó como #4 (Dependabot ocupó la #3), así que los números de
 plan.
 
 La fase 0 solo puso fundaciones: los servicios exponían salud y nada más. Desde la PR 4 del plan hay un servidor A2A
-(`comms`) y un primer `compose.yaml`; todavía no hay Temporal ni ninguna cifra de evals, caos o coste.
+(`comms`) y un primer `compose.yaml`, y desde la PR 5 una incidencia recorre `diagnosis` → `mesh-tools` → `comms` en
+Compose; todavía no hay Temporal ni ninguna cifra de evals, caos o coste con un LLM real.
 
 **CI (PR 2)**: `ci.yml` en PR y push a `main`, sin `schedule`, acciones fijadas por SHA y `permissions: {}`. Un job
 `changes` decide qué lenguajes corren; `audit` solo corre si cambia un lockfile o `docker/versions.env`; `repo-checks`
@@ -71,3 +72,21 @@ con `docker buildx imagetools inspect`; la heurística de inyección es defensa 
 timeout del LLM no cuenta tokens aunque el proveedor pueda cobrarlos. `compose.yaml` no arranca solo: Compose monta el
 secreto 0600 con el dueño del host y la imagen corre como uid 10001, así que hoy solo funciona con el `user:` de
 `compose.local.yaml`; los secretos de producción con su propietario llegan con la PR 15 del plan.
+
+**Diagnosis (PR 5 del plan)**: servidor A2A v1.0 en Python (`a2a-sdk` 1.3.0) con el grafo LangGraph 1.2.20
+`gather_context → diagnose → plan_actions → delegate_drafts → report`, `mesh-tools` (MCP 2026-07-28 sin estado, `mcp`
+2.3.0) sobre una instantánea grabada y un registro que solo usa tarjetas firmadas por claves fijadas
+([ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)). Trayectorias de `make check` con el LLM doble y el `comms`
+real (`fake-llm`): `renfe-r1-infrastructure`, causa técnica, 2 herramientas más pedidas por el LLM, aviso ca/es y
+propuesta de ticket pendiente de `ops`; `renfe-network-rain`, causa meteorológica, tope de 4 llamadas alcanzado, el LLM
+pidió solo `ca` y la política envió ca/es/en; `renfe-r3-road-service`, diagnóstico reparado al segundo intento;
+`renfe-r7-low-information`, diagnóstico y plan deterministas tras salidas inválidas y tiempos agotados;
+`injection-r2n-airport`, 5 marcas de inyección, herramienta desconocida nunca llamada, diagnóstico que se decía aprobado
+rechazado y 7 acciones descartadas por la política (quedan un aviso y una propuesta de ticket). Imagen Python de 383 MB.
+
+Limitaciones de la PR 5 del plan: la instantánea solo tiene como datos reales los avisos GTFS-RT de Renfe; estado,
+puntualidad, meteorología, catálogo de líneas y los avisos `SYN-` son sintéticos de rodalies-pulse (`data/README.md`), y
+en producción `mesh-tools` se niega a servirlos hasta la PR 11. Las cifras de tokens son del guion del LLM doble, no de un
+modelo real. `propose_ticket` queda pendiente hasta `ops` (PR 8) y no hay aprobación humana todavía (PR 7). Tareas en
+memoria y sin deduplicar incidencias hasta la PR 6; sin OAuth2 hasta la PR 9. El modo JSON depende de que la pasarela
+acepte `response_format: json_object`; si no, actúa la alternativa determinista.

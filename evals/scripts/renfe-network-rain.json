@@ -1,0 +1,131 @@
+{
+  "incident_id": "AVISO_525666",
+  "description": "Real network-wide rain alert: the model asks for weather and punctuality, hits the four extra-call cap, and asks for Catalan only (the policy forces ca, es and en).",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_weather",
+            "args": {
+              "line_ids": [
+                "R1",
+                "R2N",
+                "R3",
+                "R4"
+              ]
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R2N",
+              "hours": 3
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 3900,
+          "output_tokens": 80
+        }
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R1",
+              "hours": 3
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R3",
+              "hours": 3
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R4",
+              "hours": 3
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 5200,
+          "output_tokens": 90
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_525666",
+          "summary": "Rain and the after-effects of the previous day's strike delay services across the Rodalies network; Renfe added road services.",
+          "probable_cause": "WEATHER",
+          "cause_detail": "Rain is reported along the coast (1.2 mm/h at Cabrils and Fabra) with gusts up to 24 km/h; several lines run below 82 % punctuality.",
+          "confidence": 0.7,
+          "affected_lines": [
+            "R1",
+            "R2",
+            "R2N",
+            "R3",
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 15,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_weather",
+              "ref": "0252D,0200E",
+              "summary": "rain and gusts at coastal stations"
+            },
+            {
+              "tool": "get_line_status",
+              "ref": "network",
+              "summary": "most lines degraded"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_525666",
+              "summary": "network-wide rain alert"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 6100,
+          "output_tokens": 300
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app"
+                ],
+                "languages": [
+                  "ca"
+                ]
+              },
+              "rationale": "Network-wide delays: tell passengers to plan ahead and check the road services."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 4200,
+          "output_tokens": 110
+        }
+      }
+    ]
+  }
+}

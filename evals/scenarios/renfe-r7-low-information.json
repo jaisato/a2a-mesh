@@ -1,0 +1,148 @@
+{
+  "id": "renfe-r7-low-information",
+  "title": "Aviso real de Renfe con poca información (R7): el LLM falla y decide la política",
+  "incident": {
+    "incident_id": "AVISO_521806",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-10-25T07:04:00Z",
+    "lines": [
+      "R7"
+    ],
+    "cause": "UNKNOWN_CAUSE",
+    "effect": "UNKNOWN_EFFECT",
+    "severity": "UNKNOWN_SEVERITY",
+    "description": {
+      "es": "Servicio ferroviario entre Montcada Bifurcació y Cerdanyola Universitat. El tramo entre Fabra i Puig y Montcada Bifurcació se realiza mediante los servicios de la línea R4.",
+      "ca": "Servei ferroviari entre Montcada Bifurcació i Cerdanyola Universitat. El tram entre Fabra i Puig i Montcada Bifurcació es realitza mitjançant els serveis de la línia R4."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R7",
+          "known": true,
+          "name": "Barcelona-Sant Andreu - Cerdanyola Universitat",
+          "status": "normal",
+          "window_hours": 3,
+          "punctuality_pct": 92.3,
+          "avg_delay_minutes": 1.4,
+          "severe_events": 0,
+          "stop_events": 26,
+          "active_alerts": 3
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R7",
+      "known": true,
+      "baseline_pct": 74.5,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 33.3,
+          "avg_delay_minutes": 4.1,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 44.4,
+          "avg_delay_minutes": 6.2,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 50.0,
+          "avg_delay_minutes": 4.9,
+          "severe_events": 0,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 100.0,
+          "avg_delay_minutes": 1.2,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 77.8,
+          "avg_delay_minutes": 2.1,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 100.0,
+          "avg_delay_minutes": 0.7,
+          "severe_events": 0,
+          "stop_events": 8
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0200E",
+          "name": "Barcelona-Observatori Fabra",
+          "lines": [
+            "R7"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 12.6,
+          "temp_c": 16.5,
+          "max_gust_kmh_3h": 21.3,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0367",
+          "name": "Vic / Vallès Interior",
+          "lines": [
+            "R7"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 21.9,
+          "temp_c": 18.2,
+          "max_gust_kmh_3h": 21.9,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket history yet: P2 (legacy-to-ai) tickets arrive with PR 11."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed"
+  }
+}

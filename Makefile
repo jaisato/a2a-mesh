@@ -10,14 +10,13 @@ COMPOSE := docker compose --env-file docker/versions.env $(if $(wildcard .env.lo
 	-f compose.yaml -f compose.local.yaml
 export MESH_UID := $(shell id -u)
 export MESH_GID := $(shell id -g)
-# One ES256 card signing key per agent (PR 5 and PR 8 add theirs).
-AGENT_KEYS := .local/keys/comms-agent.pem
-# The A2A Python SDK for the host-side checks (the diagnosis agent's own dependency from PR 5 on).
-A2A_SDK := --with 'a2a-sdk[signing]==1.3.0' --with cryptography==50.0.2
+# One ES256 card signing key per agent (PR 8 adds ops-agent's) and the trust file that pins them.
+AGENT_KEYS := .local/keys/comms-agent.pem .local/keys/diagnosis-agent.pem
+TRUST_FILE := .local/keys/trust.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down check conformance
+	down logs check conformance
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -92,8 +91,13 @@ lint-compose:
 	docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.conformance.yaml config --quiet
 
-# Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten.
-keys: $(AGENT_KEYS)
+# Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten; then the trust
+# file pins each key's RFC 7638 thumbprint for the registry (no trust on first use).
+keys: $(AGENT_KEYS) $(TRUST_FILE)
+
+$(TRUST_FILE): $(AGENT_KEYS)
+	@$(UV) python scripts/write-trust-file.py --out $@ \
+		$(foreach key,$(AGENT_KEYS),--key $(basename $(notdir $(key)))=$(key))
 
 .local/keys/%.pem:
 	@mkdir -p -m 700 .local/keys
@@ -106,9 +110,15 @@ up: keys
 down:
 	$(COMPOSE) down --remove-orphans
 
-# Against `make up`: signed card verified with the Python SDK, one draft_notice round trip.
+# Every service's logs, for a failed `make check` (integration.yml prints them before `make down`).
+logs:
+	$(COMPOSE) logs --no-color --timestamps
+
+# Against `make up`: comms-agent's signed card and one draft_notice round trip, then the five
+# eval scenarios through diagnosis-agent, which delegates the drafts to the real comms-agent.
 check:
-	$(UV) $(A2A_SDK) python scripts/check-comms.py
+	$(UV) python scripts/check-comms.py
+	$(UV) python scripts/check-diagnosis.py
 
 # The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent runs with
 # the TCK scenarios only while the TCK runs, then is recreated as `make up` left it.

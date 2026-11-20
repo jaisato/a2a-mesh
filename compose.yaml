@@ -46,7 +46,66 @@ services:
       start_period: 60s
       retries: 3
 
+  # The Python image serves both of the next services; only the command differs.
+  mesh-tools:
+    <<: *hardened
+    build: &python-build
+      context: .
+      dockerfile: docker/python.Dockerfile
+      args:
+        UV_IMAGE: ${UV_IMAGE:?pass --env-file docker/versions.env (use make)}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/python:local
+    command: ["mesh-tools"]
+    mem_limit: 128m  # about 56 MiB in use after the five scenarios
+    environment:
+      # Unset means production, which refuses the recorded synthetic world (PR 11 adds live data).
+      MESH_ENV: ${MESH_ENV:-production}
+      MESH_TOOLS_ALLOWED_HOSTS: "mesh-tools:*,127.0.0.1:*,localhost:*"
+    healthcheck: &python-health
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  diagnosis-agent:
+    <<: *hardened
+    build: *python-build
+    image: a2a-mesh/python:local
+    command: ["diagnosis-agent"]
+    mem_limit: 256m  # about 117 MiB in use after the five scenarios
+    depends_on:
+      mesh-tools:
+        condition: service_healthy
+      comms-agent:
+        condition: service_healthy
+    environment:
+      # Unset means production, which refuses the fake LLM; compose.local.yaml sets local.
+      MESH_ENV: ${MESH_ENV:-production}
+      MESH_PUBLIC_URL: http://diagnosis-agent:8080
+      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/diagnosis_agent_signing_key
+      MESH_TRUST_FILE: /run/secrets/mesh_trust
+      MESH_MCP_URL: http://mesh-tools:8080/mcp
+      # Offline by default: the scripted fake replays evals/scripts; set the MESH_LLM_* values in
+      # .env.local to use an OpenAI-compatible gateway.
+      MESH_LLM_PROVIDER: ${MESH_LLM_PROVIDER:-fake}
+      MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:-}
+      MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:-}
+      MESH_LLM_MODEL: ${MESH_LLM_MODEL:-fake-llm}
+      MESH_TASK_TOKEN_BUDGET: ${MESH_TASK_TOKEN_BUDGET:-60000}
+    secrets:
+      - diagnosis_agent_signing_key
+      - mesh_trust
+    healthcheck: *python-health
+
 secrets:
   # Created by `make keys` (0600, never printed).
   comms_agent_signing_key:
     file: .local/keys/comms-agent.pem
+  diagnosis_agent_signing_key:
+    file: .local/keys/diagnosis-agent.pem
+  # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).
+  mesh_trust:
+    file: .local/keys/trust.json

@@ -1,0 +1,114 @@
+{
+  "incident_id": "AVISO_525812",
+  "description": "Real R1 infrastructure alert: the model asks for punctuality and similar tickets, diagnoses a technical problem and plans a notice plus a ticket proposal.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R1",
+              "hours": 6
+            }
+          },
+          {
+            "name": "find_similar_tickets",
+            "args": {
+              "text": "Incidència d'infraestructura entre El Clot i Sant Adrià i entre Mataró i Arenys",
+              "line_ids": [
+                "R1"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1850,
+          "output_tokens": 70
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2600,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_525812",
+          "summary": "Infrastructure faults on two R1 sections (El Clot - Sant Adrià de Besòs and Mataró - Arenys de Mar) stop trains before the affected sections and lengthen journeys.",
+          "probable_cause": "TECHNICAL_PROBLEM",
+          "cause_detail": "Renfe reports infrastructure incidents on two sections; punctuality on R1 fell to 25-44 % in the afternoon and recovers to about 80 %.",
+          "confidence": 0.78,
+          "affected_lines": [
+            "R1"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 10,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1",
+              "summary": "R1 degraded, 76.7 % punctual over 3 h"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R1/6h",
+              "summary": "25-44 % punctual 14-16 h UTC, 83 % at 19 h"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_525812",
+              "summary": "Renfe alert on R1 infrastructure"
+            },
+            {
+              "tool": "find_similar_tickets",
+              "ref": "R1",
+              "summary": "no ticket history yet"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 3100,
+          "output_tokens": 310
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Passengers on R1 face stops and longer journeys; inform them on every channel."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure",
+                "priority": "P2"
+              },
+              "rationale": "Two infrastructure faults on R1 need a maintenance ticket for Adif follow-up."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2400,
+          "output_tokens": 160
+        }
+      }
+    ]
+  }
+}

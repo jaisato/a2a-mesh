@@ -15,6 +15,7 @@ PLANNED_SUBPACKAGES = (
     "contracts",
     "diagnosis",
     "policies",
+    "registry",
     "security",
     "telemetry",
     "tools",

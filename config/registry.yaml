@@ -1,0 +1,10 @@
+# Agents the orchestrator may delegate to. A card is used only if it is signed by a key pinned for
+# that agent in $MESH_TRUST_FILE (written by `make keys`), advertises only the skills listed here and
+# exposes an A2A 1.x JSON-RPC interface on base_url's origin (a2a_mesh.registry, ADR-0004).
+version: 1
+cache_ttl_seconds: 300
+agents:
+  comms-agent:
+    base_url: http://comms-agent:8080
+    jwks_url: http://comms-agent:8080/.well-known/jwks.json
+    skills: [draft_notice, publish_notice]
