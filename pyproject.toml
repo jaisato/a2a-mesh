@@ -7,7 +7,12 @@ requires-python = ">=3.13,<3.14"
 license = { file = "LICENSE" }
 authors = [{ name = "Jairo Sarabia" }]
 # Runtime dependencies arrive with the features that need them (a2a-sdk, temporalio, langgraph...).
-dependencies = []
+dependencies = [
+    "jsonschema==4.26.0",
+    "referencing==0.37.0",
+    "rfc3339-validator==0.1.4",
+    "rfc8785==0.1.4",
+]
 
 [dependency-groups]
 dev = [
@@ -19,6 +24,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.4",
+    "types-jsonschema==4.26.0.20261006",
 ]
 
 [build-system]
