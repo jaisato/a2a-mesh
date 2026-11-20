@@ -1,9 +1,9 @@
 """Interop: Agent Cards signed by another language verify with ``a2a.utils.signing`` here.
 
-PR 4 commits vectors produced by the Java comms agent's own JCS + JWS signer under
-``contracts/fixtures/agent-card-signing/``: ``{"card": <card JSON as served>, "jwks": {"keys":
-[...]}}``. Each must verify against a JWKS key whose ``kid`` is its RFC 7638 thumbprint, the same
-rule the registry applies, and fail once the card is altered.
+``contracts/fixtures/agent-card-signing/`` holds a card signed by the Java comms agent's own JCS +
+JWS signer (PR 4) and the same card re-signed with a2a-sdk, each as ``{"card": <card JSON as
+served>, "jwks": {"keys": [...]}}``. Each must verify against a JWKS key whose ``kid`` is its
+RFC 7638 thumbprint, the same rule the registry applies, and fail once the card is altered.
 """
 
 import json
@@ -19,7 +19,8 @@ from a2a_mesh.security import ALGORITHM, card_verifier, jwk_thumbprint
 from tests.support.cards import TestKey, build_card, card_bytes
 
 VECTORS = Path(__file__).resolve().parents[2] / "contracts" / "fixtures" / "agent-card-signing"
-FOUND = sorted(VECTORS.glob("*-signed-card.json"))
+# Named explicitly: a renamed or deleted vector must fail, not skip.
+SIGNED = ("java-signed-card.json", "python-signed-card.json")
 
 
 def _verify(vector: dict[str, Any]) -> None:
@@ -48,10 +49,13 @@ def test_a_python_signed_vector_round_trips_in_the_expected_format(tmp_path: Pat
         _verify(_tampered(vector))
 
 
-@pytest.mark.skipif(not FOUND, reason="the Java signing vector arrives with PR 4 (comms-agent)")
-@pytest.mark.parametrize("path", FOUND, ids=lambda path: path.name)
-def test_java_signed_cards_verify_and_detect_tampering(path: Path) -> None:
-    vector = json.loads(path.read_text(encoding="utf-8"))
+def test_both_signed_vectors_are_present() -> None:
+    assert sorted(path.name for path in VECTORS.glob("*-signed-card.json")) == list(SIGNED)
+
+
+@pytest.mark.parametrize("name", SIGNED)
+def test_signed_vectors_verify_and_detect_tampering(name: str) -> None:
+    vector = json.loads((VECTORS / name).read_text(encoding="utf-8"))
     _verify(vector)
     with pytest.raises(SignatureVerificationError):
         _verify(_tampered(vector))
