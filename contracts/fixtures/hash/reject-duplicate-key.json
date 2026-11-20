@@ -1,0 +1,4 @@
+{
+  "payload": {"priority": "P3", "priority": "P1"},
+  "expect": "reject"
+}

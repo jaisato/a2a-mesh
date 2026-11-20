@@ -5,10 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
-import java.math.BigDecimal;
 import java.nio.file.Files;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 class ContractValidatorTest {
@@ -136,12 +134,5 @@ class ContractValidatorTest {
   void malformedJsonIsNotAContractViolation() {
     assertThatIllegalArgumentException()
         .isThrownBy(() -> contracts.read("usage.v1", "{\"model\":", Object.class));
-  }
-
-  @Test
-  void refusesNumbersBeyondDoublePrecisionInsteadOfRounding() {
-    var tooBig = JsonNodeFactory.instance.numberNode(new BigDecimal("1e400"));
-
-    assertThatIllegalArgumentException().isThrownBy(() -> CanonicalJson.sha256Hex(tooBig));
   }
 }

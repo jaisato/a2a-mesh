@@ -9,13 +9,12 @@
     "micro": 0.000001,
     "below_micro": 1e-7,
     "exponent_form": 123e-2,
-    "just_below_1e21": 1e20,
-    "at_1e21": 1e21,
+    "positive_exponent": 1.50E+2,
     "max_safe_integer": 9007199254740991,
     "min_safe_integer": -9007199254740991,
+    "max_safe_in_exponent_form": 9.007199254740991e15,
     "min_subnormal": 5e-324,
-    "max_double": 1.7976931348623157e308,
     "money": 0.00068
   },
-  "sha256": "d38cf1ad1d600a367c06d5429d2670a4ccd7db7ee9dfe836afcdcdfcf628f1e4"
+  "sha256": "28a6939dd281fb516ba8143b5a2e88f1cd3e2a41daee04dab7fd48912dfe3a60"
 }

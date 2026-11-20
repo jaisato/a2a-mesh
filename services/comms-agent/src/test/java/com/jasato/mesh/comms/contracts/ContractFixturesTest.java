@@ -62,15 +62,22 @@ class ContractFixturesTest {
   }
 
   @TestFactory
-  Stream<DynamicTest> hashFixturesMatchJcsSha256() throws IOException {
+  Stream<DynamicTest> hashFixturesMatchJcsSha256OrAreRefused() throws IOException {
     return fixtures("hash/*.json").stream()
         .map(path ->
             DynamicTest.dynamicTest(
                 name(path),
                 () -> {
                   JsonNode fixture = read(path);
-                  assertThat(CanonicalJson.sha256Hex(fixture.get("payload")))
-                      .isEqualTo(fixture.get("sha256").asString());
+                  String text = Files.readString(path);
+                  if ("reject".equals(fixture.path("expect").asString(""))) {
+                    assertThatThrownBy(
+                            () -> CanonicalJson.sha256Hex(CanonicalJson.parse(text).get("payload")))
+                        .isInstanceOf(NonCanonicalJsonException.class);
+                  } else {
+                    assertThat(CanonicalJson.sha256Hex(CanonicalJson.parse(text).get("payload")))
+                        .isEqualTo(fixture.get("sha256").asString());
+                  }
                 }));
   }
 }

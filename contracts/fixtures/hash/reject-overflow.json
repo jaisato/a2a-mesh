@@ -1,0 +1,4 @@
+{
+  "payload": {"cost_usd": 1e400},
+  "expect": "reject"
+}

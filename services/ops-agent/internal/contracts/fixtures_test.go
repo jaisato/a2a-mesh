@@ -79,22 +79,26 @@ func TestFixturesCoverEveryEmbeddedContract(t *testing.T) {
 	}
 }
 
-func TestFixturesHashMatchesJCSSHA256(t *testing.T) {
+func TestFixturesHashMatchesJCSSHA256OrIsRefused(t *testing.T) {
 	for _, path := range fixtureFiles(t, "hash/*.json") {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			var fixture struct {
 				Payload json.RawMessage `json:"payload"`
 				SHA256  string          `json:"sha256"`
+				Expect  string          `json:"expect"`
 			}
 			if err := json.Unmarshal(readFile(t, path), &fixture); err != nil {
 				t.Fatal(err)
 			}
 			got, err := CanonicalSHA256(fixture.Payload)
-			if err != nil {
-				t.Fatal(err)
+			if fixture.Expect == "reject" {
+				if !errors.Is(err, ErrNotCanonical) {
+					t.Fatalf("want ErrNotCanonical, got %q, %v", got, err)
+				}
+				return
 			}
-			if got != fixture.SHA256 {
-				t.Fatalf("sha256 = %s, want %s", got, fixture.SHA256)
+			if err != nil || got != fixture.SHA256 {
+				t.Fatalf("sha256 = %s, %v; want %s", got, err, fixture.SHA256)
 			}
 		})
 	}

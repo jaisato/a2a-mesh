@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 import rfc8785
 
-from a2a_mesh.contracts import canonical_json, canonical_sha256
+from a2a_mesh.contracts import (
+    MAX_SAFE_INTEGER,
+    CanonicalizationError,
+    canonical_json,
+    canonical_sha256,
+    loads_exact,
+)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "contracts" / "fixtures"
 
@@ -17,10 +23,15 @@ RFC_SAMPLE_CANONICAL_HEX = (
 )
 
 
-def test_the_rfc_sample_canonicalises_to_the_published_bytes() -> None:
-    fixture = json.loads((FIXTURES / "hash" / "rfc8785-section-3-2-2.json").read_text("utf-8"))
+def test_the_jcs_library_produces_the_rfc_published_bytes() -> None:
+    # The cross-language fixture keeps the sample's strings but only numbers we hash exactly; put
+    # back the RFC's own numbers to check the library itself against section 3.2.4.
+    fixture = json.loads(
+        (FIXTURES / "hash" / "rfc8785-sample-in-safe-range.json").read_text("utf-8")
+    )
+    sample = fixture["payload"] | {"numbers": [333333333.33333329, 1e30, 4.50, 2e-3, 1e-27]}
 
-    assert canonical_json(fixture["payload"]) == bytes.fromhex(RFC_SAMPLE_CANONICAL_HEX)
+    assert rfc8785.dumps(sample) == bytes.fromhex(RFC_SAMPLE_CANONICAL_HEX)
 
 
 def test_the_hash_is_sha256_over_the_canonical_bytes() -> None:
@@ -34,7 +45,42 @@ def test_the_hash_is_sha256_over_the_canonical_bytes() -> None:
     assert canonical_sha256(payload) == hashlib.sha256(b'{"a":"x","b":1}').hexdigest()
 
 
-@pytest.mark.parametrize("value", [2**53, -(2**53), float("nan"), float("inf")])
-def test_values_json_numbers_cannot_carry_exactly_are_refused(value: float) -> None:
-    with pytest.raises(rfc8785.CanonicalizationError):
-        canonical_sha256({"n": value})
+@pytest.mark.parametrize(
+    "value", [2**53, -(2**53), 1e21, -9007199254740992.0, float("nan"), float("inf")]
+)
+def test_numbers_beyond_the_exact_range_are_refused(value: float) -> None:
+    with pytest.raises(CanonicalizationError):
+        canonical_sha256({"n": [value]})
+
+
+def test_the_safe_range_bounds_are_accepted() -> None:
+    payload = {"max": MAX_SAFE_INTEGER, "min": -MAX_SAFE_INTEGER, "float": 9007199254740991.0}
+
+    assert canonical_json(payload) == (
+        b'{"float":9007199254740991,"max":9007199254740991,"min":-9007199254740991}'
+    )
+
+
+def test_loads_exact_keeps_ordinary_json_values() -> None:
+    assert loads_exact('{"a": [1, -0, 0.1, 4.50, 1e-7, null, true, "x"]}') == {
+        "a": [1, 0, 0.1, 4.5, 1e-7, None, True, "x"]
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"a": 1, "a": 2}',
+        '{"n": NaN}',
+        '{"n": -Infinity}',
+        '{"n": 9007199254740992}',
+        '{"n": 12345678901234567890123}',
+        '{"n": 0.10000000000000001}',
+        '{"n": 1e-400}',
+        '{"n": 1e400}',
+        '{"n": 9007199254740993.0}',
+    ],
+)
+def test_loads_exact_refuses_what_would_not_hash_exactly(text: str) -> None:
+    with pytest.raises(CanonicalizationError):
+        loads_exact(text)

@@ -113,13 +113,30 @@ func TestDecodeProposeTicketInput(t *testing.T) {
 	}
 }
 
-func TestCanonicalSHA256RefusesWhatItCannotCanonicalise(t *testing.T) {
+func TestCanonicalSHA256RefusesWhatItCannotHashExactly(t *testing.T) {
 	for name, payload := range map[string]string{
-		"duplicate key":       `{"a": 1, "a": 2}`,
-		"beyond double range": `{"n": 1e400}`,
+		"duplicate key":          `{"a": 1, "a": 2}`,
+		"malformed":              `{"a": 1`,
+		"trailing data":          `{"a": 1} {}`,
+		"beyond double range":    `{"n": 1e400}`,
+		"beyond safe integers":   `[9007199254740992]`,
+		"hidden by rounding":     `[0.10000000000000001]`,
+		"underflow":              `[1e-400]`,
+		"exponent beyond int64":  `[1e-99999999999999999999]`,
+		"integral float too big": `[1e21]`,
 	} {
-		if _, err := CanonicalSHA256([]byte(payload)); err == nil {
-			t.Fatalf("%s: want an error", name)
+		t.Run(name, func(t *testing.T) {
+			if _, err := CanonicalSHA256([]byte(payload)); !errors.Is(err, ErrNotCanonical) {
+				t.Fatalf("want ErrNotCanonical, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCanonicalSHA256KeepsExactNumbers(t *testing.T) {
+	for _, payload := range []string{`[-0]`, `[-0.0]`, `[4.50]`, `[1.5E+2]`, `[9007199254740991]`, `[-9.007199254740991e15]`, `[5e-324]`, `[0.000001]`} {
+		if _, err := CanonicalSHA256([]byte(payload)); err != nil {
+			t.Fatalf("%s: %v", payload, err)
 		}
 	}
 }

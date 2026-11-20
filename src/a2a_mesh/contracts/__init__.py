@@ -7,7 +7,13 @@ agents validate and hash the same fixtures. This is the shared vocabulary, so it
 ``a2a_mesh`` package.
 """
 
-from a2a_mesh.contracts.canonical import canonical_json, canonical_sha256
+from a2a_mesh.contracts.canonical import (
+    MAX_SAFE_INTEGER,
+    CanonicalizationError,
+    canonical_json,
+    canonical_sha256,
+    loads_exact,
+)
 from a2a_mesh.contracts.models import (
     ActionPlan,
     AiDisclosure,
@@ -38,11 +44,13 @@ from a2a_mesh.contracts.validation import (
 __all__ = [
     "BASE_URI",
     "CONTRACTS_DIR_ENV",
+    "MAX_SAFE_INTEGER",
     "ActionPlan",
     "AiDisclosure",
     "ApprovalClaims",
     "ApprovedAct",
     "Budget",
+    "CanonicalizationError",
     "ContractError",
     "Contracts",
     "DiagnoseIncidentInput",
@@ -59,5 +67,6 @@ __all__ = [
     "canonical_sha256",
     "contracts_dir",
     "default_contracts",
+    "loads_exact",
     "validate",
 ]

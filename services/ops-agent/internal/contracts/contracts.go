@@ -14,8 +14,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gowebpki/jcs"
@@ -172,13 +175,80 @@ func Decode[T any](v *Validator, name string, data []byte) (T, error) {
 	return out, json.Unmarshal(data, &out)
 }
 
+// ErrNotCanonical marks JSON that CanonicalSHA256 refuses because its canonical form would not
+// identify it exactly, so a payload could change after approval and still match: numbers beyond
+// ±(2^53 − 1) or written more precisely than a double, duplicate keys, or malformed JSON.
+var ErrNotCanonical = errors.New("contracts: not exactly hashable JSON")
+
+const maxSafeInteger = 1<<53 - 1
+
 // CanonicalSHA256 is the lowercase hex SHA-256 of the RFC 8785 (JCS) form of a JSON document: the
-// payload_sha256 that approval tokens bind. Duplicate object keys are an error.
+// payload_sha256 that approval tokens bind. It fails with ErrNotCanonical like the Python and Java
+// implementations do.
 func CanonicalSHA256(data []byte) (string, error) {
+	if err := checkNumbers(data); err != nil {
+		return "", err
+	}
 	canonical, err := jcs.Transform(data)
 	if err != nil {
-		return "", fmt.Errorf("contracts: canonical json: %w", err)
+		return "", fmt.Errorf("%w: duplicate key", ErrNotCanonical) // syntax was already checked
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// checkNumbers walks the document's tokens, keeping each number's text as written.
+func checkNumbers(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: malformed JSON", ErrNotCanonical)
+		}
+		if number, ok := token.(json.Number); ok && !exact(string(number)) {
+			return fmt.Errorf("%w: number ending at byte %d", ErrNotCanonical, decoder.InputOffset())
+		}
+	}
+}
+
+// exact reports whether a JSON number lies within ±(2^53 − 1) and denotes exactly the value of its
+// canonical (ES6 shortest round-trip) form.
+func exact(number string) bool {
+	f, err := strconv.ParseFloat(number, 64)
+	if err != nil || math.Abs(f) > maxSafeInteger {
+		return false
+	}
+	canonical, _ := jcs.NumberToJSON(f) // f is finite here
+	written, ok := decimal(number)
+	want, _ := decimal(canonical) // NumberToJSON never writes an out-of-range exponent
+	return ok && written == want
+}
+
+// decimal reduces a JSON number to sign, significant digits and exponent, so equal values compare
+// equal as strings without arbitrary-precision arithmetic (a hostile 1e-999999999 stays cheap).
+func decimal(number string) (string, bool) {
+	sign, number := "", strings.ToLower(number)
+	if rest, negative := strings.CutPrefix(number, "-"); negative {
+		sign, number = "-", rest
+	}
+	mantissa, exponent, hasExponent := strings.Cut(number, "e")
+	exp := 0
+	if hasExponent {
+		var err error
+		if exp, err = strconv.Atoi(exponent); err != nil {
+			return "", false
+		}
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	significant := strings.TrimRight(digits, "0")
+	if significant == "" {
+		return "0", true
+	}
+	exp += len(digits) - len(significant) - len(fraction)
+	return sign + significant + "e" + strconv.Itoa(exp), true
 }
