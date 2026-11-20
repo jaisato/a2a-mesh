@@ -21,6 +21,7 @@ activada la carga remota.
 | `notice-draft.v1` | Borrador de aviso en un idioma con la etiqueta del art. 50 del Reglamento de IA | `comms` | workflow, consola, `comms` (`publish_notice`) |
 | `propose-ticket-input.v1` | Entrada de `propose_ticket`: acción, incidencia, diagnóstico y presupuesto | workflow | `ops` |
 | `ticket-proposal.v1` | Propuesta de ticket con su `dedupe_key` | `ops` | workflow, consola, `ops` (`open_ticket`) |
+| `open-ticket-input.v1` | Entrada de `open_ticket`, el primer efecto lateral: acción, la propuesta exacta que aprobó el humano y el token de aprobación (JWS compacto ES256; el esquema solo acota su forma) | workflow | `ops`, que verifica la firma y liga los claims a la acción y al hash de la propuesta tal como llega |
 | `ticket-ref.v1` | Referencia del ticket abierto; `external_ref` es la `dedupe_key` | `ops` (`open_ticket`) | workflow e informe final |
 | `review-decision.v1` | Decisión humana sobre una acción: aprobar, rechazar o editar (con `edited_payload` si y solo si edita) | consola | Update `review` del workflow |
 | `approval-claims.v1` | Claims del token de aprobación JWS ES256 | consola | validador del Update, `comms` y `ops` |
@@ -96,7 +97,7 @@ La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que re
 
 ## Fixtures
 
-`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 47 y 168), con
+`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 50 y 178), con
 datos sintéticos de Rodalies y sin datos personales. Cada inválida parte de una válida y rompe **una sola** regla, y el
 nombre del fichero dice cuál (`edit-without-payload.json`, `description-too-long.json`). Los tres lenguajes recorren todas:
 aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si aparece una diferencia entre validadores, se
