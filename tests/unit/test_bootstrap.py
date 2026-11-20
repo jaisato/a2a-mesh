@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import stat
@@ -19,10 +20,15 @@ def checkout(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _bootstrap(checkout: Path) -> subprocess.CompletedProcess[str]:
+def _bootstrap(
+    checkout: Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    bash = shutil.which("bash")
+    assert bash is not None
     return subprocess.run(
-        ["bash", str(checkout / "scripts" / "bootstrap.sh")],
+        [bash, str(checkout / "scripts" / "bootstrap.sh")],
         capture_output=True,
+        env={**os.environ, **(env or {})},
         text=True,
         check=False,
         cwd="/",
@@ -91,3 +97,58 @@ def test_refuses_a_symlinked_env_file(
     assert result.returncode != 0
     assert "symlink" in result.stderr
     assert target.read_text() == ""
+
+
+def test_fails_naming_a_key_that_is_present_but_empty(checkout: Path) -> None:
+    (checkout / ".env.local").write_text("POSTGRES_PASSWORD=\n")
+
+    result = _bootstrap(checkout)
+
+    assert result.returncode != 0
+    assert "POSTGRES_PASSWORD" in result.stderr
+    assert (checkout / ".env.local").read_text() == "POSTGRES_PASSWORD=\n"
+
+
+def test_appends_on_a_new_line_when_the_file_lacks_a_trailing_newline(checkout: Path) -> None:
+    (checkout / ".env.local").write_text("CUSTOM=kept")
+
+    result = _bootstrap(checkout)
+
+    assert result.returncode == 0, result.stderr
+    env = _read_env(checkout)
+    assert env["CUSTOM"] == "kept"
+    assert re.fullmatch(r"[0-9a-f]{64}", env["POSTGRES_PASSWORD"])
+
+
+def _stub_path(tmp_path: Path, name: str, body: str) -> str:
+    """PATH that resolves ``name`` to a stub and everything else to the real tools."""
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    stub = stubs / name
+    stub.write_text(f"#!/bin/sh\n{body}\n")
+    stub.chmod(0o755)
+    return f"{stubs}:{os.environ['PATH']}"
+
+
+def test_fails_when_the_random_source_fails(checkout: Path, tmp_path: Path) -> None:
+    path = _stub_path(tmp_path, "od", "exit 1")
+
+    result = _bootstrap(checkout, {"PATH": path})
+
+    assert result.returncode != 0
+    assert "POSTGRES_PASSWORD=" not in (checkout / ".env.local").read_text()
+
+
+def test_works_without_flock(checkout: Path, tmp_path: Path) -> None:
+    stubs = tmp_path / "no-flock"
+    stubs.mkdir()
+    for tool in ("bash", "chmod", "dirname", "grep", "mkdir", "od", "tail", "tr"):
+        real = shutil.which(tool)
+        assert real is not None, tool
+        (stubs / tool).symlink_to(real)
+
+    result = _bootstrap(checkout, {"PATH": str(stubs)})
+
+    assert result.returncode == 0, result.stderr
+    assert "flock" in result.stderr
+    assert re.fullmatch(r"[0-9a-f]{64}", _read_env(checkout)["POSTGRES_PASSWORD"])
