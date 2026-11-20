@@ -6,7 +6,7 @@
 | 0 Fundaciones | 2 `ci/github-actions` | fusionada (#2) | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
 | 1 Contratos y A2A | 3 `feat/contracts` | fusionada (#4) | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | fusionada (#5) | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
-| 1 Contratos y A2A | 5 `feat/diagnosis-agent` | en revisión | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
+| 1 Contratos y A2A | 5 `feat/diagnosis-agent` | fusionada (#6) | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
 | 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
 | 3 Go, seguridad e integración | 8 `feat/ops-agent` | pendiente | — |
@@ -22,6 +22,12 @@
 Este fichero registra comprobaciones reales y limitaciones; el alcance aceptado está en [`plan.md`](plan.md). La PR 3
 del plan se fusionó como #4 (Dependabot ocupó la #3), así que los números de PR de GitHub ya no coinciden con los del
 plan.
+
+**Fase 1 cerrada (20-11-2026).** `main` en `62874d4`: contratos compartidos, `comms-agent` (Java) y `diagnosis-agent`
++ `mesh-tools` (Python) se hablan por A2A v1.0 con tarjetas firmadas y claves fijadas; `make keys up check down`
+completa los 5 escenarios contra el agente Java real. Pendiente de la fase 2 en adelante: Temporal y aprobación humana
+(PR 6–7), el agente Go y la seguridad OAuth2 (PR 8–9). Seguimiento abierto para la PR 7: quitar la query y el fragmento
+de las URL permitidas en `DraftPolicy` (hoy la lista blanca está vacía por defecto).
 
 La fase 0 solo puso fundaciones: los servicios exponían salud y nada más. Desde la PR 4 del plan hay un servidor A2A
 (`comms`) y un primer `compose.yaml`, y desde la PR 5 una incidencia recorre `diagnosis` → `mesh-tools` → `comms` en
