@@ -15,6 +15,6 @@
   },
   "requested_by": "eval-runner/eval-runner/eval-runner/eval-runner/eval-runner/eval",
   "budget": {
-    "remaining_tokens": 100000000
+    "remaining_tokens": 10000000
   }
 }

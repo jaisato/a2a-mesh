@@ -13,7 +13,7 @@
     "cost_usd": { "type": "number", "minimum": 0, "maximum": 1000 }
   },
   "$defs": {
-    "tokens": { "type": "integer", "minimum": 0, "maximum": 100000000 },
+    "tokens": { "type": "integer", "minimum": 0, "maximum": 10000000 },
     "budget": {
       "description": "Token budget left for a delegated task; the agent stops before exceeding it and reports its Usage.",
       "type": "object",

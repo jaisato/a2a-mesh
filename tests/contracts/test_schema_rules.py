@@ -52,7 +52,7 @@ def test_schema_declares_draft_2020_12_and_its_own_id(path: Path) -> None:
 
 
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda path: path.name)
-def test_objects_are_closed_and_strings_and_arrays_bounded(path: Path) -> None:
+def test_objects_are_closed_and_numbers_strings_and_arrays_bounded(path: Path) -> None:
     for node, conditional in _subschemas(_schema(path)):
         if "properties" in node and not conditional:
             assert node.get("additionalProperties") is False, node
@@ -62,6 +62,11 @@ def test_objects_are_closed_and_strings_and_arrays_bounded(path: Path) -> None:
             assert "maxLength" in node, node
         if node.get("type") == "array":
             assert "maxItems" in node, node
+        if node.get("type") in ("integer", "number") or (
+            "maxLength" in node and "type" not in node
+        ):
+            assert "maximum" in node, node
+            assert "minimum" in node or "exclusiveMinimum" in node, node
 
 
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda path: path.name)

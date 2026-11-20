@@ -49,16 +49,18 @@
       "description": "A free-form JSON object, bounded at every level.",
       "type": "object",
       "maxProperties": 50,
-      "propertyNames": { "maxLength": 64 },
+      "propertyNames": { "type": "string", "maxLength": 64 },
       "additionalProperties": { "$ref": "#/$defs/json_value" }
     },
     "json_value": {
-      "description": "Any JSON value whose strings, arrays and objects are bounded; type-specific keywords ignore other types.",
+      "description": "Any JSON value whose numbers, strings, arrays and objects are bounded; type-specific keywords ignore other types. Numbers stay within +/-(2^53 - 1) so they hash exactly.",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991,
       "maxLength": 2000,
       "maxItems": 50,
       "items": { "$ref": "#/$defs/json_value" },
       "maxProperties": 50,
-      "propertyNames": { "maxLength": 64 },
+      "propertyNames": { "type": "string", "maxLength": 64 },
       "additionalProperties": { "$ref": "#/$defs/json_value" }
     },
     "cause": {

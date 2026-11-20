@@ -33,7 +33,12 @@
   },
   "$defs": {
     "slug": { "type": "string", "maxLength": 63, "pattern": "^[a-z][a-z0-9-]{1,62}$" },
-    "numeric_date": { "type": "integer", "minimum": 0, "maximum": 253402300799 },
+    "numeric_date": {
+      "description": "Epoch seconds between 2000-01-01T00:00:00Z and 2100-01-01T00:00:00Z.",
+      "type": "integer",
+      "minimum": 946684800,
+      "maximum": 4102444800
+    },
     "sha256_hex": { "type": "string", "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
     "skill": { "enum": ["draft_notice", "publish_notice", "propose_ticket", "open_ticket"] }
   }
