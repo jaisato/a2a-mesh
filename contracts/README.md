@@ -27,17 +27,33 @@ activada la carga remota.
 | `usage.v1` | Consumo de LLM de una tarea delegada; viaja en los metadatos de la tarea o del artefacto A2A con la clave `mesh.usage`. Sus `$defs/budget` son el presupuesto que reciben los agentes | cada agente con LLM | libro de presupuesto del workflow |
 | `scenario.v1` | Formato de los escenarios de evals: incidencia, salidas grabadas de las herramientas y expectativas | autores de evals | evals (PR 13) |
 
-En el código se nombran sin el sufijo: `validate("incident.v1", data)` en Python, `contracts.read("notice-draft.v1",
-json, NoticeDraft.class)` en Java y `contracts.Decode[TicketProposal](v, "ticket-proposal.v1", data)` en Go.
+En el código se nombran sin el sufijo. La entrada no confiable llega siempre como **bytes** y pasa por el parser estricto
+antes de validarse: `validate_json("incident.v1", data)` o `Incident.from_json(data)` en Python,
+`contracts.read("notice-draft.v1", bytes, NoticeDraft.class)` en Java y
+`contracts.Decode[TicketProposal](v, "ticket-proposal.v1", data)` en Go.
 
 ## Entradas no confiables
 
 - Todo lo que llega de fuera o sale de un LLM es **no confiable**: el texto de la alerta (`incident.description`), el
   diagnóstico, el plan y los borradores. `incident.description` puede contener inyección de prompt; los agentes lo tratan
   como datos y nunca como instrucciones (la fixture `prompt-injection-is-only-data.json` es válida a propósito).
-- Por eso todos los objetos son cerrados (`additionalProperties: false`) y todo texto y toda lista tienen `maxLength` o
-  `maxItems`; los objetos libres (`params` del plan y salidas grabadas de herramientas) usan `incident.v1#/$defs/json_object`,
-  acotado en cada nivel. `tests/contracts/test_schema_rules.py` lo comprueba en cada esquema.
+- **Un solo parser estricto, con las mismas reglas en los tres lenguajes**, lee todo JSON no confiable antes de validarlo o
+  hashearlo (`loads_exact` en Python, `CanonicalJson.parse(byte[])` en Java, `checkJSON` dentro de `Validate` y
+  `CanonicalSHA256` en Go). Rechaza: documentos de más de 128 KiB, UTF-8 inválido (incluidos los sustitutos codificados en
+  UTF-8), anidamiento de más de 32 niveles, literales numéricos de más de 100 caracteres, números que un double no lleva
+  exactos (ver abajo), NaN e infinito, sustitutos UTF-16 sin pareja (un escape U+D800 suelto) en claves o valores, claves
+  duplicadas, documentos vacíos o sin cerrar y datos tras el valor. Un documento rechazado es una violación `"json"` en la
+  raíz. `fixtures/json/` fija cada regla justo en el límite y un paso más allá; `invalid-utf-8.json` y
+  `utf-8-encoded-surrogate.json` contienen a propósito bytes que no son UTF-8.
+- Los enteros escritos con decimales (`20.0`, `1.5E+2`) son enteros para JSON Schema y se aceptan igual en los tres
+  lenguajes: Python y Java los convierten a entero y Go los reescribe antes de decodificar en campos `int`.
+- Todos los objetos son cerrados (`additionalProperties: false`), todo texto y toda lista tienen `maxLength` o `maxItems`
+  y todo número `minimum` y `maximum`. Los objetos libres (`params` del plan y salidas grabadas de herramientas) usan
+  `incident.v1#/$defs/json_object`: como mucho 4 niveles de contenedores, solo escalares por debajo y cada nivel acotado.
+  `tests/contracts/test_schema_rules.py` lo comprueba en cada esquema.
+- Las marcas de tiempo siguen RFC 3339 con `T` y `Z` en mayúscula, sin segundo intercalar (`:60`) y con 9 decimales como
+  máximo: un `pattern` fija la gramática igual en los tres validadores (sin salto de línea final) y `format: date-time`
+  añade la validez del calendario (`2026-02-30` no existe).
 - Ningún campo permite que el plan diga que una acción no necesita aprobación: eso lo decide `policies.yaml` fuera del
   LLM, y las skills con efectos (`publish_notice`, `open_ticket`) no se pueden planificar.
 - El orquestador construye la entrada de cada skill a partir de la acción del plan ya validada y la valida contra el
@@ -45,6 +61,10 @@ json, NoticeDraft.class)` en Java y `contracts.Decode[TicketProposal](v, "ticket
   a validar en su frontera A2A.
 - Los errores de validación devuelven puntero JSON (RFC 6901) y palabra clave, nunca el valor: no reenvían texto no
   confiable a logs ni respuestas.
+- `review-decision.v1.edited_payload` solo exige ser un borrador de aviso o una propuesta de ticket válidos: el esquema no
+  puede atarlo a la acción revisada. El validador del Update y el agente destino comprueban además que su `action_id` e
+  `incident_id` son los de la acción pendiente y que su tipo corresponde a la skill (borrador para `publish_notice`,
+  propuesta para `open_ticket`); la consola solo firma el hash de un payload ya comprobado así.
 
 ## Aprobaciones y hash canónico
 
@@ -52,18 +72,19 @@ json, NoticeDraft.class)` en Java y `contracts.Decode[TicketProposal](v, "ticket
 exacto que aprobó el humano (el borrador o la propuesta, o el `edited_payload` si lo editó), en hexadecimal en minúsculas.
 La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que recibe: si no coincide, rechaza.
 
-- Un verificador hashea el **texto recibido**, no un objeto ya convertido a double: Python
-  `canonical_sha256(loads_exact(texto))`, Java `CanonicalJson.sha256Hex(CanonicalJson.parse(texto))` y Go
-  `contracts.CanonicalSHA256(bytes)`, sobre `rfc8785`, `java-json-canonicalization` y `gowebpki/jcs`.
+- Un verificador hashea los **bytes recibidos** con el parser estricto, nunca un objeto ya convertido a double ni un texto
+  ya decodificado: Python `canonical_sha256(loads_exact(datos))`, Java `CanonicalJson.sha256Hex(CanonicalJson.parse(bytes))`
+  y Go `contracts.CanonicalSHA256(bytes)`, sobre `rfc8785`, `java-json-canonicalization` y `gowebpki/jcs`.
 - **Dos payloads distintos nunca comparten forma canónica.** Si no, un orquestador comprometido podría cambiar un entero
   grande tras la aprobación y el verificador, que redondea a double al canonicalizar, seguiría viendo el mismo hash. Por
   eso los tres lenguajes rechazan con un error tipado (`CanonicalizationError`, `NonCanonicalJsonException`,
   `ErrNotCanonical`): todo número fuera de ±(2^53 − 1) (incluido `1e21`), todo número cuyo texto no denote exactamente el
-  valor de su forma canónica (`0.10000000000000001`, `20.000000000000001`, `1e-400`, `1e400`), NaN e infinito, y las
-  claves duplicadas. «Exactamente representable» se entiende así: `0.1` vale, porque su forma canónica `0.1` denota el
+  valor de su forma canónica (`0.10000000000000001`, `20.000000000000001`, `1e-400`, `1e400`), NaN e infinito, las
+  claves duplicadas, los sustitutos sin pareja (Java los escribía como `?`, así que un U+D800 suelto colisionaba con
+  `"?"`) y el UTF-8 inválido. «Exactamente representable» se entiende así: `0.1` vale, porque su forma canónica `0.1` denota el
   mismo decimal que el texto.
 - Los esquemas acotan además cada número (`minimum`/`maximum`): tokens ≤ 10 000 000, `cost_usd` ≤ 1000, `iat`/`exp` entre
-  2000 y 2100 y los números libres de `json_value` dentro de ±(2^53 − 1).
+  2000 y 2100 y los números libres de `json_object` dentro de ±(2^53 − 1).
 - `fixtures/hash/*.json` fija el resultado: `{"payload": …, "sha256": …}` para los que se hashean (muestra del RFC con sus
   cadenas y escapes, orden de claves por unidades UTF-16, catalán con `·`, escapes, formatos numéricos como `1.0`,
   `1.50E+2`, `-0` o `5e-324`, enteros en el límite y listas anidadas) y `{"payload": …, "expect": "reject"}` para los que
@@ -74,7 +95,7 @@ La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que re
 
 ## Fixtures
 
-`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 43 y 150), con
+`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 44 y 159), con
 datos sintéticos de Rodalies y sin datos personales. Cada inválida parte de una válida y rompe **una sola** regla, y el
 nombre del fichero dice cuál (`edit-without-payload.json`, `description-too-long.json`). Los tres lenguajes recorren todas:
 aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si aparece una diferencia entre validadores, se

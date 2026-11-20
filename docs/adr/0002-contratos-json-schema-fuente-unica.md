@@ -37,6 +37,11 @@ se tipan en Python y cómo se calcula el hash.
   forma canónica no lo identifica exactamente (ver Consecuencias): `rfc8785` 0.1.4 (Trail of Bits) en Python,
   `io.github.erdtman:java-json-canonicalization` 1.1 (publicada por uno de los autores del RFC) en Java y
   `github.com/gowebpki/jcs` v1.0.2 en Go.
+- **Un parser estricto común** lee los bytes no confiables antes de validar o hashear, con las mismas reglas en los tres
+  lenguajes: 128 KiB, UTF-8 estricto, 32 niveles, literales numéricos de 100 caracteres, números exactos, sin sustitutos
+  sin pareja, sin claves duplicadas y un solo valor. Los parsers por defecto difieren justo ahí (Jackson cambiaba un
+  sustituto suelto por `?`, `encoding/json` por U+FFFD, Python redondeaba los decimales), y cada diferencia es un payload
+  que un lenguaje acepta y otro no, o dos payloads con el mismo hash.
 - **Errores**: puntero JSON y palabra clave, nunca el valor, en los tres lenguajes.
 - **Versionado**: un `.v1` fusionado es inmutable; un cambio incompatible es un `.v2` al lado.
 
