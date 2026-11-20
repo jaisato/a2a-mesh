@@ -54,17 +54,19 @@ def test_schema_declares_draft_2020_12_and_its_own_id(path: Path) -> None:
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda path: path.name)
 def test_objects_are_closed_and_numbers_strings_and_arrays_bounded(path: Path) -> None:
     for node, conditional in _subschemas(_schema(path)):
+        declared = node.get("type", [])
+        types = {declared} if isinstance(declared, str) else set(declared)
+        if any(key in node for key in ("maxLength", "maxItems", "maxProperties", "maximum")):
+            assert types, f"bounds without a type: {node}"
         if "properties" in node and not conditional:
             assert node.get("additionalProperties") is False, node
-        if node.get("type") == "object" and node.get("additionalProperties") is not False:
+        if "object" in types and node.get("additionalProperties") is not False:
             assert "maxProperties" in node, node
-        if node.get("type") == "string":
+        if "string" in types:
             assert "maxLength" in node, node
-        if node.get("type") == "array":
+        if "array" in types:
             assert "maxItems" in node, node
-        if node.get("type") in ("integer", "number") or (
-            "maxLength" in node and "type" not in node
-        ):
+        if types & {"integer", "number"}:
             assert "maximum" in node, node
             assert "minimum" in node or "exclusiveMinimum" in node, node
 
