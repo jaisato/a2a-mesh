@@ -14,6 +14,7 @@ from a2a_mesh.adapters.llm import (
     ScriptedChatModel,
     ScriptError,
     build_chat_model,
+    is_estimated,
     load_scripts,
     usage_record,
 )
@@ -178,6 +179,18 @@ def test_usage_record_prices_reported_tokens() -> None:
     }
 
 
-def test_usage_record_estimates_missing_usage() -> None:
-    record = usage_record(AIMessage("a" * 40), LlmSettings("fake", FAKE_MODEL))
-    assert record == {"model": FAKE_MODEL, "input_tokens": 0, "output_tokens": 10, "cost_usd": 0.0}
+def test_usage_record_estimates_missing_usage_from_prompt_and_answer() -> None:
+    answer = AIMessage("a" * 40)
+    prompt = [SystemMessage("s" * 400), HumanMessage("h" * 800)]
+    record = usage_record(answer, LlmSettings("fake", FAKE_MODEL), prompt)
+    assert record == {
+        "model": FAKE_MODEL,
+        "input_tokens": 300,
+        "output_tokens": 10,
+        "cost_usd": 0.0,
+    }
+    assert is_estimated(answer)
+    reported = AIMessage(
+        "x", usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    )
+    assert not is_estimated(reported)

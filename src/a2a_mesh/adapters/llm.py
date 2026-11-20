@@ -37,6 +37,7 @@ __all__ = [
     "ScriptError",
     "ScriptedChatModel",
     "build_chat_model",
+    "is_estimated",
     "load_scripts",
     "usage_record",
 ]
@@ -259,13 +260,20 @@ def build_chat_model(settings: LlmSettings) -> BaseChatModel:
     )
 
 
-def usage_record(message: AIMessage, settings: LlmSettings) -> dict[str, Any]:
-    """The ``usage.v1`` record of one model answer; estimated when the gateway sends no usage."""
+def usage_record(
+    message: AIMessage, settings: LlmSettings, prompt: Sequence[BaseMessage] = ()
+) -> dict[str, Any]:
+    """The ``usage.v1`` record of one model answer.
+
+    When the gateway sends no ``usage_metadata`` both sides are estimated at one token per four
+    characters (prompt and answer text); ``is_estimated`` tells the ledger so.
+    """
     metadata = message.usage_metadata
     if metadata is not None:
         input_tokens, output_tokens = metadata["input_tokens"], metadata["output_tokens"]
     else:
-        input_tokens, output_tokens = 0, len(_text(message)) // _CHARS_PER_TOKEN
+        input_tokens = sum(len(_text(m)) for m in prompt) // _CHARS_PER_TOKEN
+        output_tokens = len(_text(message)) // _CHARS_PER_TOKEN
     input_tokens = min(max(input_tokens, 0), _MAX_TOKENS)
     output_tokens = min(max(output_tokens, 0), _MAX_TOKENS)
     cost = (
@@ -278,3 +286,8 @@ def usage_record(message: AIMessage, settings: LlmSettings) -> dict[str, Any]:
         "output_tokens": output_tokens,
         "cost_usd": min(round(cost, 6), 1000.0),  # micro-dollars
     }
+
+
+def is_estimated(message: AIMessage) -> bool:
+    """Whether ``usage_record`` had to estimate this answer's tokens."""
+    return message.usage_metadata is None
