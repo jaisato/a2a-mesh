@@ -1,0 +1,103 @@
+{
+  "incident_id": "rp-20261120-0742-r2n",
+  "outcome": "completed",
+  "diagnosis_source": "llm",
+  "plan_source": "llm",
+  "input_flags": [],
+  "steps": [
+    "gather_context",
+    "publish"
+  ],
+  "llm_calls": 4,
+  "tool_calls": [
+    {
+      "tool": "get_line_status",
+      "origin": "deterministic",
+      "ok": true
+    },
+    {
+      "tool": "get_active_incidents",
+      "origin": "deterministic",
+      "ok": true
+    },
+    {
+      "tool": "get_line_punctuality",
+      "origin": "llm",
+      "ok": true
+    }
+  ],
+  "policy_drops": [],
+  "actions": [
+    {
+      "action_id": "act-r2n-notice",
+      "skill": "draft_notice",
+      "agent": "comms-agent",
+      "status": "drafted",
+      "languages": [
+        "ca",
+        "es",
+        "en"
+      ],
+      "notice_ids": [
+        "ntc-r2n-notice-ca",
+        "ntc-r2n-notice-es",
+        "ntc-r2n-notice-en"
+      ]
+    },
+    {
+      "action_id": "act-r2n-ticket",
+      "skill": "propose_ticket",
+      "agent": "ops-agent",
+      "status": "pending_agent",
+      "languages": [],
+      "notice_ids": []
+    }
+  ],
+  "budget": {
+    "limit_tokens": 60000,
+    "used_tokens": 5230,
+    "remaining_tokens": 54770
+  },
+  "usage": [
+    {
+      "step": "gather_context",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1200,
+        "output_tokens": 60,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "diagnose",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1500,
+        "output_tokens": 300,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "plan_actions",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1400,
+        "output_tokens": 250,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "delegate_drafts",
+      "agent": "comms-agent",
+      "usage": {
+        "model": "gemini-2.5-flash",
+        "input_tokens": 300,
+        "output_tokens": 220,
+        "cost_usd": 0.0012
+      }
+    }
+  ]
+}
