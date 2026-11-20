@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -172,3 +173,57 @@ async def test_a_task_that_never_finishes_times_out(payload: dict[str, Any]) -> 
     client = A2AClient(transport=_scripted(results, []), timeout_seconds=0.05, poll_seconds=0.01)
     with pytest.raises(AgentUnavailable, match="in time"):
         await _call(client, _endpoint(), payload)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "result",
+    [
+        "not a task",
+        [1, 2],
+        {"task": {"id": 5, "status": {"state": "TASK_STATE_COMPLETED"}}},
+    ],
+    ids=["string", "list", "id-wrong-type"],
+)
+async def test_malformed_results_are_invalid_output(payload: dict[str, Any], result: Any) -> None:
+    client = A2AClient(transport=_scripted([{"result": result}], []))
+    with pytest.raises(InvalidAgentOutput, match="malformed result"):
+        await _call(client, _endpoint(), payload)
+
+
+class _SlowGetTask(httpx.AsyncBaseTransport):
+    """SendMessage answers WORKING at once; GetTask answers COMPLETED only after a second."""
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(await request.aread())
+        if body["method"] == "SendMessage":
+            result: dict[str, Any] = {"task": _task("TASK_STATE_WORKING")}
+        else:
+            await asyncio.sleep(1.0)
+            artifact = {"artifactId": "a-1", "parts": [{"data": DRAFT}]}
+            result = _task("TASK_STATE_COMPLETED", artifacts=[artifact])
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+
+@pytest.mark.anyio
+async def test_each_call_only_gets_the_time_left_before_the_deadline(
+    payload: dict[str, Any],
+) -> None:
+    ticks = iter([0.0, 0.0, 9.0, 9.95])  # deadline set, send, poll check, get_task
+
+    client = A2AClient(
+        transport=_SlowGetTask(), timeout_seconds=10, poll_seconds=0, clock=lambda: next(ticks)
+    )
+    with pytest.raises(AgentUnavailable, match="unavailable: TimeoutError"):
+        await _call(client, _endpoint(), payload)
+
+
+@pytest.mark.anyio
+async def test_no_call_starts_after_the_deadline(payload: dict[str, Any]) -> None:
+    seen: list[httpx.Request] = []
+    client = A2AClient(
+        transport=_scripted([], seen), timeout_seconds=1, clock=iter([0.0, 5.0]).__next__
+    )
+    with pytest.raises(AgentUnavailable, match="in time"):
+        await _call(client, _endpoint(), payload)
+    assert seen == []

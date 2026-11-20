@@ -9,8 +9,9 @@ agent's ``mesh.usage`` (``usage.v1``) from the task metadata.
 """
 
 import asyncio
+import functools
 import time
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -108,6 +109,7 @@ class A2AClient:
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_seconds: float = 60.0,
         poll_seconds: float = 0.5,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._http = httpx.AsyncClient(
             headers={VERSION_HEADER: PROTOCOL_VERSION_1_0},
@@ -116,6 +118,7 @@ class A2AClient:
         )
         self._timeout = timeout_seconds
         self._poll = poll_seconds
+        self._clock = clock
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -141,16 +144,17 @@ class A2AClient:
             ),
             configuration=SendMessageConfiguration(accepted_output_modes=[_JSON]),
         )
-        deadline = time.monotonic() + self._timeout
-        response = await self._guard(endpoint, transport.send_message(request))
+        deadline = self._clock() + self._timeout
+        response = await self._guard(endpoint, lambda: transport.send_message(request), deadline)
         if not response.HasField("task"):
             raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
         task = response.task
         while task.status.state not in _TERMINAL:
-            if time.monotonic() >= deadline:
+            if self._clock() >= deadline:
                 raise AgentUnavailable(f"{endpoint.name} did not finish {skill} in time")
             await asyncio.sleep(self._poll)
-            task = await self._guard(endpoint, transport.get_task(GetTaskRequest(id=task.id)))
+            poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id))
+            task = await self._guard(endpoint, poll, deadline)
         if task.status.state != TaskState.TASK_STATE_COMPLETED:
             raise AgentRejected(
                 f"{endpoint.name} ended {skill} as {TaskState.Name(task.status.state)}"
@@ -159,9 +163,19 @@ class A2AClient:
             task.id, self._outputs(endpoint, task, output_contract), self._usage(task)
         )
 
-    async def _guard[T](self, endpoint: AgentEndpoint, call: Awaitable[T]) -> T:
+    async def _guard[T](
+        self, endpoint: AgentEndpoint, call: Callable[[], Awaitable[T]], deadline: float
+    ) -> T:
+        """One SDK call within what is left of the deadline, with every failure typed."""
+        remaining = deadline - self._clock()
+        if remaining <= 0:
+            raise AgentUnavailable(f"{endpoint.name} did not answer in time")
         try:
-            result: T = await asyncio.wait_for(call, self._timeout)
+            result: T = await asyncio.wait_for(call(), remaining)
+        except json_format.Error as error:
+            # A JSON-RPC result that is not a SendMessageResponse/Task (a string, a list, wrong
+            # field types) fails in the SDK's protobuf parsing.
+            raise InvalidAgentOutput(f"{endpoint.name} sent a malformed result") from error
         except (TimeoutError, A2AClientError) as error:
             raise AgentUnavailable(
                 f"{endpoint.name} unavailable: {type(error).__name__}"
