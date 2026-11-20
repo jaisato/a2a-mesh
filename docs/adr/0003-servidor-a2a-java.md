@@ -41,6 +41,11 @@ fija `a2a-java` 1.4.0.Final (2026-09-28), Spring Boot 4.1.1 y Spring AI 2.0.1; u
   5. Una petición con `Accept: text/event-stream` (`SendStreamingMessage`) recibía un 406; ahora recibe en JSON el
      `UnsupportedOperationError` (-32004) del protocolo, coherente con `capabilities.streaming: false`.
   6. `spring-ai-client-chat` es opcional en su POM: sin declararlo, la autoconfiguración no se activa y no hay error.
+  7. Los errores HTTP de Boot (`BasicErrorController`) devuelven `{timestamp, status, error, path}`: repiten la ruta y
+     su clave `error` parece un error JSON-RPC. `ProblemErrorController` y los manejadores propios responden RFC 9457
+     (`application/problem+json` con `type`, `title` y `status`, `Allow: GET` en 405) sin repetir nada de la petición, y
+     `RequestSizeFilter` corta en 413 todo cuerpo de más de 256 KiB (`MESH_A2A_MAX_REQUEST_BYTES`), declarado o por
+     trozos, antes de leerlo entero.
 
 ## Decisión
 
@@ -55,6 +60,9 @@ fija `a2a-java` 1.4.0.Final (2026-09-28), Spring Boot 4.1.1 y Spring AI 2.0.1; u
     `openssl genpkey` y `cryptography`) y se comprueba que pertenece a la privada antes de publicarla.
   - `kid` = huella RFC 7638 (SHA-256, base64url sin relleno) de la clave pública; cabecera protegida
     `{alg: ES256, typ: JOSE, kid, jku}` con `jku` = URL pública + `/.well-known/jwks.json`; JWS con la carga separada.
+  - Los verificadores fijan la clave por `kid` (en el registro, contra `registry.yaml`; en `make check`, contra la huella
+    de la clave local) y **nunca confían en `jku`**: la tarjeta anuncia un `jku` http solo para descubrimiento, y seguirlo
+    dejaría a un atacante servir a la vez la tarjeta falsa y la clave que la «verifica».
   - Se firma al arrancar la forma canónica de la tarjeta tal como se sirve, que es el JSON proto3 del mensaje
     `AgentCard` v1.0 (`JsonFormat.printer()`). Campos omitidos y por qué (spec 8.4.1): `signatures` (se excluye siempre);
     `provider`, `documentationUrl`, `iconUrl`, `securitySchemes`, `securityRequirements`, `capabilities.extensions`,
@@ -97,7 +105,11 @@ fija `a2a-java` 1.4.0.Final (2026-09-28), Spring Boot 4.1.1 y Spring AI 2.0.1; u
   `agentCard`) fijan el comportamiento que importa y los tests lo vigilan si una versión nueva lo cambia.
 - spring-ai-a2a arrastra WebFlux, Reactor Netty, Gson, protobuf y Jackson 2 (versiones gestionadas por Boot); la
   imagen pesa unos 650 MB y el contenedor usa unos 260 MiB de sus 512.
-- El TCK (`make conformance`) necesita comportamientos de ejecutor por prefijo de `messageId`;
-  `ConformanceExecutor` los implementa y solo se activa con `MESH_A2A_CONFORMANCE_SCENARIOS=true` (`compose.local.yaml`).
-- La única exigencia MUST que el TCK 1.0.0.alpha3 marca como fallida (DM-SERIAL-001) es un falso positivo documentado en
+- El TCK (`make conformance`) necesita comportamientos de ejecutor por prefijo de `messageId`; `ConformanceExecutor` los
+  implementa y solo existe mientras corre el TCK (`compose.conformance.yaml`). Igual que el LLM doble, el arranque lo
+  rechaza salvo con `MESH_ENV=local` o `test`, y sin `MESH_ENV` el agente se considera en producción.
+- La única exigencia MUST que el TCK 1.0.0.alpha3 marca como fallida (DM-SERIAL-001) es un falso positivo: el TCK revisa
+  también las claves de `metadata` (`google.protobuf.Struct`), no solo los campos del modelo. Está reportado arriba
+  ([a2aproject/a2a-tck#275](https://github.com/a2aproject/a2a-tck/issues/275), 2026-11-17) con la corrección abierta en
+  [#278](https://github.com/a2aproject/a2a-tck/pull/278); `usage.v1` sigue en snake_case. Detalle en
   [`progress.md`](../progress.md).

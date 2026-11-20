@@ -13,6 +13,8 @@ en [ADR-0003](../../docs/adr/0003-servidor-a2a-java.md).
 - **Agent Card** firmada en `/.well-known/agent-card.json` (también `/card`) y la JWKS pública en
   `/.well-known/jwks.json`. Aún sin `securitySchemes`: OAuth2 llega con la PR 9.
 - Salud para contenedores en `/actuator/health` (`/liveness`, `/readiness`); ningún otro endpoint de actuator.
+- Errores HTTP en RFC 9457 (`application/problem+json` con `type`, `title` y `status`, sin repetir la ruta) y cuerpos de
+  más de 256 KiB rechazados con 413 antes de leerlos.
 
 ## Skill `draft_notice`
 
@@ -41,8 +43,10 @@ en [ADR-0003](../../docs/adr/0003-servidor-a2a-java.md).
    como **dato no confiable**: un solo valor JSON entre marcadores `<<<UNTRUSTED_DATA` / `UNTRUSTED_DATA>>>` en el que
    `<` y `>` van escapados, de modo que nada de dentro puede cerrar el bloque. Temperatura 0,2 y `max_tokens` acotado por
    `budget.remaining_tokens` cuando existe. Nunca se registran prompts ni respuestas.
-2. Salida estructurada (`{title, body}`) y post-validación de cada borrador: se quitan imágenes y enlaces markdown y
-   toda URL fuera de la lista permitida (vacía por defecto); título ≤ 120 y cuerpo ≤ 1200; debe nombrar cada línea por
+2. Salida estructurada (`{title, body}`) y post-validación de cada borrador: se quitan etiquetas, imágenes y enlaces
+   markdown, URL de cualquier esquema (`https:`, `mailto:`, `javascript:`, `data:`, `tel:`…), referencias `//host`,
+   correos y dominios sueltos (`host.tld/…`), salvo URL absolutas de la lista permitida (vacía por defecto) con el mismo
+   esquema, host y puerto exactos y la ruta igual o por debajo; título ≤ 120 y cuerpo ≤ 1200; debe nombrar cada línea por
    su id; se rechaza el texto con forma de instrucción («ignore previous…», «system prompt», «ignora las
    instrucciones…»; heurística de defensa en profundidad, no una garantía). La etiqueta del art. 50 la pone el código
    desde la configuración (`ai_disclosure.generated` siempre `true`) y el borrador final se valida contra
@@ -66,7 +70,9 @@ en [ADR-0003](../../docs/adr/0003-servidor-a2a-java.md).
 | `MESH_LLM_FAKE_MODE` | `ok` | `ok`, `invalid` o `slow` para ensayar los caminos de respaldo |
 | `MESH_NOTICE_LLM_TIMEOUT` | `20s` | tiempo máximo por llamada al LLM |
 | `MESH_NOTICE_MIN_REMAINING_TOKENS` | `1500` | suelo del presupuesto por debajo del cual se usa la plantilla |
-| `MESH_A2A_CONFORMANCE_SCENARIOS` | `false` | escenarios del TCK por prefijo `tck-*` (solo `compose.local.yaml`) |
+| `MESH_ENV` | `production` | `local` o `test` permiten el LLM doble y los escenarios del TCK; cualquier otro valor los rechaza al arrancar |
+| `MESH_A2A_MAX_REQUEST_BYTES` | `262144` | tamaño máximo del cuerpo de una petición |
+| `MESH_A2A_CONFORMANCE_SCENARIOS` | `false` | escenarios del TCK por prefijo `tck-*` (solo `compose.conformance.yaml`) |
 
 Las etiquetas del art. 50 por idioma, los reintentos, el límite de tokens de salida, la temperatura, la lista de URL
 permitidas y los precios viven en `application.yaml` (`mesh.notice.*`). Un idioma sin etiqueta no se admite.
@@ -85,7 +91,7 @@ verifican los mismos bytes en ambos sentidos.
 make keys      # .local/keys/comms-agent.pem (0600, nunca se imprime ni se sobrescribe)
 make up        # construye la imagen y levanta el stack (127.0.0.1:18301 en local)
 make check     # verifica la tarjeta con a2a-sdk y hace una ida y vuelta de draft_notice con el LLM doble
-make conformance  # TCK de A2A nivel MUST dentro de la red de Compose
+make conformance  # TCK de A2A nivel MUST dentro de la red de Compose (recrea comms con los escenarios del TCK)
 make down
 ```
 
@@ -93,5 +99,7 @@ Tests, Spotless y JaCoCo (líneas y ramas ≥ 85 %): `scripts/test-java.sh clean
 
 La imagen (`Dockerfile`, contexto en la raíz del repositorio) compila con la imagen de Maven de `docker/versions.env` y
 corre sobre `eclipse-temurin:25.0.4.1_1-jre-noble` fijada por digest, como uid 10001, con el sistema de ficheros raíz
-de solo lectura (solo escribe en `/tmp`), `HEALTHCHECK` sobre el probe de liveness y heap al 65 % del límite del
-contenedor. En local corre con tu uid para leer la clave 0600 montada como secreto.
+de solo lectura (solo escribe en `/tmp`), `HEALTHCHECK` sobre el probe de liveness y heap al 60 % del límite del
+contenedor. En local corre con tu uid para leer la clave 0600 montada como secreto (por eso `compose.yaml` no arranca
+solo hasta la PR 15). Dependabot no lee imágenes pasadas por `ARG`: los digests de `docker/versions.env` se suben a mano
+con `docker buildx imagetools inspect <imagen>:<tag>` (la línea `Digest:`).

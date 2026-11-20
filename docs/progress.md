@@ -58,10 +58,16 @@ recursivamente todas las claves de la respuesta, también las de `metadata`, que
 del agente y no campos del modelo de A2A (la sección 5.5 de la spec habla de los campos de los mensajes proto). Las claves
 señaladas son exactamente `input_tokens`, `output_tokens` y `cost_usd`, de `mesh.usage` (`usage.v1`, snake_case como
 todos los contratos de la PR 3); cualquier artefacto `notice-draft.v1` daría lo mismo. No se ha retocado nada para
-esquivarlo. Para que los tests de ciclo de vida tengan tareas, `compose.local.yaml` activa los escenarios del TCK por
-prefijo de `messageId` (`MESH_A2A_CONFORMANCE_SCENARIOS`); fuera de ese prefijo, todo llega al skill real.
+esquivarlo: está reportado en [a2aproject/a2a-tck#275](https://github.com/a2aproject/a2a-tck/issues/275) (2026-11-17) y
+la corrección, [#278](https://github.com/a2aproject/a2a-tck/pull/278), sigue abierta. Para que los tests de ciclo de vida
+tengan tareas, `make conformance` recrea `comms` con `compose.conformance.yaml`, que activa los escenarios del TCK por
+prefijo de `messageId`, y al terminar lo vuelve a dejar como `make up`; el arranque rechaza esos escenarios y el LLM doble
+salvo con `MESH_ENV=local` o `test`.
 
 Limitaciones de la PR 4 del plan: sin OAuth2 todavía (la tarjeta no declara `securitySchemes` y el SDK corre con
 `a2a.authorization.required=false` hasta la PR 9); tareas en memoria hasta la PR 6; `make audit` no cubre Maven (lo hacen
-las alertas de Dependabot); la heurística de inyección es defensa en profundidad, no una garantía; un timeout del LLM no
-cuenta tokens aunque el proveedor pueda cobrarlos.
+las alertas de Dependabot) y Dependabot tampoco puede subir `JRE_IMAGE` ni `UV_IMAGE` (van por `ARG`), que se suben a mano
+con `docker buildx imagetools inspect`; la heurística de inyección es defensa en profundidad, no una garantía; un
+timeout del LLM no cuenta tokens aunque el proveedor pueda cobrarlos. `compose.yaml` no arranca solo: Compose monta el
+secreto 0600 con el dueño del host y la imagen corre como uid 10001, así que hoy solo funciona con el `user:` de
+`compose.local.yaml`; los secretos de producción con su propietario llegan con la PR 15 del plan.
