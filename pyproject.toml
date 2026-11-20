@@ -36,9 +36,10 @@ packages = ["src/a2a_mesh"]
 
 [tool.uv]
 default-groups = ["dev"]
-# Two-week maturity rule (docs/plan.md): resolve only releases uploaded before this instant.
-# Move it forward deliberately; a dependency that must be newer gets an exclude-newer-package entry.
-exclude-newer = "2026-11-06T00:00:00Z"
+# Two-week maturity rule (docs/plan.md): a rolling window, so only releases uploaded at least 14
+# days before resolution are eligible (the lock records the span, not a date, and Dependabot can
+# still propose updates). A dependency that must be newer gets an exclude-newer-package entry.
+exclude-newer = "14 days"
 
 [tool.ruff]
 line-length = 100

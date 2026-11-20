@@ -15,10 +15,11 @@ sync:
 	uv lock --check
 	uv sync --frozen
 
-lint: lint-contracts lint-python lint-java lint-go
+lint: lint-python lint-java lint-go
 
 # Go cannot embed files outside its module, so ops-agent embeds a byte-identical copy of
-# contracts/*.schema.json; Maven copies them at build time, so only the Go copy can drift.
+# contracts/*.schema.json; Maven copies them at build time, so only the Go copy can drift. It runs
+# with lint-go because CI's go job (triggered by contracts/** too) calls lint-go, not lint.
 lint-contracts:
 	@diff -r -x fixtures -x '*.md' contracts $(GO_CONTRACTS) \
 		|| { echo 'contracts drifted from $(GO_CONTRACTS): run make contracts-sync' >&2; exit 1; }
@@ -42,7 +43,7 @@ lint-python: sync
 lint-java:
 	scripts/test-java.sh spotless:check
 
-lint-go:
+lint-go: lint-contracts
 	scripts/test-go.sh lint
 
 test: test-python test-java test-go
@@ -68,10 +69,13 @@ audit-python: sync
 audit-go:
 	scripts/test-go.sh audit
 
-# Secrets over the whole git history (pinned gitleaks container) and the repository hygiene hooks.
+# Secrets over the full history of HEAD (pinned gitleaks container), workflow lint (pinned
+# actionlint container) and the repository hygiene hooks.
 repo-checks: sync
 	scripts/scan-secrets.sh
+	scripts/lint-workflows.sh
 	$(UV) pre-commit run --all-files --show-diff-on-failure
 
-# Exactly what GitHub CI runs (PR 2).
+# What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
+# lockfile, a Go module or docker/versions.env changes.
 ci: lint test repo-checks
