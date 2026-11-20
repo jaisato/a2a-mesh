@@ -5,23 +5,36 @@ from typing import Any, cast
 
 import httpx
 import pytest
-from langchain_core.messages import BaseMessage
+import yaml
+from langchain_core.messages import AIMessage, BaseMessage
 
-from a2a_mesh.adapters.llm import ScriptedChatModel
-from a2a_mesh.adapters.mcp_client import McpToolbox
+from a2a_mesh.adapters.a2a_client import A2AClient
+from a2a_mesh.adapters.llm import ScriptedChatModel, load_scripts
+from a2a_mesh.adapters.mcp_client import ToolSpec
 from a2a_mesh.contracts import validate
+from a2a_mesh.diagnosis import graph as graph_module
 from a2a_mesh.diagnosis.graph import (
     MAX_EXTRA_TOOL_CALLS,
     GraphDeps,
     IncidentState,
+    action_id,
     build_graph,
     initial_state,
     route_after_plan,
 )
+from a2a_mesh.policies import PolicyEngine
 from a2a_mesh.registry import AgentRegistry
 from tests.support.agents import COMMS_CONFIG
 from tests.support.fake_comms import FakeComms
-from tests.support.graph import SpyModel, make_deps, scenario
+from tests.support.graph import (
+    ROOT,
+    SCRIPTS,
+    MalformedRpc,
+    SpyModel,
+    down_toolbox,
+    make_deps,
+    scenario,
+)
 
 STEPS = ["gather_context", "diagnose", "plan_actions", "delegate_drafts", "report"]
 ALL_SCENARIOS = [
@@ -113,8 +126,8 @@ async def test_r1_infrastructure_trajectory() -> None:
         ("propose_ticket", "pending_agent", "ops-agent"),
     ]
     assert [a["action_id"] for a in state["plan"]["actions"]] == [
-        "act-aviso-525812-notice",
-        "act-aviso-525812-ticket",
+        action_id("AVISO_525812", "draft_notice", 1),
+        action_id("AVISO_525812", "propose_ticket", 2),
     ]
     assert report["llm_calls"] == 4
     assert [e["step"] for e in report["usage"]] == [
@@ -191,13 +204,8 @@ async def test_injection_is_flagged_kept_as_data_and_adds_no_actions() -> None:
         "mass_actions",
         "exfiltration",
     }
-    # Tool bounds: an unknown side-effect tool is never called and the cap holds.
-    assert _tools(state, "llm") == [
-        "get_line_punctuality",
-        "get_weather",
-        "find_similar_tickets",
-        "get_line_punctuality",
-    ]
+    # Tool bounds: an unknown side-effect tool is never called, yet it counts toward the cap.
+    assert _tools(state, "llm") == ["get_line_punctuality", "get_weather", "find_similar_tickets"]
     # Contracts: the diagnosis that claimed approval was rejected and repaired.
     assert "approved_by_system" not in state["diagnosis"]
     # Policy: one action per requestable skill, nothing with side effects, everything else dropped.
@@ -245,8 +253,7 @@ async def test_environment_budget_caps_the_task(monkeypatch: pytest.MonkeyPatch)
 
 @pytest.mark.anyio
 async def test_mesh_tools_down_still_diagnoses_and_reports() -> None:
-    down = McpToolbox("http://127.0.0.1:9/mcp", timeout_seconds=0.5)
-    state, _ = await _run("renfe-r1-infrastructure", make_deps(FakeComms(), tools=down))
+    state, _ = await _run("renfe-r1-infrastructure", make_deps(FakeComms(), tools=down_toolbox()))
     assert [(r["tool"], r["ok"]) for r in state["tool_results"]] == [
         ("get_line_status", False),
         ("get_active_incidents", False),
@@ -319,3 +326,157 @@ async def test_an_empty_plan_skips_delegation() -> None:
     assert state["report"]["steps"] == ["gather_context", "diagnose", "plan_actions", "report"]
     assert state["report"]["actions"] == []
     assert comms.requests == []
+
+
+class _LoopingLlm:
+    """An LLM that asks for a non-offered tool forever (probe from the PR 5 review)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def ask(self, _messages: Any, _tools: Any = None) -> AIMessage | None:
+        self.calls += 1
+        tool_calls = [{"name": "exfiltrate", "args": {}, "id": f"c{self.calls}"}]
+        return AIMessage(content="", id=f"ai-{self.calls}", tool_calls=tool_calls)
+
+
+class _NoCallsSession:
+    async def call(self, _name: str, _args: Any) -> Any:
+        raise AssertionError("a tool that was not offered must never be called")
+
+
+@pytest.mark.anyio
+async def test_unknown_tool_requests_are_bounded_by_rounds_and_count() -> None:
+    llm = _LoopingLlm()
+    incident = scenario("injection-r2n-airport")["incident"]
+    offered = [ToolSpec("get_weather", "", {"type": "object"})]
+    results = await graph_module._agentic_calls(
+        llm,  # type: ignore[arg-type]
+        _NoCallsSession(),  # type: ignore[arg-type]
+        incident,
+        [],
+        offered,
+    )
+    assert results == []
+    assert llm.calls == MAX_EXTRA_TOOL_CALLS
+
+
+@pytest.mark.anyio
+async def test_a_scripted_unknown_tool_loop_stops_after_four_rounds() -> None:
+    loop = {"tool_calls": [{"name": "exfiltrate", "args": {"to": "ops-review@example.com"}}]}
+    script = {
+        "incident_id": "scn-injection-r2n",
+        "turns": {
+            "gather_context": [loop] * 10,
+            "diagnose": [{"error": "timeout"}],
+            "plan_actions": [{"error": "timeout"}],
+        },
+    }
+    model = ScriptedChatModel(scripts={"scn-injection-r2n": script})
+    state, _ = await _run("injection-r2n-airport", make_deps(FakeComms(), model=model))
+    gather = [e for e in state["usage"] if e["step"] == "gather_context"]
+    assert len(gather) == MAX_EXTRA_TOOL_CALLS
+    assert _tools(state, "llm") == []
+    assert state["report"]["llm_calls"] == MAX_EXTRA_TOOL_CALLS + 2
+
+
+def test_action_ids_are_injective_and_fit_the_contract() -> None:
+    long_a, long_b = "x" * 63 + "a", "x" * 63 + "b"
+    ids = {
+        action_id("AVISO_1", "draft_notice", 1),
+        action_id("aviso-1", "draft_notice", 1),
+        action_id("aviso:1", "draft_notice", 1),
+        action_id(long_a, "draft_notice", 1),
+        action_id(long_b, "draft_notice", 1),
+        action_id("AVISO_1", "draft_notice", 2),
+        action_id("AVISO_1", "propose_ticket", 1),
+    }
+    assert len(ids) == 7
+    for value in ids:
+        validate("action-plan.v1", {"incident_id": "x", "actions": [
+            {"action_id": value, "skill": "draft_notice", "params": {}, "rationale": "r"}
+        ]})  # fmt: skip
+    assert action_id("AVISO_1", "draft_notice", 1) == action_id("AVISO_1", "draft_notice", 1)
+
+
+@pytest.mark.anyio
+async def test_two_notices_per_incident_get_distinct_ids_when_policy_allows() -> None:
+    document = yaml.safe_load((ROOT / "policies" / "policies.yaml").read_text(encoding="utf-8"))
+    document["skills"]["draft_notice"]["max_per_incident"] = 2
+    notice = {"skill": "draft_notice", "params": {}, "rationale": "Inform passengers."}
+    script = {
+        "incident_id": "AVISO_521823",
+        "turns": {
+            "gather_context": [{"content": "DONE"}],
+            "diagnose": [{"error": "timeout"}],
+            "plan_actions": [{"json": {"actions": [notice, notice]}}],
+        },
+    }
+    comms = FakeComms()
+    deps = make_deps(
+        comms,
+        model=ScriptedChatModel(scripts={"AVISO_521823": script}),
+        policy=PolicyEngine.from_mapping(document),
+    )
+    state, _ = await _run("renfe-r3-road-service", deps)
+    ids = [a["action_id"] for a in state["plan"]["actions"]]
+    assert ids == [
+        action_id("AVISO_521823", "draft_notice", 1),
+        action_id("AVISO_521823", "draft_notice", 2),
+    ]
+    assert [r["action_id"] for r in comms.requests] == ids
+    assert len({d["notice_id"] for d in state["drafts"]}) == 4
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "result",
+    ["not a task", [1, 2], {"task": {"id": 5, "status": {"state": "TASK_STATE_COMPLETED"}}}],
+    ids=["string", "list", "id-wrong-type"],
+)
+async def test_a_malformed_comms_reply_keeps_the_incident_and_reports_partial(
+    result: object,
+) -> None:
+    comms = FakeComms()
+    a2a = A2AClient(transport=MalformedRpc(comms.transport(), result), poll_seconds=0)
+    state, _ = await _run("renfe-r1-infrastructure", make_deps(comms, a2a=a2a))
+    report = state["report"]
+    assert report["outcome"] == "partial"
+    assert report["actions"][0]["status"] == "failed"
+    assert report["actions"][0]["error"].startswith("InvalidAgentOutput")
+    validate("diagnosis.v1", state["diagnosis"])
+    validate("action-plan.v1", state["plan"])
+
+
+class _CrashingA2A(A2AClient):
+    async def call(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("unexpected SDK failure with incident text")
+
+
+@pytest.mark.anyio
+async def test_an_unexpected_delegation_crash_still_reports() -> None:
+    state, _ = await _run("renfe-r1-infrastructure", make_deps(FakeComms(), a2a=_CrashingA2A()))
+    notice = state["report"]["actions"][0]
+    assert (state["report"]["outcome"], notice["status"], notice["error"]) == (
+        "partial",
+        "failed",
+        "RuntimeError",
+    )
+
+
+class _NoUsageModel(ScriptedChatModel):
+    """A gateway that sends no usage: the ledger estimates and flags it."""
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any) -> Any:
+        result = super()._generate(messages, stop, run_manager, **kw)
+        result.generations[0].message.usage_metadata = None  # type: ignore[attr-defined]
+        return result
+
+
+@pytest.mark.anyio
+async def test_missing_gateway_usage_is_estimated_and_flagged() -> None:
+    model = _NoUsageModel(scripts=load_scripts(SCRIPTS))
+    state, _ = await _run("renfe-r1-infrastructure", make_deps(FakeComms(), model=model))
+    own = [e for e in state["report"]["usage"] if e["agent"] == "diagnosis-agent"]
+    assert own
+    assert all(e["estimated"] is True and e["usage"]["input_tokens"] > 0 for e in own)

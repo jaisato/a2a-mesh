@@ -14,8 +14,8 @@ token budget is kept in an append-only ledger: LLM steps are skipped with their 
 than the policy floor remains, and the remainder is passed on to the comms agent.
 """
 
+import hashlib
 import operator
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Final, Literal, TypedDict, cast
@@ -31,7 +31,7 @@ from a2a_mesh.adapters.a2a_client import (
     AgentUnavailable,
     InvalidAgentOutput,
 )
-from a2a_mesh.adapters.llm import LlmSettings, usage_record
+from a2a_mesh.adapters.llm import LlmSettings, is_estimated, usage_record
 from a2a_mesh.adapters.mcp_client import McpSession, McpToolbox, ToolOutcome, compact
 from a2a_mesh.contracts import (
     CanonicalizationError,
@@ -48,6 +48,7 @@ __all__ = [
     "MAX_EXTRA_TOOL_CALLS",
     "GraphDeps",
     "IncidentState",
+    "action_id",
     "build_graph",
     "initial_state",
     "remaining_tokens",
@@ -60,6 +61,7 @@ DETERMINISTIC_TOOLS: Final = ("get_line_status", "get_active_incidents")
 FALLBACK_CONFIDENCE: Final = 0.2
 _SERVICE_LEVEL: Final = {"normal": "normal", "degraded": "degraded", "disrupted": "interrupted"}
 _SKILL_SUFFIX: Final = {"draft_notice": "notice", "propose_ticket": "ticket"}
+_ID_HASH_CHARS: Final = 12
 _PENDING_AGENT: Final = {"propose_ticket": "ops-agent"}  # ops-agent arrives in PR 8
 
 
@@ -139,10 +141,15 @@ def _evidence_block(results: Sequence[Mapping[str, Any]]) -> str:
     )
 
 
-def _slug(incident_id: str, suffix: str) -> str:
-    """A deterministic ``act-`` id: the LLM never chooses ids, and delegations key on them."""
-    base = re.sub(r"[^a-z0-9]+", "-", incident_id.lower()).strip("-") or "incident"
-    return f"act-{base[: 39 - len(suffix)].strip('-')}-{suffix}"
+def action_id(incident_id: str, skill: str, position: int) -> str:
+    """``act-<sha256(incident_id)[:12]>-<skill>-<position>``: chosen by the graph, never the LLM.
+
+    Injective in practice: the hash keeps case and punctuation (``AVISO_1`` and ``aviso-1``
+    differ) and long ids sharing a prefix differ; the position separates actions of one plan.
+    Deterministic, so a replayed node produces the same ids and delegations stay idempotent.
+    """
+    digest = hashlib.sha256(incident_id.encode("utf-8")).hexdigest()[:_ID_HASH_CHARS]
+    return f"act-{digest}-{_SKILL_SUFFIX[skill]}-{position}"
 
 
 def _violations(error: ContractError) -> str:
@@ -178,9 +185,12 @@ class _Llm:
             return None
         if not isinstance(answer, AIMessage):
             return None
-        self.usage.append(
-            {"step": self._node, "agent": AGENT_NAME, "usage": usage_record(answer, self._deps.llm)}
-        )
+        entry = {
+            "step": self._node,
+            "agent": AGENT_NAME,
+            "usage": usage_record(answer, self._deps.llm, messages),
+        }
+        self.usage.append({**entry, "estimated": True} if is_estimated(answer) else entry)
         return answer
 
 
@@ -331,11 +341,8 @@ def build_graph(
             return {
                 "incident_id": incident["incident_id"],
                 "actions": [
-                    {
-                        **action,
-                        "action_id": _slug(incident["incident_id"], _SKILL_SUFFIX[action["skill"]]),
-                    }
-                    for action in kept
+                    {**action, "action_id": action_id(incident["incident_id"], action["skill"], n)}
+                    for n, action in enumerate(kept, start=1)
                 ],
             }
 
@@ -392,8 +399,10 @@ def build_graph(
                 InvalidAgentOutput,
                 ContractError,
             ) as error:
-                failed = _action(action, "comms-agent", "failed", languages)
-                actions.append({**failed, "error": f"{type(error).__name__}: {error}"[:200]})
+                actions.append(_failed(action, languages, f"{type(error).__name__}: {error}"))
+                continue
+            except Exception as error:  # noqa: BLE001 - keep diagnosis and plan; report partial
+                actions.append(_failed(action, languages, f"{type(error).__name__}"))
                 continue
             drafts += result.outputs
             if result.usage is not None:
@@ -471,7 +480,7 @@ async def _agentic_calls(
     known: Sequence[Mapping[str, Any]],
     offered: Sequence[Any],
 ) -> list[dict[str, Any]]:
-    """Let the LLM ask for at most ``MAX_EXTRA_TOOL_CALLS`` more read-only calls."""
+    """At most ``MAX_EXTRA_TOOL_CALLS`` LLM rounds and requested calls (unknown tools included)."""
     names = {spec.name for spec in offered}
     tools = [spec.as_openai_tool() for spec in offered]
     messages: list[BaseMessage] = [
@@ -482,22 +491,27 @@ async def _agentic_calls(
         ),
     ]
     results: list[dict[str, Any]] = []
-    while len(results) < MAX_EXTRA_TOOL_CALLS:
+    requested = 0  # every call the LLM asks for counts, offered or not
+    for _round in range(MAX_EXTRA_TOOL_CALLS):
         answer = await llm.ask(messages, tools)
         if answer is None or not answer.tool_calls:
             break
         messages.append(answer)
         for call in answer.tool_calls:
-            call_id = call["id"] or f"call-{len(results)}"
-            if len(results) >= MAX_EXTRA_TOOL_CALLS:
+            call_id = call["id"] or f"call-{requested}"
+            if requested >= MAX_EXTRA_TOOL_CALLS:
                 content = "Tool budget exhausted: no more calls."
-            elif call["name"] not in names:
-                content = "Unknown tool: only the offered read-only tools exist."
             else:
-                outcome = await session.call(call["name"], call["args"])
-                results.append(_result(call["name"], "llm", call["args"], outcome))
-                content = wrap_untrusted(compact(outcome.data), f"mesh-tools.{call['name']}")
+                requested += 1
+                if call["name"] not in names:
+                    content = "Unknown tool: only the offered read-only tools exist."
+                else:
+                    outcome = await session.call(call["name"], call["args"])
+                    results.append(_result(call["name"], "llm", call["args"], outcome))
+                    content = wrap_untrusted(compact(outcome.data), f"mesh-tools.{call['name']}")
             messages.append(ToolMessage(content, tool_call_id=call_id, id=f"tool-{call_id}"))
+        if requested >= MAX_EXTRA_TOOL_CALLS:
+            break
     return results
 
 
@@ -553,7 +567,7 @@ def _fallback_plan(incident: Mapping[str, Any], policy: PolicyEngine) -> dict[st
     if policy.is_requestable("draft_notice") and policy.max_actions > 0:
         actions.append(
             {
-                "action_id": _slug(incident["incident_id"], "notice"),
+                "action_id": action_id(incident["incident_id"], "draft_notice", 1),
                 "skill": "draft_notice",
                 "params": {},
                 "rationale": "Deterministic fallback: inform passengers; a human reviews drafts.",
@@ -582,6 +596,10 @@ def _action(
         "languages": languages,
         "notice_ids": [],
     }
+
+
+def _failed(action: Mapping[str, Any], languages: list[str], error: str) -> dict[str, Any]:
+    return {**_action(action, "comms-agent", "failed", languages), "error": error[:200]}
 
 
 def _check_drafts(
