@@ -1,6 +1,7 @@
 version: 2
 
-# Monthly and grouped: one PR per ecosystem keeps Actions minutes low (see docs/plan.md, CI policy).
+# Monthly and grouped: one PR per ecosystem (and one for security updates) keeps Actions minutes low
+# and avoids single-package PRs that stay red until the whole batch is bumped. See docs/plan.md.
 updates:
   - package-ecosystem: uv
     directory: /
@@ -10,6 +11,9 @@ updates:
       default-days: 14
     groups:
       python:
+        patterns: ["*"]
+      python-security:
+        applies-to: security-updates
         patterns: ["*"]
     open-pull-requests-limit: 2
 
@@ -22,6 +26,9 @@ updates:
     groups:
       java:
         patterns: ["*"]
+      java-security:
+        applies-to: security-updates
+        patterns: ["*"]
     open-pull-requests-limit: 2
 
   - package-ecosystem: gomod
@@ -33,6 +40,9 @@ updates:
     groups:
       go:
         patterns: ["*"]
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
     open-pull-requests-limit: 2
 
   - package-ecosystem: github-actions
@@ -43,5 +53,8 @@ updates:
       default-days: 14
     groups:
       actions:
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
         patterns: ["*"]
     open-pull-requests-limit: 2
