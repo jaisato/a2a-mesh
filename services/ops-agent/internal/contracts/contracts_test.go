@@ -113,8 +113,13 @@ func TestDecodeProposeTicketInput(t *testing.T) {
 	}
 }
 
-func TestCanonicalSHA256RejectsDuplicateKeys(t *testing.T) {
-	if _, err := CanonicalSHA256([]byte(`{"a": 1, "a": 2}`)); err == nil {
-		t.Fatal("want an error for a duplicate key")
+func TestCanonicalSHA256RefusesWhatItCannotCanonicalise(t *testing.T) {
+	for name, payload := range map[string]string{
+		"duplicate key":       `{"a": 1, "a": 2}`,
+		"beyond double range": `{"n": 1e400}`,
+	} {
+		if _, err := CanonicalSHA256([]byte(payload)); err == nil {
+			t.Fatalf("%s: want an error", name)
+		}
 	}
 }
