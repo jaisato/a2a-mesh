@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/review-decision.v1.schema.json",
+  "title": "ReviewDecision",
+  "description": "A human's decision on one proposed action, sent from the console to the workflow's review Update. `edited_payload` is required if and only if the decision is `edit`, and it must itself be a valid notice draft or ticket proposal: that edited payload is what the approval token signs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action_id", "decision"],
+  "properties": {
+    "action_id": { "$ref": "action-plan.v1.schema.json#/$defs/action_id" },
+    "decision": { "enum": ["approve", "reject", "edit"] },
+    "edited_payload": {
+      "anyOf": [
+        { "$ref": "notice-draft.v1.schema.json" },
+        { "$ref": "ticket-proposal.v1.schema.json" }
+      ]
+    },
+    "comment": { "type": "string", "minLength": 1, "maxLength": 500 }
+  },
+  "if": { "properties": { "decision": { "const": "edit" } }, "required": ["decision"] },
+  "then": { "required": ["edited_payload"] },
+  "else": { "not": { "required": ["edited_payload"] } }
+}

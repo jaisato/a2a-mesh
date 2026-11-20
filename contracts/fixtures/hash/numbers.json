@@ -1,0 +1,20 @@
+{
+  "payload": {
+    "one": 1,
+    "one_point_zero": 1.0,
+    "four_point_fifty": 4.50,
+    "minus_zero": -0,
+    "minus_zero_float": -0.0,
+    "tenth": 0.1,
+    "micro": 0.000001,
+    "below_micro": 1e-7,
+    "exponent_form": 123e-2,
+    "positive_exponent": 1.50E+2,
+    "max_safe_integer": 9007199254740991,
+    "min_safe_integer": -9007199254740991,
+    "max_safe_in_exponent_form": 9.007199254740991e15,
+    "min_subnormal": 5e-324,
+    "money": 0.00068
+  },
+  "sha256": "28a6939dd281fb516ba8143b5a2e88f1cd3e2a41daee04dab7fd48912dfe3a60"
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/action-plan.v1.schema.json",
+  "title": "ActionPlan",
+  "description": "Actions the diagnosis agent proposes for an incident. Whether an action needs human approval is decided by policies.yaml, outside the LLM; on purpose no field here can say otherwise. Side-effect skills (publish_notice, open_ticket) are never planned: they only run after approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["incident_id", "actions"],
+  "properties": {
+    "incident_id": { "$ref": "incident.v1.schema.json#/$defs/incident_id" },
+    "actions": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/action" } }
+  },
+  "$defs": {
+    "action_id": { "type": "string", "maxLength": 44, "pattern": "^act-[a-z0-9-]{1,40}$" },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action_id", "skill", "params", "rationale"],
+      "properties": {
+        "action_id": { "$ref": "#/$defs/action_id" },
+        "skill": { "enum": ["draft_notice", "propose_ticket"] },
+        "params": {
+          "description": "Skill-specific hints; the orchestrator builds the skill input from them and validates it against that skill's input schema before delegating.",
+          "$ref": "incident.v1.schema.json#/$defs/json_object"
+        },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    }
+  }
+}

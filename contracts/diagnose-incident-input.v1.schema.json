@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/diagnose-incident-input.v1.schema.json",
+  "title": "DiagnoseIncidentInput",
+  "description": "Input of the diagnosis agent's A2A skill: the incident to handle (its description is UNTRUSTED), who asked for it and the optional token budget.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["incident", "requested_by"],
+  "properties": {
+    "incident": { "$ref": "incident.v1.schema.json" },
+    "requested_by": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "budget": { "$ref": "usage.v1.schema.json#/$defs/budget" }
+  }
+}

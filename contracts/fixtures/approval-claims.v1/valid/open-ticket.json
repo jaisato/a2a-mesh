@@ -1,0 +1,19 @@
+{
+  "iss": "https://mesh.jasato.com/console",
+  "sub": "5b0c4e27-8d1a-4f3e-9c62-1a7d3e9b4f08",
+  "aud": [
+    "ops-agent"
+  ],
+  "iat": 1795158300,
+  "exp": 1795159200,
+  "jti": "7c2e9b14-4a6f-4d0b-b3e8-5f1a2c9d8e47",
+  "roles": [
+    "incident-approver"
+  ],
+  "act": {
+    "incident_id": "rp-20261120-0742-r2n",
+    "action_id": "act-r2n-ticket",
+    "skill": "open_ticket",
+    "payload_sha256": "a6bc90c13d4c39c0d75b9597a4d2f22c6e4f5ada9eaa40782ec3e7aa0039c461"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "payload": {
+    "\u20ac": "Euro Sign",
+    "\r": "Carriage Return",
+    "\ufb33": "Hebrew Letter Dalet With Dagesh",
+    "1": "One",
+    "\ud83d\ude00": "Emoji: Grinning Face",
+    "\u0080": "Control",
+    "\u00f6": "Latin Small Letter O With Diaeresis",
+    "b": {"z": 1, "a": 2, "A": 3, "aa": 4, "_": 5}
+  },
+  "sha256": "bda219f44bad8eea175f93c2df4e3570480709047386e857cfd01943eb0d3103"
+}

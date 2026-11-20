@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/diagnosis.v1.schema.json",
+  "title": "Diagnosis",
+  "description": "What the diagnosis agent concluded about an incident and the tool evidence behind it. It is LLM output: it informs humans and the plan, it never authorises anything.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "incident_id", "summary", "probable_cause", "cause_detail", "confidence", "affected_lines", "impact", "evidence"
+  ],
+  "properties": {
+    "incident_id": { "$ref": "incident.v1.schema.json#/$defs/incident_id" },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+    "probable_cause": { "$ref": "incident.v1.schema.json#/$defs/cause" },
+    "cause_detail": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+    "affected_lines": { "$ref": "incident.v1.schema.json#/$defs/line_ids" },
+    "impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["estimated_delay_minutes", "service_level"],
+      "properties": {
+        "estimated_delay_minutes": { "$ref": "#/$defs/delay_minutes" },
+        "service_level": { "enum": ["normal", "degraded", "interrupted"] }
+      }
+    },
+    "evidence": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "$ref": "#/$defs/evidence" } }
+  },
+  "$defs": {
+    "delay_minutes": { "type": "integer", "minimum": 0, "maximum": 600 },
+    "tool_name": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "ref", "summary"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool_name" },
+        "ref": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    }
+  }
+}

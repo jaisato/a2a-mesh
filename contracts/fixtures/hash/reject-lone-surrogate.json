@@ -1,0 +1,4 @@
+{
+  "payload": {"title": "\ud800"},
+  "expect": "reject"
+}

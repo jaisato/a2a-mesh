@@ -1,0 +1,4 @@
+{
+  "payload": {"confidence": 1e-400},
+  "expect": "reject"
+}

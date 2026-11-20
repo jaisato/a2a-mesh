@@ -1,0 +1,4 @@
+{
+  "payload": {"iat": -9007199254740992},
+  "expect": "reject"
+}

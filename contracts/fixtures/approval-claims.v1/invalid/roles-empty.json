@@ -1,0 +1,17 @@
+{
+  "iss": "https://mesh.jasato.com/console",
+  "sub": "5b0c4e27-8d1a-4f3e-9c62-1a7d3e9b4f08",
+  "aud": [
+    "comms-agent"
+  ],
+  "iat": 1795158300,
+  "exp": 1795159200,
+  "jti": "0f6d3a9e-2c41-4b7a-8e15-93c4d7a1b260",
+  "roles": [],
+  "act": {
+    "incident_id": "rp-20261120-0742-r2n",
+    "action_id": "act-r2n-notice",
+    "skill": "publish_notice",
+    "payload_sha256": "d7971d4f65e88de91d29d1344b07dc1fc785911432d082600970914fbc869abc"
+  }
+}

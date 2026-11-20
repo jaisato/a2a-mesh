@@ -1,0 +1,30 @@
+{
+  "incident_id": "rp-20261120-0742-r2n",
+  "actions": [
+    {
+      "action_id": "act-r2n-notice",
+      "skill": "draft_notice",
+      "params": {
+        "languages": [
+          "ca",
+          "es"
+        ],
+        "channels": [
+          "web",
+          "app",
+          "station_display"
+        ]
+      },
+      "rationale": "Retrasos de 20 minutos en hora punta: hay que avisar a los viajeros de la R2 Nord."
+    },
+    {
+      "action_id": "act-r2n-ticket",
+      "skill": "propose_ticket",
+      "params": {
+        "category": "infrastructure",
+        "priority": "P2"
+      },
+      "rationale": "Avería de enclavamiento que requiere a mantenimiento."
+    }
+  ]
+}

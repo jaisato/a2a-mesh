@@ -1,0 +1,13 @@
+# Read by gitleaks in scripts/scan-secrets.sh (it loads .gitleaks.toml from the scanned directory).
+# Every default rule stays on; the one exception below is scoped by path AND by value shape.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Contract fixtures: dedupe_key and other hashes are SHA-256 hex of synthetic data, not credentials"
+condition = "AND"
+paths = ['''^contracts/fixtures/.+\.json$''']
+regexTarget = "secret"
+# Only the shapes the fixtures use: SHA-256 hex (lowercase, uppercase) and the 63-character too-short case.
+regexes = ['''^(?:[0-9a-f]{63,64}|[0-9A-F]{64})$''']

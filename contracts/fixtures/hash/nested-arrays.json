@@ -1,0 +1,11 @@
+{
+  "payload": [
+    [],
+    {},
+    [[1, [2, [3, []]]]],
+    {"b": [], "a": {"d": [null, true, false], "c": {}}},
+    [{"z": "last", "y": "first"}, "R2N", 20, 0.82],
+    "end"
+  ],
+  "sha256": "5c409e99cb04911aa94769ef3443e11ffa85b4b16a478efa820a8efdafc03a24"
+}

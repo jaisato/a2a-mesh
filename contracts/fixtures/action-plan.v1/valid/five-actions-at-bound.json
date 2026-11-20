@@ -1,0 +1,35 @@
+{
+  "incident_id": "manual.2026-11-22.storm",
+  "actions": [
+    {
+      "action_id": "act-storm-0",
+      "skill": "propose_ticket",
+      "params": {},
+      "rationale": "Temporal en toda la red."
+    },
+    {
+      "action_id": "act-storm-1",
+      "skill": "draft_notice",
+      "params": {},
+      "rationale": "Temporal en toda la red."
+    },
+    {
+      "action_id": "act-storm-2",
+      "skill": "propose_ticket",
+      "params": {},
+      "rationale": "Temporal en toda la red."
+    },
+    {
+      "action_id": "act-storm-3",
+      "skill": "draft_notice",
+      "params": {},
+      "rationale": "Temporal en toda la red."
+    },
+    {
+      "action_id": "act-storm-4",
+      "skill": "propose_ticket",
+      "params": {},
+      "rationale": "Temporal en toda la red."
+    }
+  ]
+}
