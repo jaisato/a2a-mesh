@@ -9,4 +9,5 @@ description = "Contract fixtures: dedupe_key and other hashes are SHA-256 hex of
 condition = "AND"
 paths = ['''^contracts/fixtures/.+\.json$''']
 regexTarget = "secret"
-regexes = ['''^[0-9a-fA-F]{1,64}$''']
+# Only the shapes the fixtures use: SHA-256 hex (lowercase, uppercase) and the 63-character too-short case.
+regexes = ['''^(?:[0-9a-f]{63,64}|[0-9A-F]{64})$''']
