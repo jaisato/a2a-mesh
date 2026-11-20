@@ -1,12 +1,48 @@
 spring:
   application:
     name: comms-agent
+  # RFC 9457 bodies for HTTP-level errors (415, 405...): never a JSON object with an "error" key
+  # that a JSON-RPC client would mistake for a JSON-RPC error.
+  mvc:
+    problemdetails:
+      enabled: true
+  main:
+    banner-mode: "off"
 server:
-  port: ${COMMS_AGENT_PORT:18301}
+  port: ${MESH_AGENT_PORT:8080}
 mesh:
   agent:
     name: comms-agent
-    public-url: ${COMMS_AGENT_PUBLIC_URL:http://localhost:18301}
+    public-url: ${MESH_AGENT_PUBLIC_URL:http://localhost:8080}
+    version: "@project.version@"
+    signing-key-path: ${MESH_AGENT_SIGNING_KEY_PATH:}
+  llm:
+    provider: ${MESH_LLM_PROVIDER:openai}
+    base-url: ${MESH_LLM_BASE_URL:}
+    api-key: ${MESH_LLM_API_KEY:}
+    model: ${MESH_LLM_MODEL:}
+    fake-mode: ${MESH_LLM_FAKE_MODE:ok}
+  a2a:
+    # TCK executor scenarios by messageId prefix (ConformanceExecutor): local stack only.
+    conformance-scenarios: ${MESH_A2A_CONFORMANCE_SCENARIOS:false}
+  notice:
+    llm-timeout: ${MESH_NOTICE_LLM_TIMEOUT:20s}
+    max-attempts: 2
+    min-remaining-tokens: ${MESH_NOTICE_MIN_REMAINING_TOKENS:1500}
+    max-output-tokens: 600
+    temperature: 0.2
+    url-allowlist: []
+    # USD per million tokens by model name; models not listed cost 0.
+    prices: {}
+    disclosure:
+      ca: "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
+      es: "Aviso redactado con IA y revisado por una persona antes de publicarlo."
+      en: "Notice drafted with AI and reviewed by a person before publication."
+# Until OAuth2 arrives (PR 9) every caller is anonymous; the SDK denies all task operations unless
+# this is false or a TaskAuthorizationProvider exists.
+a2a:
+  authorization:
+    required: false
 management:
   endpoints:
     web:
