@@ -1,0 +1,32 @@
+# Local state and secrets
+.env
+.env.local
+.env.*.local
+.local/
+.worktrees/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.hypothesis/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+*.egg-info/
+
+# Java
+target/
+
+# Go
+services/ops-agent/bin/
+*.coverprofile
+
+# Reports produced locally
+evals/reports/local/
+chaos/reports/local/
