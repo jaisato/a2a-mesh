@@ -6,8 +6,9 @@ Rules for any coding agent (Claude Code, Codex, Antigravity, Copilot) or human w
 - One feature = one branch = one PR against `main`, no stacked PRs. Work in a git worktree under `.worktrees/<branch>`,
   created from `origin/main`, never from a local branch someone else may have moved.
 - Run `make ci` before every push; it is exactly what GitHub CI runs (lint, tests and `repo-checks`: a gitleaks scan of
-  every commit on every ref in a pinned container plus the pre-commit hygiene hooks). Run `make audit` when dependencies
-  change.
+  the full history of HEAD and actionlint, both in pinned containers, plus the pre-commit hygiene hooks). CI runs each
+  language job only when its paths change; `ci-ok` is the single required check. Run `make audit` when dependencies
+  change (CI runs it when a lockfile or `docker/versions.env` changes).
 - Toolchains run in containers pinned by digest in `docker/versions.env`: use `scripts/test-java.sh <goals>` for Maven
   (Temurin 25) and `scripts/test-go.sh lint|test|audit|<command>` for Go. Do not use a host JDK, Maven or Go. Python uses
   uv with `--frozen` (`uv sync --frozen`, `uv run --frozen ...`); change dependencies with `uv add`/`uv lock` and commit

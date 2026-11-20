@@ -2,8 +2,8 @@
 
 | Fase | PR | Estado | Evidencia |
 |---|---|---|---|
-| 0 Fundaciones | 1 `chore/bootstrap` | en curso | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
-| 0 Fundaciones | 2 `ci/github-actions` | pendiente | — |
+| 0 Fundaciones | 1 `chore/bootstrap` | fusionada (#1) | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
+| 0 Fundaciones | 2 `ci/github-actions` | en revisión | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
 | 1 Contratos y A2A | 3 `feat/contracts` | pendiente | — |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | pendiente | — |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | pendiente | — |
@@ -21,5 +21,10 @@
 
 Este fichero registra comprobaciones reales y limitaciones; el alcance aceptado está en [`plan.md`](plan.md).
 
-La PR 1 solo pone fundaciones: los servicios exponen salud y nada más. Todavía no hay CI en GitHub (PR 2), contratos,
-A2A, Temporal ni compose; no hay ninguna cifra de evals, caos o coste.
+La fase 0 solo pone fundaciones: los servicios exponen salud y nada más. Todavía no hay contratos, A2A, Temporal ni
+compose; no hay ninguna cifra de evals, caos o coste.
+
+**CI (PR 2)**: `ci.yml` en PR y push a `main`, sin `schedule`, acciones fijadas por SHA y `permissions: {}`. Un job
+`changes` decide qué lenguajes corren; `audit` solo corre si cambia un lockfile o `docker/versions.env`; `repo-checks`
+corre siempre; `ci-ok` es el único check obligatorio de `main` y falla si algún job necesario no acaba en `success` o
+`skipped`.

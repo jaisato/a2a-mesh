@@ -7,6 +7,18 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- `.github/workflows/ci.yml`: jobs `python`, `java` y `go` filtrados por ruta (`dorny/paths-filter`), `audit` cuando
+  cambian dependencias, `repo-checks` siempre y `ci-ok` como único check obligatorio; acciones fijadas por SHA,
+  `permissions: {}`, concurrency con cancelación y `timeout-minutes`.
+- `.github/dependabot.yml`: actualizaciones mensuales agrupadas por ecosistema (uv, Maven, Go, GitHub Actions) con 14
+  días de espera.
+- `scripts/lint-workflows.sh`: actionlint fijado por digest dentro de `make repo-checks`.
+
+### Changed
+
+- `scripts/scan-secrets.sh` recorre el historial completo de `HEAD` en vez de todas las refs locales (local y CI
+  escanean lo mismo) y se niega a correr en un clon superficial.
+
 - Paquete Python `a2a_mesh` (3.13, uv, hatchling) con los subpaquetes del plan y su responsabilidad documentada;
   ruff, `mypy --strict`, contratos de import-linter, pytest con cobertura de ramas ≥ 85 %, hypothesis y pip-audit.
 - `services/comms-agent`: proyecto Maven con Spring Boot 4.1.2 y Java 25 que solo expone la salud de actuator y valida
