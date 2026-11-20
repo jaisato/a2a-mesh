@@ -82,7 +82,8 @@
         "input_tokens": 1200,
         "output_tokens": 60,
         "cost_usd": 0.0012
-      }
+      },
+      "estimated": true
     },
     {
       "step": "diagnose",

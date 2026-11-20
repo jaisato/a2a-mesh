@@ -192,7 +192,7 @@
       }
     },
     "usage": {
-      "description": "Append-only budget ledger: one entry per LLM call of this agent or delegated task.",
+      "description": "Append-only budget ledger: one entry per LLM call of this agent or delegated task; estimated entries are flagged.",
       "type": "array",
       "maxItems": 30,
       "items": {
@@ -212,6 +212,10 @@
           },
           "usage": {
             "$ref": "usage.v1.schema.json"
+          },
+          "estimated": {
+            "description": "true when the gateway reported no usage and the tokens were estimated (4 characters per token).",
+            "type": "boolean"
           }
         }
       }
