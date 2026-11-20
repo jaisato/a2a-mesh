@@ -1,0 +1,10 @@
+{
+  "payload": {
+    "controls": "\u0000\u0001\u001f\b\f\n\r\t",
+    "quotes_and_slashes": "\"\\\/\/",
+    "delete_is_not_escaped": "\u007f",
+    "uppercase_hex_escape": "\u00C9\u00e9",
+    "empty": ""
+  },
+  "sha256": "f1f5e7c6904a8512d96ee5a1872d7251433592154c2f6a89253445499b1ed35d"
+}

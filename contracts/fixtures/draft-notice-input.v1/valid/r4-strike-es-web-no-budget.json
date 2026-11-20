@@ -1,0 +1,44 @@
+{
+  "action_id": "act-r4-notice",
+  "incident": {
+    "incident_id": "gtfsrt-R4-20261121-strike",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-11-21T04:30:00Z",
+    "lines": [
+      "R4"
+    ],
+    "cause": "STRIKE",
+    "effect": "REDUCED_SERVICE",
+    "severity": "INFO",
+    "description": {
+      "es": "Huelga convocada: servicios mínimos del 66 % en la R4 entre Sant Vicenç de Calders y Manresa."
+    }
+  },
+  "diagnosis": {
+    "incident_id": "gtfsrt-R4-20261121-strike",
+    "summary": "Huelga con servicios mínimos del 66 % en la R4.",
+    "probable_cause": "STRIKE",
+    "cause_detail": "Convocatoria sindical publicada en la alerta GTFS-RT.",
+    "confidence": 1,
+    "affected_lines": [
+      "R4"
+    ],
+    "impact": {
+      "estimated_delay_minutes": 0,
+      "service_level": "degraded"
+    },
+    "evidence": [
+      {
+        "tool": "line_status",
+        "ref": "line_status:R4@2026-11-21T04:30:00Z",
+        "summary": "Servicios mínimos activos."
+      }
+    ]
+  },
+  "languages": [
+    "es"
+  ],
+  "channels": [
+    "web"
+  ]
+}

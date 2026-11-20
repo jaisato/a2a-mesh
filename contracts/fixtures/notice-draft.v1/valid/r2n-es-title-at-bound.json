@@ -1,0 +1,24 @@
+{
+  "notice_id": "ntc-r2n-es-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "action_id": "act-r2n-notice",
+  "language": "es",
+  "title": "R2 Nord: retrasos por avería en Montcada i Reixac 🚆 R2 Nord: retrasos por avería en Montcada i Reixac 🚆 R2 Nord: retraso",
+  "body": "Por una avería en la señalización entre Montcada i Reixac y Granollers Centre, los trenes de la R2 Nord circulan con retrasos de hasta 20 minutos.",
+  "lines": [
+    "R2N"
+  ],
+  "channels": [
+    "web",
+    "app",
+    "station_display"
+  ],
+  "ai_disclosure": {
+    "generated": true,
+    "text": "Aviso redactado con IA y revisado por una persona antes de publicarse."
+  },
+  "generated_by": {
+    "agent": "comms-agent",
+    "model": "gemini-2.5-flash"
+  }
+}

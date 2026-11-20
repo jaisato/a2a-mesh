@@ -1,0 +1,22 @@
+{
+  "notice_id": "ntc-r4-en-1",
+  "incident_id": "gtfsrt-R4-20261121-strike",
+  "action_id": "act-r4-notice",
+  "language": "en",
+  "title": "R4: strike, 66% minimum service",
+  "body": "Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vicenç de Calders and Manresa: 66% minimum service. Strike on R4 between Sant Vice",
+  "lines": [
+    "R4"
+  ],
+  "channels": [
+    "station_display"
+  ],
+  "ai_disclosure": {
+    "generated": true,
+    "text": "AI-drafted notice, reviewed by a person before publication."
+  },
+  "generated_by": {
+    "agent": "comms-agent",
+    "model": "gemini-2.5-flash"
+  }
+}

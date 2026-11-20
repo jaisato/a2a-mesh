@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/ticket-proposal.v1.schema.json",
+  "title": "TicketProposal",
+  "description": "A support ticket proposed by the ops agent, pending human review. open_ticket only accepts a proposal whose JCS SHA-256 matches the approval token; `dedupe_key` makes opening idempotent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "proposal_id", "incident_id", "action_id", "dedupe_key", "category", "priority", "title", "description",
+    "affected_lines"
+  ],
+  "properties": {
+    "proposal_id": { "type": "string", "maxLength": 44, "pattern": "^tkp-[a-z0-9-]{1,40}$" },
+    "incident_id": { "$ref": "incident.v1.schema.json#/$defs/incident_id" },
+    "action_id": { "$ref": "action-plan.v1.schema.json#/$defs/action_id" },
+    "dedupe_key": { "$ref": "approval-claims.v1.schema.json#/$defs/sha256_hex" },
+    "category": { "$ref": "#/$defs/category" },
+    "priority": { "$ref": "#/$defs/priority" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "affected_lines": { "$ref": "incident.v1.schema.json#/$defs/line_ids" }
+  },
+  "$defs": {
+    "category": { "enum": ["infrastructure", "rolling_stock", "weather", "third_party", "staff", "other"] },
+    "priority": { "enum": ["P1", "P2", "P3", "P4"] }
+  }
+}

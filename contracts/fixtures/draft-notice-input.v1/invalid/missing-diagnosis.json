@@ -1,0 +1,35 @@
+{
+  "action_id": "act-r2n-notice",
+  "incident": {
+    "incident_id": "rp-20261120-0742-r2n",
+    "source": "rodalies-pulse",
+    "detected_at": "2026-11-20T07:42:00+01:00",
+    "lines": [
+      "R2N"
+    ],
+    "stops": [
+      "79100",
+      "79104",
+      "79200"
+    ],
+    "cause": "TECHNICAL_PROBLEM",
+    "effect": "SIGNIFICANT_DELAYS",
+    "severity": "WARNING",
+    "description": {
+      "ca": "Retards de fins a 20 minuts a l'R2 Nord per una avaria a la senyalització entre Montcada i Reixac i Granollers Centre.",
+      "es": "Retrasos de hasta 20 minutos en la R2 Nord por una avería en la señalización entre Montcada i Reixac y Granollers Centre."
+    }
+  },
+  "languages": [
+    "ca",
+    "es"
+  ],
+  "channels": [
+    "web",
+    "app",
+    "station_display"
+  ],
+  "budget": {
+    "remaining_tokens": 12000
+  }
+}

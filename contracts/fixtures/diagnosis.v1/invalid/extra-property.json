@@ -1,0 +1,27 @@
+{
+  "incident_id": "rp-20261120-0742-r2n",
+  "summary": "Avería de señalización entre Montcada i Reixac y Granollers Centre; la R2 Nord circula con retrasos de unos 20 minutos.",
+  "probable_cause": "TECHNICAL_PROBLEM",
+  "cause_detail": "El estado de línea notifica un fallo del enclavamiento de Montcada Bifurcació desde las 07:35.",
+  "confidence": 0.82,
+  "affected_lines": [
+    "R2N"
+  ],
+  "impact": {
+    "estimated_delay_minutes": 20,
+    "service_level": "degraded"
+  },
+  "evidence": [
+    {
+      "tool": "line_status",
+      "ref": "line_status:R2N@2026-11-20T07:40:00+01:00",
+      "summary": "Incidencia de señalización activa en Montcada Bifurcació."
+    },
+    {
+      "tool": "punctuality",
+      "ref": "punctuality:R2N:last-60m",
+      "summary": "Puntualidad del 41 % en la última hora frente al 93 % habitual."
+    }
+  ],
+  "recommended_action": "open_ticket"
+}

@@ -1,0 +1,226 @@
+{
+  "action_id": "act-storm-ticket",
+  "incident": {
+    "incident_id": "manual.2026-11-22.storm",
+    "source": "manual",
+    "detected_at": "2026-11-22T18:05:30.250Z",
+    "lines": [
+      "R1",
+      "R2",
+      "R2N",
+      "R2S",
+      "R3",
+      "R4",
+      "R7",
+      "R8",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17",
+      "RG1",
+      "RT1",
+      "RT2",
+      "RL3",
+      "RL4"
+    ],
+    "stops": [
+      "70000",
+      "70001",
+      "70002",
+      "70003",
+      "70004",
+      "70005",
+      "70006",
+      "70007",
+      "70008",
+      "70009",
+      "70010",
+      "70011",
+      "70012",
+      "70013",
+      "70014",
+      "70015",
+      "70016",
+      "70017",
+      "70018",
+      "70019",
+      "70020",
+      "70021",
+      "70022",
+      "70023",
+      "70024",
+      "70025",
+      "70026",
+      "70027",
+      "70028",
+      "70029",
+      "70030",
+      "70031",
+      "70032",
+      "70033",
+      "70034",
+      "70035",
+      "70036",
+      "70037",
+      "70038",
+      "70039",
+      "70040",
+      "70041",
+      "70042",
+      "70043",
+      "70044",
+      "70045",
+      "70046",
+      "70047",
+      "70048",
+      "70049"
+    ],
+    "cause": "WEATHER",
+    "effect": "NO_SERVICE",
+    "severity": "SEVERE",
+    "description": {
+      "ca": "Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Temporal de vent: circulació interrompuda a l'R11 entre Girona i Portbou; col·laboreu amb el personal 🚆. Tempo"
+    }
+  },
+  "diagnosis": {
+    "incident_id": "manual.2026-11-22.storm",
+    "summary": "Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin servicio en toda la red. Temporal: sin s",
+    "probable_cause": "WEATHER",
+    "cause_detail": "Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100 km/h. Rachas de viento de más de 100",
+    "confidence": 0,
+    "affected_lines": [
+      "R1",
+      "R2",
+      "R2N",
+      "R2S",
+      "R3",
+      "R4",
+      "R7",
+      "R8",
+      "R11",
+      "R12",
+      "R13",
+      "R14",
+      "R15",
+      "R16",
+      "R17",
+      "RG1",
+      "RT1",
+      "RT2",
+      "RL3",
+      "RL4"
+    ],
+    "impact": {
+      "estimated_delay_minutes": 600,
+      "service_level": "interrupted"
+    },
+    "evidence": [
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:00",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:01",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:02",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:03",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:04",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:05",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:06",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:07",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:08",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:09",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:10",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:11",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:12",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:13",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:14",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:15",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:16",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:17",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:18",
+        "summary": "Aviso rojo por viento."
+      },
+      {
+        "tool": "weather",
+        "ref": "weather:catalunya:19",
+        "summary": "Aviso rojo por viento."
+      }
+    ]
+  },
+  "budget": {
+    "remaining_tokens": 0
+  }
+}

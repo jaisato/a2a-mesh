@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/ticket-ref.v1.schema.json",
+  "title": "TicketRef",
+  "description": "Reference to a ticket opened through the ops agent's TicketPort. `external_ref` is the proposal's dedupe_key, so a repeated open returns the same ticket.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ticket_id", "external_ref", "port", "status", "opened_at"],
+  "properties": {
+    "ticket_id": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]{1,64}$" },
+    "external_ref": { "$ref": "approval-claims.v1.schema.json#/$defs/sha256_hex" },
+    "port": { "enum": ["internal", "legacy-to-ai"] },
+    "status": { "enum": ["open", "acknowledged", "closed"] },
+    "opened_at": { "$ref": "incident.v1.schema.json#/$defs/timestamp" }
+  }
+}

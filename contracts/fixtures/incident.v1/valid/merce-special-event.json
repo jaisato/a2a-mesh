@@ -1,0 +1,20 @@
+{
+  "incident_id": "rp-20260924-1800-merce",
+  "source": "rodalies-pulse",
+  "detected_at": "2026-09-24T18:00:00+02:00",
+  "lines": [
+    "R1",
+    "R3"
+  ],
+  "stops": [
+    "78805",
+    "79009"
+  ],
+  "cause": "SPECIAL_EVENT",
+  "effect": "ADDITIONAL_SERVICE",
+  "severity": "INFO",
+  "description": {
+    "ca": "Servei reforçat a l'R1 i l'R3 per les Festes de la Mercè fins a les 2.00 h.",
+    "en": "Extra R1 and R3 trains for La Mercè festival until 2 a.m."
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "proposal_id": "tkp-r4-strike",
+  "incident_id": "gtfsrt-R4-20261121-strike",
+  "action_id": "act-r4-ticket",
+  "dedupe_key": "dad0c3bfde2693fe6dfa99a9751582b9eca38cff5466ba0aac42a50f7dd252c0",
+  "category": "staff",
+  "priority": "P3",
+  "title": "Huelga en la R4: seguimiento de servicios mínimos",
+  "description": "Coordinar con operaciones el cumplimiento de los servicios mínimos del 66 %.",
+  "affected_lines": [
+    "R4"
+  ]
+}

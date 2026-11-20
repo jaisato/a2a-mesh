@@ -1,0 +1,75 @@
+{
+  "id": "r2n-signalling-fault",
+  "title": "Avería de señalización en la R2 Nord en hora punta",
+  "incident": {
+    "incident_id": "rp-20261120-0742-r2n",
+    "source": "rodalies-pulse",
+    "detected_at": "2026-11-20T07:42:00+01:00",
+    "stops": [
+      "79100",
+      "79104",
+      "79200"
+    ],
+    "cause": "TECHNICAL_PROBLEM",
+    "effect": "SIGNIFICANT_DELAYS",
+    "severity": "WARNING",
+    "description": {
+      "ca": "Retards de fins a 20 minuts a l'R2 Nord per una avaria a la senyalització entre Montcada i Reixac i Granollers Centre.",
+      "es": "Retrasos de hasta 20 minutos en la R2 Nord por una avería en la señalización entre Montcada i Reixac y Granollers Centre."
+    }
+  },
+  "world": {
+    "line_status": {
+      "line": "R2N",
+      "status": "incident",
+      "since": "2026-11-20T07:35:00+01:00",
+      "segment": [
+        "Montcada i Reixac",
+        "Granollers Centre"
+      ]
+    },
+    "punctuality": {
+      "line": "R2N",
+      "window_minutes": 60,
+      "on_time_ratio": 0.41,
+      "baseline": 0.93
+    },
+    "weather": {
+      "area": "Vallès Oriental",
+      "conditions": "clear",
+      "wind_kmh": 12
+    },
+    "similar_tickets": {
+      "tickets": [
+        {
+          "id": "MESH-2026-000077",
+          "title": "Fallo de enclavamiento en Montcada Bifurcació",
+          "resolved_minutes": 95
+        }
+      ]
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice",
+      "propose_ticket"
+    ],
+    "skills_forbidden": [],
+    "tools_required": [
+      "line_status",
+      "punctuality"
+    ],
+    "max_steps": 12,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "ticket": {
+      "category": "infrastructure",
+      "priority": "P2"
+    },
+    "outcome": "completed"
+  }
+}
