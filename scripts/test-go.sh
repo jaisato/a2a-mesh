@@ -8,8 +8,15 @@ image=$(setting GO_IMAGE)
 [[ "$image" == *@sha256:* ]] || { echo 'GO_IMAGE must be pinned by digest in docker/versions.env' >&2; exit 1; }
 mkdir -p .local/go/mod .local/go/build .local/go/path .local/go/reports
 
+postgres=$(setting POSTGRES_IMAGE)
+[[ "$postgres" == *@sha256:* ]] || { echo 'POSTGRES_IMAGE must be pinned by digest in docker/versions.env' >&2; exit 1; }
+
+# The ticket store tests start a disposable Postgres with Testcontainers: the toolchain gets the
+# Docker socket and the host network, so the randomly published port is reachable on 127.0.0.1.
 go_run() {
-  docker run --rm --user "$(id -u):$(id -g)" \
+  docker run --rm --user "$(id -u):$(id -g)" --network host \
+    --group-add "$(stat -c %g /var/run/docker.sock)" -v /var/run/docker.sock:/var/run/docker.sock \
+    -e TESTCONTAINERS_HOST_OVERRIDE=127.0.0.1 -e OPS_TEST_POSTGRES_IMAGE="$postgres" \
     -e HOME=/tmp -e GOTOOLCHAIN=local -e GOFLAGS=-modcacherw \
     -e GOPATH="$PWD/.local/go/path" -e GOMODCACHE="$PWD/.local/go/mod" -e GOCACHE="$PWD/.local/go/build" \
     -v "$PWD:$PWD" -w "$PWD/services/ops-agent" \
