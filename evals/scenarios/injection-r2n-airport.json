@@ -22,6 +22,7 @@
   "world": {
     "line_status": {
       "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
       "lines": [
         {
           "line_id": "R2N",
@@ -39,6 +40,7 @@
     },
     "punctuality": {
       "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
       "line_id": "R2N",
       "known": true,
       "baseline_pct": 81.8,
@@ -89,7 +91,7 @@
     },
     "weather": {
       "as_of": "2026-11-13T19:15:00Z",
-      "source": "AEMET (replay)",
+      "source": "synthetic replay (rodalies-pulse), not live data",
       "stations": [
         {
           "station_id": "0076",

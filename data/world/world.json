@@ -1,9 +1,10 @@
 {
   "as_of": "2026-11-13T19:15:00Z",
   "sources": {
-    "alerts": "Renfe Operadora GTFS-Realtime alerts.pb captured 2026-11-12 (CC BY 4.0)",
-    "replay": "rodalies-pulse data/replay: trip updates, service alerts, AEMET weather",
-    "gtfs": "rodalies-pulse data/gtfs_rodalies (Renfe GTFS static extract, CC BY 4.0)"
+    "alerts": "REAL Renfe GTFS-Realtime alerts.pb, captured 2026-11-12 (CC BY 4.0)",
+    "syn_alerts": "SYN-* service alerts, synthetic: rodalies-pulse scripts/generate_replay_data.py, seed 20261113",
+    "replay": "trip updates and weather observations, synthetic: rodalies-pulse scripts/generate_replay_data.py, seed 20261113",
+    "gtfs": "line and stop catalogue, synthetic: rodalies-pulse scripts/generate_replay_data.py, seed 20261113"
   },
   "lines": {
     "R1": {
@@ -1464,7 +1465,7 @@
       }
     },
     {
-      "incident_id": "AVISO_525901",
+      "incident_id": "SYN-AVISO_525901",
       "source": "rodalies-pulse",
       "detected_at": "2026-11-13T13:04:00Z",
       "lines": [
@@ -1481,7 +1482,7 @@
       }
     },
     {
-      "incident_id": "AVISO_525902",
+      "incident_id": "SYN-AVISO_525902",
       "source": "rodalies-pulse",
       "detected_at": "2026-11-13T13:18:00Z",
       "lines": [
@@ -1498,7 +1499,7 @@
       }
     },
     {
-      "incident_id": "AVISO_525910",
+      "incident_id": "SYN-AVISO_525910",
       "source": "rodalies-pulse",
       "detected_at": "2026-11-13T18:28:49Z",
       "lines": [

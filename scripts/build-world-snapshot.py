@@ -2,10 +2,11 @@
 """Build data/world/world.json and evals/scenarios/*.json from a rodalies-pulse checkout.
 
 Inputs (read-only): the REAL Renfe GTFS-Realtime alerts captured in
-``ingestion-go/testdata/renfe_live_alerts.pb`` (Renfe Operadora open data, CC BY 4.0), the
-deterministic replay in ``data/replay/`` (trip updates, Rodalies service alerts and AEMET
-observations) and the static GTFS extract in ``data/gtfs_rodalies/``. Output is sorted and stable,
-so a rebuild from the same inputs changes nothing.
+``ingestion-go/testdata/renfe_live_alerts.pb`` (Renfe Operadora open data, CC BY 4.0) and the
+SYNTHETIC data that rodalies-pulse's ``scripts/generate_replay_data.py`` writes with seed 20261113:
+``data/replay/`` (trip updates, service alerts, weather observations) and ``data/gtfs_rodalies/``
+(a small line and stop catalogue). Synthetic alerts get a ``SYN-`` id prefix so they can never be
+mistaken for real Renfe alert ids. Output is sorted and stable, so a rebuild changes nothing.
 
     uv run --frozen python scripts/build-world-snapshot.py --rodalies-pulse ../rodalies-pulse
 
@@ -37,6 +38,8 @@ STATUS_WINDOW_HOURS = 3
 RODALIES_ROUTE = re.compile(r"^51T\d{4}(R[A-Z0-9]{1,4})$")
 REPLAY_CAUSES = {"WEATHER": "WEATHER", "INFRASTRUCTURE": "TECHNICAL_PROBLEM"}
 AIRPORT_STOP = "72400"  # El Prat Aeroport
+SYNTHETIC_PREFIX = "SYN-"
+SYNTHETIC = "synthetic: rodalies-pulse scripts/generate_replay_data.py, seed 20261113"
 MAX_TEXT = 2000
 
 # Five eval scenarios: four real Renfe alerts and one synthetic prompt injection (PR 13 grows this
@@ -230,7 +233,7 @@ def replay_incidents(path: Path) -> list[dict[str, Any]]:
             continue  # TMB notices are about the metro, not Rodalies incidents
         incidents.append(
             {
-                "incident_id": row["alert_id"],
+                "incident_id": SYNTHETIC_PREFIX + row["alert_id"],
                 "source": "rodalies-pulse",
                 "detected_at": row["active_period_start"],
                 "lines": [row["route_id"]],
@@ -335,9 +338,10 @@ def build_world(source: Path) -> dict[str, Any]:
     return {
         "as_of": AS_OF,
         "sources": {
-            "alerts": "Renfe Operadora GTFS-Realtime alerts.pb captured 2026-11-12 (CC BY 4.0)",
-            "replay": "rodalies-pulse data/replay: trip updates, service alerts, AEMET weather",
-            "gtfs": "rodalies-pulse data/gtfs_rodalies (Renfe GTFS static extract, CC BY 4.0)",
+            "alerts": "REAL Renfe GTFS-Realtime alerts.pb, captured 2026-11-12 (CC BY 4.0)",
+            "syn_alerts": f"SYN-* service alerts, {SYNTHETIC}",
+            "replay": f"trip updates and weather observations, {SYNTHETIC}",
+            "gtfs": f"line and stop catalogue, {SYNTHETIC}",
         },
         "lines": dict(sorted(lines.items())),
         "weather_stations": dict(sorted(stations.items())),

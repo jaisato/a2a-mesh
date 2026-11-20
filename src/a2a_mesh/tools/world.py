@@ -1,9 +1,10 @@
 """What the mesh-tools answer from: a ``WorldProvider`` port and the recorded snapshot behind it.
 
 ``RecordedWorld`` reads ``data/world/world.json`` (built by ``scripts/build-world-snapshot.py``
-from rodalies-pulse's recorded Renfe GTFS-Realtime alerts and its deterministic replay of trip
-updates and AEMET observations). PR 11 adds a live provider over rodalies-pulse's API
-(``/api/v1/lines/status``, ``/api/v1/incidents``) and P2 tickets behind the same port. Every answer
+from real Renfe GTFS-Realtime alerts plus rodalies-pulse's SYNTHETIC replay: line catalogue, trip
+updates, weather and ``SYN-`` alerts; every answer built on the replay says so in ``source``).
+PR 11 adds a live provider over rodalies-pulse's API (``/api/v1/lines/status``,
+``/api/v1/incidents``) and P2 tickets behind the same port. Every answer
 is bounded (list caps, text cuts) because it flows back into an LLM prompt.
 """
 
@@ -24,6 +25,7 @@ __all__ = [
 ]
 
 WORLD_DIR_ENV: Final = "MESH_WORLD_DIR"
+SYNTHETIC_SOURCE: Final = "synthetic replay (rodalies-pulse), not live data"
 MAX_INCIDENTS: Final = 10
 _SUMMARY_CHARS: Final = 280
 _RECENT_HOURS: Final = 3
@@ -83,7 +85,7 @@ class RecordedWorld:
                 entry |= {"name": line["name"], **line["status"]}
             entry["active_alerts"] = self._alerts(line_id)
             lines.append(entry)
-        return {"as_of": self.as_of, "lines": lines}
+        return {"as_of": self.as_of, "source": SYNTHETIC_SOURCE, "lines": lines}
 
     def line_punctuality(self, line_id: str, hours: int) -> dict[str, Any]:
         line = self._line(line_id)
@@ -91,6 +93,7 @@ class RecordedWorld:
             return {"as_of": self.as_of, "line_id": line_id, "known": False, "hours": []}
         return {
             "as_of": self.as_of,
+            "source": SYNTHETIC_SOURCE,
             "line_id": line_id,
             "known": True,
             "baseline_pct": line["baseline_pct"],
@@ -117,7 +120,7 @@ class RecordedWorld:
                     f"precip_mm_{_RECENT_HOURS}h": round(sum(o["precip_mm"] for o in recent), 1),
                 }
             )
-        return {"as_of": self.as_of, "source": "AEMET (replay)", "stations": answer}
+        return {"as_of": self.as_of, "source": SYNTHETIC_SOURCE, "stations": answer}
 
     def active_incidents(self, line_ids: Sequence[str] | None) -> dict[str, Any]:
         wanted = set(line_ids) if line_ids else None

@@ -84,7 +84,8 @@ def test_replay_alerts_map_causes_and_skip_other_operators(
     path = tmp_path / "alerts.jsonl"
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
     [incident] = script.replay_incidents(path)
-    assert (incident["cause"], incident["source"], incident["lines"]) == (
+    assert (incident["incident_id"], incident["cause"], incident["source"], incident["lines"]) == (
+        "SYN-A1",
         "TECHNICAL_PROBLEM",
         "rodalies-pulse",
         ["R4"],
