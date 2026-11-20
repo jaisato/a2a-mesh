@@ -108,12 +108,15 @@ casaba antes de un `\n` final).
 ES256 sobre JCS, [ADR-0003](../docs/adr/0003-servidor-a2a-java.md)), que las suites de contratos no leen.
 
 - `test-key.pem` y `test-jwks.json`: clave P-256 **solo para tests**, pública a propósito (gitleaks la exime por su ruta
-  exacta). Firma estos vectores y las tarjetas de los tests de Java y nada más; los agentes usan las claves de
+  exacta). Firma estos vectores y las tarjetas de los tests de Java y Go y nada más; los agentes usan las claves de
   `make keys`.
 - `java-signed-card.json` y `python-signed-card.json`: `{"card": <tarjeta firmada tal como se sirve>, "jwks": <JWKS
   público>}`, la misma tarjeta de `comms` firmada por Java (Nimbus) y por `a2a-sdk` 1.3.0. Java verifica la de Python
   (`AgentCardInteropTest`) y Python la de Java (`scripts/gen-card-signing-vectors.py` y, desde la PR 5 del plan, los
-  tests del agente de diagnóstico). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
+  tests del agente de diagnóstico). `go-signed-card.json` es la tarjeta de `ops-agent` firmada por `a2acrypto` de
+  `a2a-go` (PR 8 del plan) con la misma clave: la verifican Python (`tests/contracts/test_agent_card_signing.py`) y Java
+  (`AgentCardInteropTest`), y Go verifica las otras dos y los cinco vectores oficiales; se regenera con el comando de
+  [`services/ops-agent/README.md`](../services/ops-agent/README.md). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
   -Dmesh.vectors.write=true` y luego el script de Python (el comando está en su cabecera).
 - `a2a-python-interop-vectors.json`: copia literal de `tests/utils/signing_interop_vectors.json` de
   [a2a-python](https://github.com/a2aproject/a2a-python) v1.3.0 (commit `0d9dafb`, licencia Apache-2.0): cinco tarjetas
