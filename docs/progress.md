@@ -4,8 +4,8 @@
 |---|---|---|---|
 | 0 Fundaciones | 1 `chore/bootstrap` | fusionada (#1) | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
 | 0 Fundaciones | 2 `ci/github-actions` | fusionada (#2) | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
-| 1 Contratos y A2A | 3 `feat/contracts` | en revisión | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
-| 1 Contratos y A2A | 4 `feat/comms-agent` | pendiente | — |
+| 1 Contratos y A2A | 3 `feat/contracts` | fusionada (#4) | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
+| 1 Contratos y A2A | 4 `feat/comms-agent` | en revisión | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | pendiente | — |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
 | 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
@@ -19,10 +19,12 @@
 | 5 Producción y cierre | 15 `feat/production` | pendiente | — |
 | 5 Producción y cierre | 16 `docs/portfolio` | pendiente | — |
 
-Este fichero registra comprobaciones reales y limitaciones; el alcance aceptado está en [`plan.md`](plan.md).
+Este fichero registra comprobaciones reales y limitaciones; el alcance aceptado está en [`plan.md`](plan.md). La PR 3
+del plan se fusionó como #4 (Dependabot ocupó la #3), así que los números de PR de GitHub ya no coinciden con los del
+plan.
 
-La fase 0 solo pone fundaciones: los servicios exponen salud y nada más. Todavía no hay A2A, Temporal ni compose; no hay
-ninguna cifra de evals, caos o coste.
+La fase 0 solo puso fundaciones: los servicios exponían salud y nada más. Desde la PR 4 del plan hay un servidor A2A
+(`comms`) y un primer `compose.yaml`; todavía no hay Temporal ni ninguna cifra de evals, caos o coste.
 
 **CI (PR 2)**: `ci.yml` en PR y push a `main`, sin `schedule`, acciones fijadas por SHA y `permissions: {}`. Un job
 `changes` decide qué lenguajes corren; `audit` solo corre si cambia un lockfile o `docker/versions.env`; `repo-checks`
@@ -35,4 +37,37 @@ los tres: rechazan números que un double no lleva exactos, enteros fuera de ±(
 duplicadas, y un parser estricto común (128 KiB, UTF-8 estricto, 32 niveles, literales de 100 caracteres, sin sustitutos
 sin pareja) lee todo JSON no confiable antes de validarlo o hashearlo. Limitaciones: los tres validadores coinciden en las fixtures, no necesariamente en cada caso límite de
 formatos y regex (cada diferencia nueva se fija con una fixture); cada lenguaje solo tiene tipos para los contratos que
-consume. Ningún agente usa aún los contratos en tráfico real.
+consume. Desde la PR 4 del plan, `comms` los valida en tráfico A2A real (`draft-notice-input.v1`, `notice-draft.v1`
+y `usage.v1`).
+
+**Comms (PR 4 del plan)**: servidor A2A v1.0 en Java sobre spring-ai-a2a 0.4.0 con seis ajustes documentados en
+[ADR-0003](adr/0003-servidor-a2a-java.md) (sin cabecera `A2A-Version: 1.0` responde -32009; tarjeta servida byte a byte;
+sin rutas REST no anunciadas; streaming pedido respondido en JSON). La tarjeta se firma al arrancar (ES256 sobre JCS,
+`kid` RFC 7638, JWKS pública): Java canonicaliza los 5 vectores oficiales de `a2a-python` v1.3.0 byte a byte y acepta los
+4 válidos y rechaza el alterado; Java verifica una firma de `a2a-sdk` 1.3.0 y `a2a-sdk` verifica la de Java (script de
+vectores y `make check` contra el contenedor). `draft_notice` redacta por idioma con Spring AI tras `MESH_LLM_BASE_URL`,
+post-valida (URL, markdown, líneas, longitudes, heurística de inyección), pone la etiqueta del art. 50 por código y cae a
+una plantilla determinista por presupuesto, tiempo, error o dos salidas inválidas; informa `mesh.usage` por artefacto y por
+tarea. Contenedor: unos 260 MiB de 512, uid 10001, raíz de solo lectura; imagen de unos 650 MB.
+
+TCK (`make conformance`, a2a-tck 1.0.0.alpha3, commit `5daf014`, `--transport jsonrpc --level must`, 2026-11-20): 66
+tests pasan, 1 falla y 168 se omiten (gRPC y HTTP+JSON no declarados, sin streaming, sin push, sin tarjeta extendida).
+Por requisito MUST: 55 en verde, 1 fallido, 36 omitidos por esas capacidades y 22 sin test aplicable. El fallo,
+DM-SERIAL-001 («los nombres de campo JSON van en camelCase»), es un **falso positivo del TCK**: su comprobación recoge
+recursivamente todas las claves de la respuesta, también las de `metadata`, que es un `google.protobuf.Struct` de datos
+del agente y no campos del modelo de A2A (la sección 5.5 de la spec habla de los campos de los mensajes proto). Las claves
+señaladas son exactamente `input_tokens`, `output_tokens` y `cost_usd`, de `mesh.usage` (`usage.v1`, snake_case como
+todos los contratos de la PR 3); cualquier artefacto `notice-draft.v1` daría lo mismo. No se ha retocado nada para
+esquivarlo: está reportado en [a2aproject/a2a-tck#275](https://github.com/a2aproject/a2a-tck/issues/275) (2026-11-17) y
+la corrección, [#278](https://github.com/a2aproject/a2a-tck/pull/278), sigue abierta. Para que los tests de ciclo de vida
+tengan tareas, `make conformance` recrea `comms` con `compose.conformance.yaml`, que activa los escenarios del TCK por
+prefijo de `messageId`, y al terminar lo vuelve a dejar como `make up`; el arranque rechaza esos escenarios y el LLM doble
+salvo con `MESH_ENV=local` o `test`.
+
+Limitaciones de la PR 4 del plan: sin OAuth2 todavía (la tarjeta no declara `securitySchemes` y el SDK corre con
+`a2a.authorization.required=false` hasta la PR 9); tareas en memoria hasta la PR 6; `make audit` no cubre Maven (lo hacen
+las alertas de Dependabot) y Dependabot tampoco puede subir `JRE_IMAGE` ni `UV_IMAGE` (van por `ARG`), que se suben a mano
+con `docker buildx imagetools inspect`; la heurística de inyección es defensa en profundidad, no una garantía; un
+timeout del LLM no cuenta tokens aunque el proveedor pueda cobrarlos. `compose.yaml` no arranca solo: Compose monta el
+secreto 0600 con el dueño del host y la imagen corre como uid 10001, así que hoy solo funciona con el `user:` de
+`compose.local.yaml`; los secretos de producción con su propietario llegan con la PR 15 del plan.

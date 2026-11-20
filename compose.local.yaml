@@ -1,0 +1,10 @@
+# Local overrides: ports on loopback only (docs/plan.md) and the host user, because Compose
+# bind-mounts file secrets as they are and `make keys` leaves them 0600 for that user (the image
+# itself runs as uid 10001). `make` exports MESH_UID and MESH_GID.
+services:
+  comms-agent:
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    ports:
+      - "127.0.0.1:18301:8080"
+    environment:
+      MESH_ENV: local

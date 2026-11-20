@@ -1,5 +1,6 @@
 # Read by gitleaks in scripts/scan-secrets.sh (it loads .gitleaks.toml from the scanned directory).
-# Every default rule stays on; the one exception below is scoped by path AND by value shape.
+# Every default rule stays on; each exception below is scoped to exact paths (and, where it can be,
+# to the value shape).
 
 [extend]
 useDefault = true
@@ -11,3 +12,7 @@ paths = ['''^contracts/fixtures/.+\.json$''']
 regexTarget = "secret"
 # Only the shapes the fixtures use: SHA-256 hex (lowercase, uppercase) and the 63-character too-short case.
 regexes = ['''^(?:[0-9a-f]{63,64}|[0-9A-F]{64})$''']
+
+[[allowlists]]
+description = "TEST-ONLY P-256 key of the Agent Card signing interop vectors: public by design, signs nothing real"
+paths = ['''^contracts/fixtures/agent-card-signing/test-key\.pem$''']

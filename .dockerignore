@@ -1,0 +1,7 @@
+# Build context is the repository root (compose.yaml): send only what images copy. Allowlist, so a
+# new file never leaks into a context by accident; each service adds its own lines.
+*
+!contracts/*.schema.json
+!services/comms-agent/pom.xml
+!services/comms-agent/.mvn/
+!services/comms-agent/src/main/

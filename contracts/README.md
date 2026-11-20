@@ -103,6 +103,22 @@ aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si apare
 añade la fixture que la fija antes de arreglarla (así nació `incident-id-trailing-newline.json`: el `$` de Python también
 casaba antes de un `\n` final).
 
+`fixtures/agent-card-signing/` no es un contrato: son los vectores de interoperabilidad de la firma de Agent Cards (JWS
+ES256 sobre JCS, [ADR-0003](../docs/adr/0003-servidor-a2a-java.md)), que las suites de contratos no leen.
+
+- `test-key.pem` y `test-jwks.json`: clave P-256 **solo para tests**, pública a propósito (gitleaks la exime por su ruta
+  exacta). Firma estos vectores y las tarjetas de los tests de Java y nada más; los agentes usan las claves de
+  `make keys`.
+- `java-signed-card.json` y `python-signed-card.json`: `{"card": <tarjeta firmada tal como se sirve>, "jwks": <JWKS
+  público>}`, la misma tarjeta de `comms` firmada por Java (Nimbus) y por `a2a-sdk` 1.3.0. Java verifica la de Python
+  (`AgentCardInteropTest`) y Python la de Java (`scripts/gen-card-signing-vectors.py` y, desde la PR 5 del plan, los
+  tests del agente de diagnóstico). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
+  -Dmesh.vectors.write=true` y luego el script de Python (el comando está en su cabecera).
+- `a2a-python-interop-vectors.json`: copia literal de `tests/utils/signing_interop_vectors.json` de
+  [a2a-python](https://github.com/a2aproject/a2a-python) v1.3.0 (commit `0d9dafb`, licencia Apache-2.0): cinco tarjetas
+  firmadas por los SDK de Python, JS y Go y por un firmante de referencia. Java las canonicaliza byte a byte y acepta las
+  cuatro válidas y rechaza la alterada.
+
 ## Cómo llegan a cada lenguaje
 
 - **Python** lee esta carpeta: `$MESH_CONTRACTS_DIR` si está definida (imágenes de contenedor) o `contracts/` del
