@@ -27,6 +27,12 @@ contracts-sync:
 	rm -f $(GO_CONTRACTS)/*.schema.json
 	cp contracts/*.schema.json $(GO_CONTRACTS)/
 
+# The three cross-language suites: every shared fixture and hash vector, in each language.
+contracts: sync lint-contracts
+	$(UV) pytest tests/contracts/test_fixtures.py
+	scripts/test-java.sh test -Dtest=ContractFixturesTest
+	scripts/test-go.sh go test -race -run '^TestFixtures' ./internal/contracts/
+
 lint-python: sync
 	$(UV) ruff check .
 	$(UV) ruff format --check .
