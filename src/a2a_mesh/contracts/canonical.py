@@ -1,21 +1,27 @@
-"""RFC 8785 (JCS) canonical JSON and the SHA-256 that approval tokens bind.
+"""Strict JSON parsing and the RFC 8785 (JCS) SHA-256 that approval tokens bind.
 
 ``payload_sha256`` in an approval is always ``canonical_sha256`` of the exact payload the human
 approved, and the Java and Go verifiers recompute it over the same fixtures. Two different payloads
-must never share a canonical form, or a payload could change after approval and still match, so
-anything a double cannot carry exactly is refused with ``CanonicalizationError`` in all three
-languages: numbers beyond +/-(2**53 - 1), NaN, infinity and (when parsing text with
-``loads_exact``) numbers written more precisely than a double, plus duplicate object keys.
+must never share a canonical form, or a payload could change after approval and still match. So
+``loads_exact``, the one parser for untrusted JSON in all three languages (before validation and
+before hashing), refuses with ``CanonicalizationError``: documents over 128 KiB, invalid UTF-8,
+nesting deeper than 32, number literals longer than 100 characters, numbers beyond
++/-(2**53 - 1) or written more precisely than a double, NaN, infinity, unpaired surrogates,
+duplicate keys and anything after the value.
 """
 
 import hashlib
 import json
+import re
 from decimal import Decimal
 from typing import Any
 
 import rfc8785
 
 __all__ = [
+    "MAX_DEPTH",
+    "MAX_DOCUMENT_BYTES",
+    "MAX_NUMBER_LENGTH",
     "MAX_SAFE_INTEGER",
     "CanonicalizationError",
     "canonical_json",
@@ -24,7 +30,11 @@ __all__ = [
 ]
 
 MAX_SAFE_INTEGER = 2**53 - 1
+MAX_DOCUMENT_BYTES = 128 * 1024
+MAX_DEPTH = 32
+MAX_NUMBER_LENGTH = 100
 _MAX_SAFE_DIGITS = len(str(MAX_SAFE_INTEGER))
+_SURROGATE = re.compile(f"[{chr(0xD800)}-{chr(0xDFFF)}]")  # json leaves only unpaired ones
 
 
 class CanonicalizationError(rfc8785.CanonicalizationError):
@@ -45,11 +55,15 @@ def _check_floats(value: Any) -> None:
 
 def canonical_json(payload: Any) -> bytes:
     """The RFC 8785 canonical UTF-8 bytes of a JSON value."""
-    _check_floats(payload)
     try:
+        _check_floats(payload)
         return rfc8785.dumps(payload)
     except rfc8785.CanonicalizationError as error:
         raise CanonicalizationError("value outside what RFC 8785 hashes exactly") from error
+    except RecursionError as error:
+        raise CanonicalizationError("value nested too deeply") from error
+    except UnicodeEncodeError as error:
+        raise CanonicalizationError("unpaired surrogate") from error
 
 
 def canonical_sha256(payload: Any) -> str:
@@ -66,6 +80,8 @@ def _exact_int(text: str) -> int:
 
 
 def _exact_float(text: str) -> float:
+    if len(text) > MAX_NUMBER_LENGTH:
+        raise CanonicalizationError("number literal longer than 100 characters")
     value = float(text)
     # The text must denote exactly what its canonical (shortest round-trip) form denotes.
     if not abs(value) <= MAX_SAFE_INTEGER or Decimal(repr(value)) != Decimal(text):
@@ -84,12 +100,53 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def loads_exact(data: str | bytes) -> Any:
-    """Parse untrusted JSON for hashing, refusing anything whose hash would not identify it."""
-    return json.loads(
-        data,
-        parse_int=_exact_int,
-        parse_float=_exact_float,
-        parse_constant=_no_constant,
-        object_pairs_hook=_unique_keys,
-    )
+def _check_depth(text: str) -> None:
+    # Counted on the text, so a hostile document never reaches the recursive parser.
+    depth, in_string, escaped = 0, False, False
+    for char in text:
+        if in_string:
+            escaped, in_string = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise CanonicalizationError("nested deeper than 32")
+        elif char in "]}":
+            depth -= 1
+
+
+def _check_strings(value: Any) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_strings(key)
+            _check_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_strings(item)
+    elif isinstance(value, str) and _SURROGATE.search(value):
+        raise CanonicalizationError("unpaired surrogate")
+
+
+def loads_exact(data: bytes | str) -> Any:
+    """Parse untrusted JSON, refusing anything the three languages would not read identically."""
+    try:
+        raw = data.encode("utf-8") if isinstance(data, str) else data
+        if len(raw) > MAX_DOCUMENT_BYTES:
+            raise CanonicalizationError("document larger than 128 KiB")
+        text = raw.decode("utf-8")
+    except UnicodeError as error:
+        raise CanonicalizationError("invalid UTF-8") from error
+    _check_depth(text)
+    try:
+        value = json.loads(
+            text,
+            parse_int=_exact_int,
+            parse_float=_exact_float,
+            parse_constant=_no_constant,
+            object_pairs_hook=_unique_keys,
+        )
+    except json.JSONDecodeError as error:
+        raise CanonicalizationError("malformed JSON") from error
+    _check_strings(value)
+    return value

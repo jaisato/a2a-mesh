@@ -12,6 +12,7 @@ from a2a_mesh.contracts import (
     contracts_dir,
     default_contracts,
     validate,
+    validate_json,
 )
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -134,3 +135,41 @@ def test_patterns_follow_ecma_262_end_anchors(tmp_path: Path) -> None:
     with pytest.raises(ContractError) as caught:
         contracts.validate("code.v1", {"anchored": "R2\n"})
     assert caught.value.violations == (Violation("/anchored", "pattern"),)
+
+
+def _deep(levels: int) -> list[object]:
+    nested: list[object] = []
+    for _ in range(levels):
+        nested = [nested]
+    return nested
+
+
+def test_objects_too_deep_for_the_validator_are_a_violation_not_a_crash() -> None:
+    incident = _fixture("incident.v1", "r2n-signalling-fault") | {
+        "lines": [_deep(5000), _deep(5000)]
+    }
+
+    with pytest.raises(ContractError) as caught:
+        validate("incident.v1", incident)
+
+    assert caught.value.violations == (Violation("", "depth"),)
+
+
+def test_validate_json_parses_strictly_before_validating() -> None:
+    usage = b'{"model": "m", "input_tokens": 1834.0000000000001, "output_tokens": 1, "cost_usd": 0}'
+
+    with pytest.raises(ContractError) as caught:
+        validate_json("usage.v1", usage)
+
+    assert caught.value.violations == (Violation("", "json"),)
+    assert validate_json("usage.v1", usage.replace(b".0000000000001", b"")) == {
+        "model": "m",
+        "input_tokens": 1834,
+        "output_tokens": 1,
+        "cost_usd": 0,
+    }
+
+
+def test_validate_json_still_rejects_unknown_contracts() -> None:
+    with pytest.raises(KeyError, match=r"incident\.v9"):
+        validate_json("incident.v9", b"[NaN]")

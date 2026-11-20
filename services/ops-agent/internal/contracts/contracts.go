@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gowebpki/jcs"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -41,11 +42,15 @@ type Violation struct {
 }
 
 // Error reports why an instance broke a contract. It never echoes instance values: they are
-// untrusted.
+// untrusted. A document the strict parser refuses is one "json" violation at the root whose Cause
+// wraps ErrNotCanonical.
 type Error struct {
 	Contract   string
 	Violations []Violation
+	Cause      error
 }
+
+func (e *Error) Unwrap() error { return e.Cause }
 
 func (e *Error) Error() string {
 	parts := make([]string, len(e.Violations))
@@ -117,15 +122,18 @@ func (v *Validator) Names() []string {
 	return names
 }
 
-// Validate checks a JSON document against contract name. A broken rule is an *Error; malformed
-// JSON or an unknown contract is a plain error.
+// Validate checks a JSON document against contract name, after the strict parser rules every
+// language shares (see checkJSON). A broken rule is an *Error; an unknown contract is a plain error.
 func (v *Validator) Validate(name string, data []byte) error {
 	schema, ok := v.schemas[name]
 	if !ok {
 		return fmt.Errorf("contracts: unknown contract %q", name)
 	}
+	if err := checkJSON(data); err != nil {
+		return &Error{Contract: name, Violations: []Violation{{Pointer: "", Keyword: "json"}}, Cause: err}
+	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
-	if err != nil {
+	if err != nil { // unreachable after checkJSON; kept so a parser difference fails closed
 		return fmt.Errorf("contracts: %s: %w", name, err)
 	}
 	var invalid *jsonschema.ValidationError
@@ -166,53 +174,174 @@ func pointer(tokens []string) string {
 	return b.String()
 }
 
-// Decode validates data against contract name and only then unmarshals it into T.
+// Decode validates data against contract name and only then unmarshals it into T. Integral
+// numbers written with a fraction or exponent (20.0, 1.5E+2) are integers for JSON Schema, Python
+// and Java, so they are rewritten as integers to fit Go integer fields; checkJSON has already made
+// them exact.
 func Decode[T any](v *Validator, name string, data []byte) (T, error) {
 	var out T
 	if err := v.Validate(name, data); err != nil {
 		return out, err
 	}
-	return out, json.Unmarshal(data, &out)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var tree any
+	if err := decoder.Decode(&tree); err != nil {
+		return out, err
+	}
+	normalised, err := json.Marshal(integral(tree))
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(normalised, &out)
 }
 
-// ErrNotCanonical marks JSON that CanonicalSHA256 refuses because its canonical form would not
-// identify it exactly, so a payload could change after approval and still match: numbers beyond
-// ±(2^53 − 1) or written more precisely than a double, duplicate keys, or malformed JSON.
-var ErrNotCanonical = errors.New("contracts: not exactly hashable JSON")
+func integral(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, item := range value {
+			value[key] = integral(item)
+		}
+	case []any:
+		for i, item := range value {
+			value[i] = integral(item)
+		}
+	case json.Number:
+		if f, err := value.Float64(); err == nil && f == math.Trunc(f) && strings.ContainsAny(string(value), ".eE") {
+			return json.Number(strconv.FormatInt(int64(f), 10))
+		}
+	}
+	return value
+}
 
-const maxSafeInteger = 1<<53 - 1
+// ErrNotCanonical marks JSON that the strict parser refuses, in Validate and CanonicalSHA256 alike,
+// because the three languages would not read it identically or its canonical form would not
+// identify it exactly (so a payload could change after approval and still match its hash).
+var ErrNotCanonical = errors.New("contracts: not exactly readable JSON")
+
+// The parser limits all three languages enforce before validating or hashing.
+const (
+	MaxDocumentBytes = 128 << 10
+	MaxDepth         = 32
+	MaxNumberLength  = 100
+	maxSafeInteger   = 1<<53 - 1
+)
+
+func notCanonical(reason string) error {
+	return fmt.Errorf("%w: %s", ErrNotCanonical, reason)
+}
 
 // CanonicalSHA256 is the lowercase hex SHA-256 of the RFC 8785 (JCS) form of a JSON document: the
-// payload_sha256 that approval tokens bind. It fails with ErrNotCanonical like the Python and Java
-// implementations do.
+// payload_sha256 that approval tokens bind. It applies the strict parser rules first, so it fails
+// with ErrNotCanonical exactly where the Python and Java implementations do.
 func CanonicalSHA256(data []byte) (string, error) {
-	if err := checkNumbers(data); err != nil {
+	if err := checkJSON(data); err != nil {
 		return "", err
 	}
 	canonical, err := jcs.Transform(data)
-	if err != nil {
-		return "", fmt.Errorf("%w: duplicate key", ErrNotCanonical) // syntax was already checked
+	if err != nil { // checkJSON refuses everything jcs refuses; this keeps a difference fail-closed
+		return "", notCanonical("refused by the JCS encoder")
 	}
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// checkNumbers walks the document's tokens, keeping each number's text as written.
-func checkNumbers(data []byte) error {
+type frame struct {
+	object, wantKey bool
+	keys            map[string]struct{}
+}
+
+// checkJSON enforces the parser rules: at most MaxDocumentBytes of valid UTF-8, a single value,
+// nesting at most MaxDepth, number literals at most MaxNumberLength characters and exact (see
+// exact), no unpaired surrogate escapes and no duplicate keys. encoding/json alone would replace
+// invalid UTF-8 and lone surrogates with U+FFFD and keep the last duplicate, so it is checked here.
+func checkJSON(data []byte) error {
+	switch {
+	case len(data) > MaxDocumentBytes:
+		return notCanonical("document larger than 128 KiB")
+	case !utf8.Valid(data):
+		return notCanonical("invalid UTF-8")
+	case loneSurrogate(data):
+		return notCanonical("unpaired surrogate escape")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
+	var stack []frame
+	values := 0
 	for {
 		token, err := decoder.Token()
-		if errors.Is(err, io.EOF) {
+		if errors.Is(err, io.EOF) && values == 1 && len(stack) == 0 {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("%w: malformed JSON", ErrNotCanonical)
+			return notCanonical("malformed JSON")
 		}
-		if number, ok := token.(json.Number); ok && !exact(string(number)) {
-			return fmt.Errorf("%w: number ending at byte %d", ErrNotCanonical, decoder.InputOffset())
+		if len(stack) == 0 {
+			if values++; values > 1 {
+				return notCanonical("data after the JSON value")
+			}
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = &stack[len(stack)-1]
+		}
+		key, isString := token.(string)
+		if top != nil && top.object && top.wantKey && isString {
+			if _, seen := top.keys[key]; seen {
+				return notCanonical("duplicate key")
+			}
+			top.keys[key], top.wantKey = struct{}{}, false
+			continue
+		}
+		if top != nil && top.object {
+			top.wantKey = true
+		}
+		switch token := token.(type) {
+		case json.Delim:
+			if token == '}' || token == ']' {
+				stack = stack[:len(stack)-1]
+			} else if stack = append(stack, frame{object: token == '{', wantKey: true, keys: map[string]struct{}{}}); len(stack) > MaxDepth {
+				return notCanonical("nested deeper than 32")
+			}
+		case json.Number:
+			if len(token) > MaxNumberLength || !exact(string(token)) {
+				return notCanonical(fmt.Sprintf("number ending at byte %d is not exact", decoder.InputOffset()))
+			}
 		}
 	}
+}
+
+// loneSurrogate reports a \uD800-\uDFFF escape that is not a high surrogate immediately followed
+// by a low one. Backslashes only occur inside strings in valid JSON; the decoder rejects the rest.
+func loneSurrogate(data []byte) bool {
+	unit := func(at int) int {
+		if at+6 > len(data) || data[at] != '\\' || data[at+1] != 'u' {
+			return -1
+		}
+		value, err := strconv.ParseUint(string(data[at+2:at+6]), 16, 16)
+		if err != nil {
+			return -1
+		}
+		return int(value)
+	}
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		code := unit(i)
+		switch {
+		case code >= 0xDC00 && code <= 0xDFFF:
+			return true
+		case code >= 0xD800 && code <= 0xDBFF:
+			if low := unit(i + 6); low < 0xDC00 || low > 0xDFFF {
+				return true
+			}
+			i += 11
+		default:
+			i++ // skip the escaped character, so \\ never starts another escape
+		}
+	}
+	return false
 }
 
 // exact reports whether a JSON number lies within ±(2^53 − 1) and denotes exactly the value of its

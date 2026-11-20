@@ -18,6 +18,8 @@ from jsonschema.protocols import Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
+from a2a_mesh.contracts.canonical import CanonicalizationError, loads_exact
+
 __all__ = [
     "BASE_URI",
     "CONTRACTS_DIR_ENV",
@@ -27,6 +29,7 @@ __all__ = [
     "contracts_dir",
     "default_contracts",
     "validate",
+    "validate_json",
 ]
 
 BASE_URI = "https://mesh.jasato.com/contracts/"
@@ -107,12 +110,29 @@ class Contracts:
         """Raise ``ContractError`` with every violation of contract ``name`` (``"incident.v1"``)."""
         if name not in self._validators:
             raise KeyError(f"unknown contract {name!r}")
-        violations = sorted(
-            Violation(_pointer(error.absolute_path), str(error.validator))
-            for error in self._validators[name].iter_errors(instance)
-        )
+        try:
+            violations = sorted(
+                Violation(_pointer(error.absolute_path), str(error.validator))
+                for error in self._validators[name].iter_errors(instance)
+            )
+        except RecursionError:  # only objects built in code; loads_exact caps text at depth 32
+            violations = [Violation("", "depth")]
         if violations:
             raise ContractError(name, violations)
+
+    def validate_json(self, name: str, data: bytes | str) -> Any:
+        """Parse untrusted JSON with ``loads_exact``, validate it and return the parsed value.
+
+        A document the strict parser refuses is reported as a ``"json"`` violation at the root.
+        """
+        try:
+            instance = loads_exact(data)
+        except CanonicalizationError as error:
+            if name not in self._validators:
+                raise KeyError(f"unknown contract {name!r}") from None
+            raise ContractError(name, [Violation("", "json")]) from error
+        self.validate(name, instance)
+        return instance
 
 
 def contracts_dir() -> Path:
@@ -129,3 +149,8 @@ def default_contracts() -> Contracts:
 def validate(name: str, instance: Any) -> None:
     """Validate ``instance`` against contract ``name`` from the default contracts directory."""
     default_contracts().validate(name, instance)
+
+
+def validate_json(name: str, data: bytes | str) -> Any:
+    """Strictly parse and validate untrusted JSON against contract ``name``; return the value."""
+    return default_contracts().validate_json(name, data)

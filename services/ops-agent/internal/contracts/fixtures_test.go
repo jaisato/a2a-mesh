@@ -46,7 +46,7 @@ func contractOf(path string) string {
 
 func TestFixturesValidAreAccepted(t *testing.T) {
 	v := newValidator(t)
-	for _, path := range fixtureFiles(t, "*/valid/*.json") {
+	for _, path := range fixtureFiles(t, "*.v1/valid/*.json") {
 		t.Run(strings.TrimPrefix(path, fixtures), func(t *testing.T) {
 			if err := v.Validate(contractOf(path), readFile(t, path)); err != nil {
 				t.Fatalf("rejected: %v", err)
@@ -57,11 +57,22 @@ func TestFixturesValidAreAccepted(t *testing.T) {
 
 func TestFixturesInvalidAreRejected(t *testing.T) {
 	v := newValidator(t)
-	for _, path := range fixtureFiles(t, "*/invalid/*.json") {
+	for _, path := range fixtureFiles(t, "*.v1/invalid/*.json") {
 		t.Run(strings.TrimPrefix(path, fixtures), func(t *testing.T) {
 			var contractErr *Error
 			if err := v.Validate(contractOf(path), readFile(t, path)); !errors.As(err, &contractErr) {
 				t.Fatalf("want a contract violation, got %v", err)
+			}
+		})
+	}
+}
+
+func TestFixturesParserRules(t *testing.T) {
+	for _, path := range fixtureFiles(t, "json/*/*.json") {
+		t.Run(strings.TrimPrefix(path, fixtures), func(t *testing.T) {
+			_, err := CanonicalSHA256(readFile(t, path))
+			if valid := filepath.Base(filepath.Dir(path)) == "valid"; valid != (err == nil) || (!valid && !errors.Is(err, ErrNotCanonical)) {
+				t.Fatalf("valid fixture = %v, got %v", valid, err)
 			}
 		})
 	}

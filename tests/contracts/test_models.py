@@ -103,6 +103,36 @@ def test_ticket_proposal_parses_lines_as_a_tuple() -> None:
     assert ticket.priority == "P2"
 
 
+def test_views_are_deeply_immutable_copies() -> None:
+    raw = _valid("action-plan.v1", "notice-and-ticket")
+    plan = ActionPlan.parse(raw)
+    raw["actions"][0]["params"]["languages"].append("en")
+    incident_raw = _valid("incident.v1", "r2n-signalling-fault")
+    incident = Incident.parse(incident_raw)
+    incident_raw["description"]["ca"] = "changed"
+
+    assert plan.actions[0].params["languages"] == ("ca", "es")
+    assert incident.description["ca"].startswith("Retards")
+    with pytest.raises(TypeError):
+        plan.actions[0].params["languages"] = ()  # type: ignore[index]
+    with pytest.raises(TypeError):
+        incident.description["ca"] = "x"  # type: ignore[index]
+
+
+def test_from_json_parses_strictly_and_keeps_integers_integral() -> None:
+    diagnosis = Diagnosis.from_json(
+        (FIXTURES / "diagnosis.v1" / "valid" / "delay-written-as-float.json").read_bytes()
+    )
+    too_precise = (
+        FIXTURES / "diagnosis.v1" / "invalid" / "confidence-more-precise-than-a-double.json"
+    )
+
+    assert diagnosis.impact.estimated_delay_minutes == 20
+    assert isinstance(diagnosis.impact.estimated_delay_minutes, int)
+    with pytest.raises(ContractError):
+        Diagnosis.from_json(too_precise.read_bytes())
+
+
 def test_diagnose_incident_input_budget_is_optional() -> None:
     with_budget = DiagnoseIncidentInput.parse(
         _valid("diagnose-incident-input.v1", "from-rodalies-pulse")

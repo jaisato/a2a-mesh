@@ -61,6 +61,18 @@ def test_the_safe_range_bounds_are_accepted() -> None:
     )
 
 
+def test_objects_built_in_code_get_the_same_refusals() -> None:
+    deep: list[object] = []
+    for _ in range(5000):
+        deep = [deep]
+
+    for payload in ({"title": chr(0xD800)}, {chr(0xDC00): "x"}, deep):
+        with pytest.raises(CanonicalizationError):
+            canonical_sha256(payload)
+    with pytest.raises(CanonicalizationError):
+        loads_exact('["' + chr(0xD800) + '"]')
+
+
 def test_loads_exact_keeps_ordinary_json_values() -> None:
     assert loads_exact('{"a": [1, -0, 0.1, 4.50, 1e-7, null, true, "x"]}') == {
         "a": [1, 0, 0.1, 4.5, 1e-7, None, True, "x"]

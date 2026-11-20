@@ -8,7 +8,6 @@ import com.networknt.schema.SchemaRegistryConfig;
 import com.networknt.schema.SpecificationVersion;
 import java.util.Comparator;
 import java.util.List;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
@@ -46,8 +45,40 @@ public final class ContractValidator {
    * @throws IllegalArgumentException if there is no such contract
    */
   public void validate(String name, JsonNode instance) {
+    check(name, schema(name), instance);
+  }
+
+  /**
+   * Parses untrusted JSON with {@link CanonicalJson#parse} and checks it against contract {@code
+   * name}. A document the strict parser refuses is one {@code "json"} violation at the root.
+   *
+   * @return the parsed instance, with exact numbers
+   * @throws ContractViolationException listing every broken rule
+   * @throws IllegalArgumentException if there is no such contract
+   */
+  public JsonNode validate(String name, byte[] json) {
+    Schema schema = schema(name);
+    JsonNode instance;
+    try {
+      instance = CanonicalJson.parse(json);
+    } catch (NonCanonicalJsonException e) {
+      throw new ContractViolationException(name, List.of(new Violation("", "json")), e);
+    }
+    check(name, schema, instance);
+    return instance;
+  }
+
+  /**
+   * Validates untrusted JSON as {@link #validate(String, byte[])} does, then maps it to {@code
+   * type} (snake_case JSON names to camelCase record components).
+   */
+  public <T> T read(String name, byte[] json, Class<T> type) {
+    return mapper.treeToValue(validate(name, json), type);
+  }
+
+  private void check(String name, Schema schema, JsonNode instance) {
     List<Violation> violations =
-        schema(name).validate(instance).stream()
+        schema.validate(instance).stream()
             .map(error -> new Violation(error.getInstanceLocation().toString(), error.getKeyword()))
             .distinct()
             .sorted(ORDER)
@@ -55,23 +86,6 @@ public final class ContractValidator {
     if (!violations.isEmpty()) {
       throw new ContractViolationException(name, violations);
     }
-  }
-
-  /**
-   * Parses JSON text, validates it against contract {@code name} and only then maps it to {@code
-   * type} (snake_case JSON names to camelCase record components).
-   *
-   * @throws IllegalArgumentException for malformed JSON or an unknown contract
-   */
-  public <T> T read(String name, String json, Class<T> type) {
-    JsonNode instance;
-    try {
-      instance = mapper.readTree(json);
-    } catch (JacksonException e) {
-      throw new IllegalArgumentException(name + ": malformed JSON", e);
-    }
-    validate(name, instance);
-    return mapper.treeToValue(instance, type);
   }
 
   private Schema schema(String name) {

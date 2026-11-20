@@ -1,5 +1,6 @@
 package com.jasato.mesh.comms.contracts;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -12,6 +13,10 @@ import tools.jackson.databind.node.ObjectNode;
 class ContractValidatorTest {
 
   private final ContractValidator contracts = new ContractValidator();
+
+  private <T> T read(String name, String json, Class<T> type) {
+    return contracts.read(name, json.getBytes(UTF_8), type);
+  }
 
   private static String valid(String contract, String name) throws IOException {
     return Files.readString(
@@ -44,7 +49,7 @@ class ContractValidatorTest {
 
   @Test
   void aRootViolationHasTheEmptyPointer() {
-    assertThatThrownBy(() -> contracts.read("usage.v1", "[]", Object.class))
+    assertThatThrownBy(() -> read("usage.v1", "[]", Object.class))
         .isInstanceOfSatisfying(
             ContractViolationException.class,
             error -> {
@@ -60,7 +65,7 @@ class ContractValidatorTest {
             .replace(
                 "\"conditions\": \"clear\"", "\"wind/gust~kmh\": \"" + "x".repeat(2001) + "\"");
 
-    assertThatThrownBy(() -> contracts.read("scenario.v1", scenario, Object.class))
+    assertThatThrownBy(() -> read("scenario.v1", scenario, Object.class))
         .isInstanceOfSatisfying(
             ContractViolationException.class,
             error ->
@@ -71,14 +76,14 @@ class ContractValidatorTest {
   @Test
   void rejectsUnknownContracts() {
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> contracts.read("incident.v9", "{}", Object.class))
+        .isThrownBy(() -> read("incident.v9", "{}", Object.class))
         .withMessageContaining("unknown contract incident.v9");
   }
 
   @Test
   void readsADraftNoticeInputOnlyAfterValidating() throws IOException {
     DraftNoticeInput input =
-        contracts.read(
+        read(
             "draft-notice-input.v1",
             valid("draft-notice-input.v1", "r2n-ca-es-all-channels"),
             DraftNoticeInput.class);
@@ -94,7 +99,7 @@ class ContractValidatorTest {
         .containsExactly("line_status", "punctuality");
 
     DraftNoticeInput withoutBudget =
-        contracts.read(
+        read(
             "draft-notice-input.v1",
             valid("draft-notice-input.v1", "r4-strike-es-web-no-budget"),
             DraftNoticeInput.class);
@@ -102,8 +107,7 @@ class ContractValidatorTest {
     assertThat(withoutBudget.incident().stops()).isNull();
 
     assertThatThrownBy(() ->
-            contracts.read(
-                "draft-notice-input.v1", "{\"action_id\": \"act-x\"}", DraftNoticeInput.class))
+            read("draft-notice-input.v1", "{\"action_id\": \"act-x\"}", DraftNoticeInput.class))
         .isInstanceOf(ContractViolationException.class);
   }
 
@@ -111,7 +115,7 @@ class ContractValidatorTest {
   void readsANoticeDraftWhoseHashTheApprovalBinds() throws IOException {
     String json = valid("notice-draft.v1", "r2n-ca");
 
-    NoticeDraft notice = contracts.read("notice-draft.v1", json, NoticeDraft.class);
+    NoticeDraft notice = read("notice-draft.v1", json, NoticeDraft.class);
 
     assertThat(notice.aiDisclosure().generated()).isTrue();
     assertThat(notice.generatedBy().agent()).isEqualTo("comms-agent");
@@ -131,8 +135,31 @@ class ContractValidatorTest {
   }
 
   @Test
-  void malformedJsonIsNotAContractViolation() {
+  void parsesStrictlyBeforeValidating() {
+    String usage =
+        "{\"model\": \"m\", \"input_tokens\": 1834.0000000000001, \"output_tokens\": 1,"
+            + " \"cost_usd\": 0}";
+
+    assertThatThrownBy(() -> read("usage.v1", usage, Object.class))
+        .isInstanceOfSatisfying(
+            ContractViolationException.class,
+            error -> {
+              assertThat(error.violations()).containsExactly(new Violation("", "json"));
+              assertThat(error).hasCauseInstanceOf(NonCanonicalJsonException.class);
+            });
+    assertThatThrownBy(() -> read("usage.v1", "{\"model\":", Object.class))
+        .isInstanceOf(ContractViolationException.class);
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> contracts.read("usage.v1", "{\"model\":", Object.class));
+        .isThrownBy(() -> read("incident.v9", "[NaN]", Object.class))
+        .withMessageContaining("unknown contract");
+  }
+
+  @Test
+  void readsIntegralNumbersWrittenWithAFractionIntoIntegerFields() throws IOException {
+    Diagnosis diagnosis =
+        read("diagnosis.v1", valid("diagnosis.v1", "delay-written-as-float"), Diagnosis.class);
+
+    assertThat(diagnosis.impact().estimatedDelayMinutes()).isEqualTo(20);
+    assertThat(diagnosis.confidence()).isEqualTo(0.82);
   }
 }

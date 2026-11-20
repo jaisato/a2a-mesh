@@ -8,9 +8,10 @@ human saw.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any, ClassVar, Self, cast
 
-from a2a_mesh.contracts.validation import validate
+from a2a_mesh.contracts.validation import validate, validate_json
 
 __all__ = [
     "ActionPlan",
@@ -32,6 +33,15 @@ __all__ = [
 type _Json = Mapping[str, Any]
 
 
+def _freeze(value: Any) -> Any:
+    """Deep read-only copy, so a frozen view never shares mutable state with the caller."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
 class _Contract:
     __slots__ = ()
     CONTRACT: ClassVar[str]
@@ -41,6 +51,11 @@ class _Contract:
         """Validate ``data`` against ``CONTRACT`` (raises ``ContractError``) and build the view."""
         validate(cls.CONTRACT, data)
         return cls._from(cast("_Json", data))
+
+    @classmethod
+    def from_json(cls, data: bytes | str) -> Self:
+        """Strictly parse untrusted JSON (``loads_exact``), validate it and build the view."""
+        return cls._from(validate_json(cls.CONTRACT, data))
 
     @classmethod
     def _from(cls, data: _Json) -> Self:
@@ -67,7 +82,14 @@ class Incident(_Contract):
 
     @classmethod
     def _from(cls, data: _Json) -> Self:
-        return cls(**{**data, "lines": tuple(data["lines"]), "stops": tuple(data.get("stops", ()))})
+        return cls(
+            **{
+                **data,
+                "lines": tuple(data["lines"]),
+                "stops": tuple(data.get("stops", ())),
+                "description": _freeze(data["description"]),
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +123,10 @@ class Diagnosis(_Contract):
             **{
                 **data,
                 "affected_lines": tuple(data["affected_lines"]),
-                "impact": Impact(**data["impact"]),
+                "confidence": float(data["confidence"]),
+                "impact": Impact(
+                    int(data["impact"]["estimated_delay_minutes"]), data["impact"]["service_level"]
+                ),
                 "evidence": tuple(Evidence(**item) for item in data["evidence"]),
             }
         )
@@ -123,7 +148,13 @@ class ActionPlan(_Contract):
 
     @classmethod
     def _from(cls, data: _Json) -> Self:
-        return cls(data["incident_id"], tuple(PlannedAction(**item) for item in data["actions"]))
+        return cls(
+            data["incident_id"],
+            tuple(
+                PlannedAction(**{**item, "params": _freeze(item["params"])})
+                for item in data["actions"]
+            ),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +241,8 @@ class ApprovalClaims(_Contract):
         return cls(
             **{
                 **data,
+                "iat": int(data["iat"]),
+                "exp": int(data["exp"]),
                 "aud": tuple(data["aud"]),
                 "roles": tuple(data["roles"]),
                 "act": ApprovedAct(**data["act"]),
@@ -230,5 +263,5 @@ class DiagnoseIncidentInput(_Contract):
         return cls(
             Incident._from(data["incident"]),
             data["requested_by"],
-            Budget(**budget) if budget is not None else None,
+            Budget(int(budget["remaining_tokens"])) if budget is not None else None,
         )

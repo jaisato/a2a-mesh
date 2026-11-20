@@ -10,12 +10,17 @@ public final class ContractViolationException extends RuntimeException {
   private final transient List<Violation> violations;
 
   public ContractViolationException(String contract, List<Violation> violations) {
+    this(contract, violations, null);
+  }
+
+  public ContractViolationException(String contract, List<Violation> violations, Throwable cause) {
     super(
         contract
             + " rejected: "
             + violations.stream()
                 .map(v -> (v.pointer().isEmpty() ? "/" : v.pointer()) + ": " + v.keyword())
-                .collect(Collectors.joining("; ")));
+                .collect(Collectors.joining("; ")),
+        cause);
     this.contract = contract;
     this.violations = List.copyOf(violations);
   }

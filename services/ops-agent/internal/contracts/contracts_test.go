@@ -56,9 +56,8 @@ func TestValidateRejectsUnknownContractsAndMalformedJSON(t *testing.T) {
 	if err := v.Validate("incident.v9", []byte(`{}`)); err == nil || !strings.Contains(err.Error(), "unknown contract") {
 		t.Fatalf("unknown contract: %v", err)
 	}
-	var contractErr *Error
-	if err := v.Validate("usage.v1", []byte(`{"model":`)); err == nil || errors.As(err, &contractErr) {
-		t.Fatalf("malformed JSON must be a decode error, got %v", err)
+	if err := v.Validate("usage.v1", []byte(`{"model":`)); !errors.Is(err, ErrNotCanonical) {
+		t.Fatalf("malformed JSON must be refused by the strict parser, got %v", err)
 	}
 }
 
@@ -114,16 +113,25 @@ func TestDecodeProposeTicketInput(t *testing.T) {
 }
 
 func TestCanonicalSHA256RefusesWhatItCannotHashExactly(t *testing.T) {
+	escape := `\u`
 	for name, payload := range map[string]string{
 		"duplicate key":          `{"a": 1, "a": 2}`,
+		"duplicate nested key":   `[{"b": {"a": 1, "a": 2}}]`,
 		"malformed":              `{"a": 1`,
 		"trailing data":          `{"a": 1} {}`,
+		"two scalars":            `1 2`,
+		"empty":                  ``,
 		"beyond double range":    `{"n": 1e400}`,
 		"beyond safe integers":   `[9007199254740992]`,
 		"hidden by rounding":     `[0.10000000000000001]`,
 		"underflow":              `[1e-400]`,
 		"exponent beyond int64":  `[1e-99999999999999999999]`,
 		"integral float too big": `[1e21]`,
+		"lone high at the end":   `["` + escape + `d800"]`,
+		"high then escape":       `["` + escape + `d800\n"]`,
+		"high then high":         `["` + escape + `d800` + escape + `d800"]`,
+		"lone low in a key":      `{"` + escape + `dc00": 1}`,
+		"invalid utf-8":          "[\"\xff\"]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := CanonicalSHA256([]byte(payload)); !errors.Is(err, ErrNotCanonical) {
@@ -133,10 +141,26 @@ func TestCanonicalSHA256RefusesWhatItCannotHashExactly(t *testing.T) {
 	}
 }
 
-func TestCanonicalSHA256KeepsExactNumbers(t *testing.T) {
-	for _, payload := range []string{`[-0]`, `[-0.0]`, `[4.50]`, `[1.5E+2]`, `[9007199254740991]`, `[-9.007199254740991e15]`, `[5e-324]`, `[0.000001]`} {
+func TestCanonicalSHA256KeepsExactNumbersAndPairedSurrogates(t *testing.T) {
+	for _, payload := range []string{`[-0]`, `[-0.0]`, `[4.50]`, `[1.5E+2]`, `[9007199254740991]`,
+		`[-9.007199254740991e15]`, `[5e-324]`, `[0.000001]`, `["\\ud800"]`, `["\ud83d\ude86"]`, `{"a": {"a": 1}}`} {
 		if _, err := CanonicalSHA256([]byte(payload)); err != nil {
 			t.Fatalf("%s: %v", payload, err)
 		}
+	}
+}
+
+func TestValidateReportsParserFailuresAsAJSONViolation(t *testing.T) {
+	err := newValidator(t).Validate("usage.v1", []byte(`{"model": "m", "input_tokens": 1834.0000000000001, "output_tokens": 1, "cost_usd": 0}`))
+
+	if got := violationsOf(t, err); !reflect.DeepEqual(got, []Violation{{Pointer: "", Keyword: "json"}}) || !errors.Is(err, ErrNotCanonical) {
+		t.Fatalf("violations = %v, err = %v", got, err)
+	}
+}
+
+func TestDecodeAcceptsIntegralNumbersWrittenWithAFraction(t *testing.T) {
+	diagnosis, err := Decode[Diagnosis](newValidator(t), "diagnosis.v1", validFixture(t, "diagnosis.v1", "delay-written-as-float"))
+	if err != nil || diagnosis.Impact.EstimatedDelayMinutes != 20 || diagnosis.Confidence != 0.82 {
+		t.Fatalf("diagnosis = %+v, %v", diagnosis, err)
 	}
 }

@@ -13,7 +13,11 @@ import org.junit.jupiter.api.TestFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** The cross-language suite: Python and Go make the same assertions on the same files. */
+/**
+ * The cross-language suite: Python and Go make the same assertions on the same files. Contract
+ * fixtures go through the strict parser first, as untrusted JSON does at every A2A boundary; {@code
+ * json/} holds raw documents (some deliberately not UTF-8) for the parser rules.
+ */
 class ContractFixturesTest {
 
   static final Path FIXTURES = Path.of("..", "..", "contracts", "fixtures");
@@ -42,23 +46,46 @@ class ContractFixturesTest {
     return FIXTURES.relativize(path).toString();
   }
 
-  @TestFactory
-  Stream<DynamicTest> validFixturesAreAccepted() throws IOException {
-    return fixtures("*/valid/*.json").stream()
-        .map(path ->
-            DynamicTest.dynamicTest(
-                name(path), () -> contracts.validate(contractOf(path), read(path))));
+  private static boolean inValidDirectory(Path path) {
+    return path.getParent().getFileName().toString().equals("valid");
+  }
+
+  private static String hashOfPayload(byte[] fixture) {
+    return CanonicalJson.sha256Hex(CanonicalJson.parse(fixture).get("payload"));
   }
 
   @TestFactory
-  Stream<DynamicTest> invalidFixturesAreRejected() throws IOException {
-    return fixtures("*/invalid/*.json").stream()
+  Stream<DynamicTest> contractFixturesAreAcceptedOrRejected() throws IOException {
+    return fixtures("*.v1/*/*.json").stream()
         .map(path ->
             DynamicTest.dynamicTest(
                 name(path),
-                () ->
-                    assertThatThrownBy(() -> contracts.validate(contractOf(path), read(path)))
-                        .isInstanceOf(ContractViolationException.class)));
+                () -> {
+                  byte[] document = Files.readAllBytes(path);
+                  if (inValidDirectory(path)) {
+                    contracts.validate(contractOf(path), document);
+                  } else {
+                    assertThatThrownBy(() -> contracts.validate(contractOf(path), document))
+                        .isInstanceOf(ContractViolationException.class);
+                  }
+                }));
+  }
+
+  @TestFactory
+  Stream<DynamicTest> parserRulesAcceptAndRefuseTheRawDocuments() throws IOException {
+    return fixtures("json/*/*.json").stream()
+        .map(path ->
+            DynamicTest.dynamicTest(
+                name(path),
+                () -> {
+                  byte[] document = Files.readAllBytes(path);
+                  if (inValidDirectory(path)) {
+                    assertThat(CanonicalJson.sha256Hex(CanonicalJson.parse(document))).hasSize(64);
+                  } else {
+                    assertThatThrownBy(() -> CanonicalJson.parse(document))
+                        .isInstanceOf(NonCanonicalJsonException.class);
+                  }
+                }));
   }
 
   @TestFactory
@@ -69,14 +96,12 @@ class ContractFixturesTest {
                 name(path),
                 () -> {
                   JsonNode fixture = read(path);
-                  String text = Files.readString(path);
+                  byte[] document = Files.readAllBytes(path);
                   if ("reject".equals(fixture.path("expect").asString(""))) {
-                    assertThatThrownBy(
-                            () -> CanonicalJson.sha256Hex(CanonicalJson.parse(text).get("payload")))
+                    assertThatThrownBy(() -> hashOfPayload(document))
                         .isInstanceOf(NonCanonicalJsonException.class);
                   } else {
-                    assertThat(CanonicalJson.sha256Hex(CanonicalJson.parse(text).get("payload")))
-                        .isEqualTo(fixture.get("sha256").asString());
+                    assertThat(hashOfPayload(document)).isEqualTo(fixture.get("sha256").asString());
                   }
                 }));
   }
