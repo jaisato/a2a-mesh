@@ -5,12 +5,14 @@
         --key comms-agent=.local/keys/comms-agent.pem --key diagnosis-agent=...
 
 Each ``--key`` takes an EC P-256 PEM, private or public. The output is what ``MESH_TRUST_FILE``
-points at: ``{"agent": ["kid"]}``. ``make keys`` calls it after generating the keys, so pinning is
-explicit and local (no trust on first use). Nothing secret is printed or written.
+points at: ``{"agent": ["kid"]}``, written 0600 like the keys. ``make keys`` calls it after
+generating the keys, so pinning is explicit and local (no trust on first use). Nothing secret is
+printed or written.
 """
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -56,7 +58,11 @@ def main(argv: list[str] | None = None) -> int:
         if kid not in trust[agent]:
             trust[agent].append(kid)
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(trust, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # 0600 like the keys it sits next to; chmod too, since an existing file keeps its old mode.
+    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(trust, indent=2, sort_keys=True) + "\n")
+    args.out.chmod(0o600)
     print(f"trust file: {len(trust)} agents pinned in {args.out}")
     return 0
 

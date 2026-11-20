@@ -46,6 +46,18 @@ def test_private_and_public_keys_are_pinned_by_thumbprint(tmp_path: Path) -> Non
         "diagnosis-agent": frozenset({public_jwk(diagnosis)["kid"]}),
     }
     assert len(json.loads(out.read_text())["comms-agent"]) == 1
+    assert out.stat().st_mode & 0o777 == 0o600
+
+
+def test_an_existing_trust_file_is_rewritten_0600(tmp_path: Path) -> None:
+    (tmp_path / "comms.pem").write_bytes(generate_private_key_pem())
+    out = tmp_path / "trust.json"
+    out.write_text("{}")
+    out.chmod(0o644)
+    result = _run("--out", str(out), "--key", f"comms-agent={tmp_path / 'comms.pem'}")
+    assert result.returncode == 0, result.stderr
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert set(json.loads(out.read_text())) == {"comms-agent"}
 
 
 def test_bad_keys_and_arguments_fail(tmp_path: Path) -> None:
