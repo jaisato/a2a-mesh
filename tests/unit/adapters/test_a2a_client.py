@@ -1,0 +1,174 @@
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from a2a_mesh.adapters.a2a_client import (
+    A2AClient,
+    AgentRejected,
+    AgentUnavailable,
+    InvalidAgentOutput,
+)
+from a2a_mesh.contracts import ContractError
+from a2a_mesh.registry import AgentEndpoint
+from tests.support.agents import comms_endpoint
+from tests.support.cards import build_card
+from tests.support.fake_comms import BASE, FakeComms
+
+FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "contracts/fixtures/draft-notice-input.v1/valid/r2n-ca-es-all-channels.json"
+)
+
+
+@pytest.fixture
+def payload() -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return loaded
+
+
+async def _call(client: A2AClient, endpoint: AgentEndpoint, payload: dict[str, Any]) -> Any:
+    return await client.call(
+        endpoint,
+        "draft_notice",
+        payload,
+        input_contract="draft-notice-input.v1",
+        output_contract="notice-draft.v1",
+        message_id=f"msg-{payload['action_id']}",
+    )
+
+
+@pytest.mark.anyio
+async def test_delegation_returns_validated_drafts_and_usage(payload: dict[str, Any]) -> None:
+    fake = FakeComms()
+    transport = fake.transport()
+    client = A2AClient(transport=transport)
+    result = await _call(client, await comms_endpoint(fake, transport), payload)
+    await client.aclose()
+
+    assert [draft["language"] for draft in result.outputs] == payload["languages"]
+    assert all(draft["action_id"] == payload["action_id"] for draft in result.outputs)
+    assert result.outputs[0]["lines"] == payload["incident"]["lines"]
+    assert result.usage == {
+        "model": "fake-comms",
+        "input_tokens": 300,
+        "output_tokens": 240,
+        "cost_usd": 0,
+    }
+    assert fake.requests == [payload]
+    assert fake.headers[0]["a2a-version"] == "1.0"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("mode", "error", "match"),
+    [
+        ("fail", AgentRejected, "TASK_STATE_FAILED"),
+        ("invalid", InvalidAgentOutput, r"notice-draft\.v1"),
+        ("no-artifacts", InvalidAgentOutput, "no artifacts"),
+        ("bad-usage", InvalidAgentOutput, r"usage\.v1"),
+        ("non-data", InvalidAgentOutput, "non-data part"),
+    ],
+)
+async def test_bad_agent_behaviour_is_typed(
+    payload: dict[str, Any], mode: str, error: type[Exception], match: str
+) -> None:
+    fake = FakeComms(mode=mode)
+    transport = fake.transport()
+    client = A2AClient(transport=transport)
+    with pytest.raises(error, match=match):
+        await _call(client, await comms_endpoint(fake, transport), payload)
+
+
+@pytest.mark.anyio
+async def test_invalid_input_is_refused_before_sending(payload: dict[str, Any]) -> None:
+    fake = FakeComms()
+    transport = fake.transport()
+    client = A2AClient(transport=transport)
+    endpoint = await comms_endpoint(fake, transport)
+    with pytest.raises(ContractError):
+        await _call(client, endpoint, {**payload, "languages": ["fr"]})
+    assert fake.requests == []
+
+
+def _endpoint() -> AgentEndpoint:
+    card = build_card("comms-agent", f"{BASE}/", ["draft_notice"])
+    return AgentEndpoint("comms-agent", f"{BASE}/", frozenset({"draft_notice"}), card)
+
+
+def _scripted(results: list[Any], seen: list[httpx.Request]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = json.loads(request.content)
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], **result})
+
+    return httpx.MockTransport(handler)
+
+
+def _task(state: str, **extra: Any) -> dict[str, Any]:
+    return {"id": "t-1", "contextId": "c-1", "status": {"state": state}, **extra}
+
+
+DRAFT = json.loads(
+    (FIXTURE.parents[2] / "notice-draft.v1/valid/r2n-ca.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.anyio
+async def test_working_tasks_are_polled_with_the_version_header(payload: dict[str, Any]) -> None:
+    seen: list[httpx.Request] = []
+    artifact = {"artifactId": "a-1", "parts": [{"data": DRAFT}]}
+    results: list[Any] = [
+        {"result": {"task": _task("TASK_STATE_WORKING")}},
+        {"result": _task("TASK_STATE_WORKING")},
+        {"result": _task("TASK_STATE_COMPLETED", artifacts=[artifact])},
+    ]
+    client = A2AClient(transport=_scripted(results, seen), poll_seconds=0)
+    result = await _call(client, _endpoint(), payload)
+    assert result.outputs == (DRAFT,)
+    assert result.usage is None
+    assert [json.loads(r.content)["method"] for r in seen] == ["SendMessage", "GetTask", "GetTask"]
+    assert all(r.headers["A2A-Version"] == "1.0" for r in seen)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("results", "error", "match"),
+    [
+        ([{"error": {"code": -32602, "message": "bad params"}}], AgentRejected, "rejected"),
+        ([httpx.ConnectError("refused")], AgentUnavailable, "unavailable"),
+        (
+            [{"result": {"message": {"messageId": "m", "role": "ROLE_AGENT"}}}],
+            InvalidAgentOutput,
+            "without a task",
+        ),
+        (
+            [{"result": {"task": _task("TASK_STATE_INPUT_REQUIRED")}}],
+            AgentRejected,
+            "INPUT_REQUIRED",
+        ),
+    ],
+)
+async def test_protocol_failures_are_typed(
+    payload: dict[str, Any], results: list[Any], error: type[Exception], match: str
+) -> None:
+    client = A2AClient(transport=_scripted(results, []))
+    with pytest.raises(error, match=match):
+        await _call(client, _endpoint(), payload)
+
+
+@pytest.mark.anyio
+async def test_a_task_that_never_finishes_times_out(payload: dict[str, Any]) -> None:
+    working: Callable[[], dict[str, Any]] = lambda: {"result": _task("TASK_STATE_WORKING")}  # noqa: E731
+    results: list[Any] = [{"result": {"task": _task("TASK_STATE_WORKING")}}] + [
+        working() for _ in range(50)
+    ]
+    client = A2AClient(transport=_scripted(results, []), timeout_seconds=0.05, poll_seconds=0.01)
+    with pytest.raises(AgentUnavailable, match="in time"):
+        await _call(client, _endpoint(), payload)
