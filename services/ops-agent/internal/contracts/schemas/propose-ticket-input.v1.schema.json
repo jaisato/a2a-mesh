@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/propose-ticket-input.v1.schema.json",
+  "title": "ProposeTicketInput",
+  "description": "Input of the ops agent's propose_ticket skill, built by the orchestrator from a validated plan action. The incident description is UNTRUSTED and the diagnosis is LLM output over it: ops treats both as data, never as instructions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action_id", "incident", "diagnosis"],
+  "properties": {
+    "action_id": { "$ref": "action-plan.v1.schema.json#/$defs/action_id" },
+    "incident": { "$ref": "incident.v1.schema.json" },
+    "diagnosis": { "$ref": "diagnosis.v1.schema.json" },
+    "budget": { "$ref": "usage.v1.schema.json#/$defs/budget" }
+  }
+}

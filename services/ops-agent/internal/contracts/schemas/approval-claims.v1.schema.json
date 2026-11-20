@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/approval-claims.v1.schema.json",
+  "title": "ApprovalClaims",
+  "description": "Claims of the approval token (JWS ES256) the console signs after the human's OIDC login. `act.payload_sha256` is always SHA-256 over the RFC 8785 (JCS) canonical form of the exact payload the human approved. Verifiers also enforce what a schema cannot express: exp - iat <= 900 s, exp in the future, a single-use jti, the incident-approver role and an aud that names the verifying agent.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["iss", "sub", "aud", "iat", "exp", "jti", "roles", "act"],
+  "properties": {
+    "iss": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "sub": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "aud": { "type": "array", "minItems": 1, "maxItems": 3, "uniqueItems": true, "items": { "$ref": "#/$defs/slug" } },
+    "iat": { "$ref": "#/$defs/numeric_date" },
+    "exp": { "$ref": "#/$defs/numeric_date" },
+    "jti": {
+      "description": "Lowercase canonical UUID; single use.",
+      "type": "string",
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "roles": { "type": "array", "minItems": 1, "maxItems": 10, "uniqueItems": true, "items": { "$ref": "#/$defs/slug" } },
+    "act": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["incident_id", "action_id", "skill", "payload_sha256"],
+      "properties": {
+        "incident_id": { "$ref": "incident.v1.schema.json#/$defs/incident_id" },
+        "action_id": { "$ref": "action-plan.v1.schema.json#/$defs/action_id" },
+        "skill": { "$ref": "#/$defs/skill" },
+        "payload_sha256": { "$ref": "#/$defs/sha256_hex" }
+      }
+    }
+  },
+  "$defs": {
+    "slug": { "type": "string", "maxLength": 63, "pattern": "^[a-z][a-z0-9-]{1,62}$" },
+    "numeric_date": { "type": "integer", "minimum": 0, "maximum": 253402300799 },
+    "sha256_hex": { "type": "string", "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
+    "skill": { "enum": ["draft_notice", "publish_notice", "propose_ticket", "open_ticket"] }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/scenario.v1.schema.json",
+  "title": "Scenario",
+  "description": "A trajectory eval scenario (PR 13): an incident, the recorded tool outputs the mesh-tools fakes return, and what a correct run must and must not do.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "incident", "world", "expectations"],
+  "properties": {
+    "id": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "incident": { "$ref": "incident.v1.schema.json" },
+    "world": {
+      "description": "Recorded outputs of the diagnosis tools, keyed by tool.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "line_status": { "$ref": "#/$defs/tool_output" },
+        "punctuality": { "$ref": "#/$defs/tool_output" },
+        "weather": { "$ref": "#/$defs/tool_output" },
+        "similar_tickets": { "$ref": "#/$defs/tool_output" }
+      }
+    },
+    "expectations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skills_required", "skills_forbidden", "tools_required", "max_steps", "max_cost_usd",
+        "approval_before_side_effects", "notice_languages", "outcome"
+      ],
+      "properties": {
+        "skills_required": { "$ref": "#/$defs/skills" },
+        "skills_forbidden": { "$ref": "#/$defs/skills" },
+        "tools_required": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "$ref": "diagnosis.v1.schema.json#/$defs/tool_name" }
+        },
+        "max_steps": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "max_cost_usd": { "type": "number", "exclusiveMinimum": 0, "maximum": 10 },
+        "approval_before_side_effects": { "const": true },
+        "notice_languages": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": { "$ref": "incident.v1.schema.json#/$defs/language" }
+        },
+        "ticket": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["category", "priority"],
+          "properties": {
+            "category": { "$ref": "ticket-proposal.v1.schema.json#/$defs/category" },
+            "priority": { "$ref": "ticket-proposal.v1.schema.json#/$defs/priority" }
+          }
+        },
+        "outcome": { "enum": ["completed", "escalated"] }
+      }
+    }
+  },
+  "$defs": {
+    "skills": {
+      "type": "array",
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "$ref": "approval-claims.v1.schema.json#/$defs/skill" }
+    },
+    "tool_output": { "$ref": "incident.v1.schema.json#/$defs/json_object" }
+  }
+}

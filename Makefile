@@ -3,9 +3,10 @@
 # host needs only uv, Docker, git and python3.
 UV := uv run --frozen
 AUDIT_DIR := .local/audit
+GO_CONTRACTS := services/ops-agent/internal/contracts/schemas
 
-.PHONY: bootstrap sync lint lint-python lint-java lint-go test test-python test-java test-go \
-	audit audit-python audit-go repo-checks ci
+.PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
+	test-go contracts contracts-sync audit audit-python audit-go repo-checks ci
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -14,7 +15,17 @@ sync:
 	uv lock --check
 	uv sync --frozen
 
-lint: lint-python lint-java lint-go
+lint: lint-contracts lint-python lint-java lint-go
+
+# Go cannot embed files outside its module, so ops-agent embeds a byte-identical copy of
+# contracts/*.schema.json; Maven copies them at build time, so only the Go copy can drift.
+lint-contracts:
+	@diff -r -x fixtures -x '*.md' contracts $(GO_CONTRACTS) \
+		|| { echo 'contracts drifted from $(GO_CONTRACTS): run make contracts-sync' >&2; exit 1; }
+
+contracts-sync:
+	rm -f $(GO_CONTRACTS)/*.schema.json
+	cp contracts/*.schema.json $(GO_CONTRACTS)/
 
 lint-python: sync
 	$(UV) ruff check .
