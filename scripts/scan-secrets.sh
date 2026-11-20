@@ -10,4 +10,4 @@ mounts=(-v "$PWD:$PWD:ro")
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 [[ "$common" == "$PWD/.git" ]] || mounts+=(-v "$common:$common:ro")
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp "${mounts[@]}" -w "$PWD" \
-  "$image" git --redact --no-banner --log-opts=--all "$PWD"
+  "$image" git --redact --verbose --no-banner --log-opts=--all "$PWD"

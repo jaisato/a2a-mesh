@@ -120,4 +120,4 @@ El detalle y el modelo de amenazas irán en `SECURITY.md` (PR 9).
   GHCR por tag, `cloudflared` hacia `mesh.jasato.com` con Cloudflare Access en la consola y el tablón público.
   Cabe en el VPS compartido (≈ 3 GB). Coste propio: 0–5 €/mes de infraestructura + 5–15 €/mes de LLM.
 - **Toolchains**: Python 3.13 con uv; Maven 3.9 sobre Temurin 25 y Go 1.27.4 en contenedores fijados por digest
-  (`docker/versions.env`), de modo que el host solo necesita uv, Docker y python3.
+  (`docker/versions.env`), igual que gitleaks, de modo que el host solo necesita uv, Docker, git y python3.

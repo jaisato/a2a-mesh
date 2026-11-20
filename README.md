@@ -14,12 +14,12 @@ lenguajes. Lo que falta y el orden en que llega están en el plan.
 
 ## Arranque local
 
-Requisitos: [uv](https://docs.astral.sh/uv/) 0.13, Docker y python3. No hace falta JDK, Maven ni Go en el host: Maven
+Requisitos: [uv](https://docs.astral.sh/uv/) 0.13, Docker, git y python3. No hace falta JDK, Maven ni Go en el host: Maven
 (Temurin 25) y Go 1.27.4 corren en contenedores fijados por digest en [`docker/versions.env`](docker/versions.env).
 
 ```bash
 make bootstrap   # crea .env.local (0600) y .local/keys/ sin imprimir secretos
-make ci          # lint + tests de Python, Java y Go, lo mismo que la CI
+make ci          # lint, tests de Python, Java y Go y repo-checks (gitleaks + pre-commit), lo mismo que la CI
 make audit       # pip-audit sobre uv.lock y govulncheck
 ```
 

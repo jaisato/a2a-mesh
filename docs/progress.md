@@ -2,7 +2,7 @@
 
 | Fase | PR | Estado | Evidencia |
 |---|---|---|---|
-| 0 Fundaciones | 1 `chore/bootstrap` | en curso | `make ci` verde en local en la rama: pytest 21 tests con 100 % de ramas, Maven 19 tests con 100 % de ramas (JaCoCo), Go 93,0 % de sentencias con `-race`; `make audit` sin vulnerabilidades |
+| 0 Fundaciones | 1 `chore/bootstrap` | en curso | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
 | 0 Fundaciones | 2 `ci/github-actions` | pendiente | — |
 | 1 Contratos y A2A | 3 `feat/contracts` | pendiente | — |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | pendiente | — |

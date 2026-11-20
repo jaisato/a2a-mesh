@@ -1,8 +1,8 @@
 # Plan de implementación aprobado — a2a-mesh
 
-Aprobado el 2026-11-20. Repositorio privado `jaisato/a2a-mesh` en `~/projects/a2a-mesh`, rama por defecto `main`, más
-una PR en `jaisato/legacy-to-ai` (PR 10). Cada feature va en su rama y su PR contra `main` y se fusiona con squash tras
-`make ci` en local, CI verde y revisión independiente aprobada. El estado refleja evidencia, no andamiaje: una fase sigue
+Aprobado el 2026-11-20. Repositorio privado `jaisato/a2a-mesh`, rama por defecto `main`, más una PR en
+`jaisato/legacy-to-ai` (PR 10). Cada feature va en su rama y su PR contra `main` y se fusiona con squash tras `make ci`
+en local, CI verde y revisión independiente aprobada. El estado refleja evidencia, no andamiaje: una fase sigue
 pendiente hasta que existe su evidencia de salida. El diseño detallado está en
 [`design/2026-11-20-a2a-mesh-design.md`](design/2026-11-20-a2a-mesh-design.md) y el avance real en
 [`progress.md`](progress.md).
@@ -89,8 +89,8 @@ Una feature, una rama y una PR contra `main`, sin pilas. Cada PR lleva código, 
 | Evals | deterministas en CI (LLM grabado); en vivo con `make eval-live`: herramienta correcta, pasos, coste, escalados | cada PR / manual |
 | Caos | `make chaos`: 7 escenarios con un agente caído a mitad y reconciliador | puerta de release |
 
-Cobertura bloqueante ≥ 85 % por lenguaje: pytest con ramas, JaCoCo de ramas en Java y `go test -race` con cobertura de
-sentencias comprobada por script.
+Cobertura bloqueante ≥ 85 % por lenguaje: pytest con ramas, JaCoCo de líneas y ramas en Java y `go test -race` con
+cobertura de sentencias comprobada por script.
 
 Tests negativos de seguridad: tarjeta sin firmar o alterada, `kid` desconocido, token con otra audiencia o sin scope,
 aprobación caducada, reutilizada, de otra acción o con payload distinto, humano sin rol `incident-approver`, inyección de
