@@ -81,8 +81,12 @@ lugar de dejar que `ClientFactory` elija el de compatibilidad 0.3.
 ## Consecuencias
 
 - La PR 6 puede envolver los mismos nodos como actividades; el `IncidentRunner` ya separa servidor y ejecución.
-- Una tarjeta nueva o una rotación de clave exige regenerar el fichero de confianza (`make keys` lo hace con las claves
-  locales); no hay alta automática.
+- Una tarjeta nueva o una rotación de clave exige regenerar el fichero de confianza; no hay alta automática. **Rotación
+  en local**: borrar la clave del agente (`.local/keys/<agente>.pem`) y ejecutar `make keys down up`. `make keys` genera
+  la clave nueva y, como el fichero de confianza depende de las claves, vuelve a escribir `trust.json` con la huella
+  nueva (la antigua deja de estar fijada); `down up` hace falta porque los contenedores en marcha conservan el secreto
+  montado al crearlos (el agente seguiría firmando con la clave vieja) y el registro solo lee el fichero de confianza al
+  arrancar. Las tarjetas ya verificadas se cachean como mucho `cache_ttl_seconds` (300 s).
 - La política decide idiomas, canales permitidos, número de acciones e ids: un LLM persuadido por la alerta solo consigue
   descartes registrados en el informe.
 - El modo JSON depende de que la pasarela acepte `response_format: json_object`; si no, el contrato rechaza la respuesta y

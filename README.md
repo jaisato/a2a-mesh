@@ -34,6 +34,9 @@ make down                      # para el stack
   [`.env.example`](.env.example) en `.env.local`.
 - `make check` verifica las tarjetas firmadas y manda las cinco incidencias de `evals/scenarios/` a `diagnosis-agent`, que
   delega los borradores en el `comms-agent` real.
+- Rotar la clave de un agente: borra `.local/keys/<agente>.pem` y ejecuta `make keys down up` (regenera la clave y
+  `trust.json`; los contenedores en marcha conservan el secreto viejo y el registro lee la confianza al arrancar, ver
+  [ADR-0004](docs/adr/0004-agente-de-diagnostico-y-registro.md)).
 
 ```bash
 make ci          # lint, tests de Python, Java y Go y repo-checks (gitleaks + pre-commit), lo mismo que la CI

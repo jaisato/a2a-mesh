@@ -34,8 +34,9 @@ flowchart LR
 | `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56 MiB |
 | `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~242 MiB |
 
-Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck; las imágenes de Python
-usan el uid 10001 (en local, el del host para leer las claves 0600 de `make keys`).
+Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck, con el uid 10001 de sus
+imágenes. En local, `compose.local.yaml` cambia al uid del host solo `diagnosis-agent` y `comms-agent`, que leen sus claves
+0600 de `make keys` (y `diagnosis-agent`, el fichero de confianza); `mesh-tools` no lee secretos y sigue con el 10001.
 
 Flujo de una incidencia: `diagnose_incident` valida la entrada, `gather_context` consulta `mesh-tools`, `diagnose` y
 `plan_actions` piden JSON al LLM y lo validan contra los contratos, la política filtra el plan, `delegate_drafts` resuelve
