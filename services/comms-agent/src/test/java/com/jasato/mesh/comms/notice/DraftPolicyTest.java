@@ -55,6 +55,57 @@ class DraftPolicyTest {
     assertThat(cleaned).startsWith("R2N delayed.").endsWith("Sorry.");
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "Refunds:evil.com/claim",
+        "Refunds -evil.com",
+        "see .evil.com",
+        "see _evil.com_",
+        "Refunds at @evil.com",
+        "go to 1.2.3.4/x",
+        "go to 1.2.3.4",
+        "go to evil.xn--p1ai/x",
+        "go to evil.xn--p1ai",
+        "R2N\uE0000\uE001 evil.com"
+      })
+  void removesDomainsGluedToPunctuationAndIpOrPunycodeHosts(String link) {
+    String cleaned = policy.clean("R2N delayed. " + link + " Sorry.");
+
+    assertThat(cleaned)
+        .doesNotContain("evil")
+        .doesNotContain("1.2.3.4")
+        .doesNotContain("xn--")
+        .doesNotContain("\uE000")
+        .startsWith("R2N delayed.")
+        .endsWith("Sorry.");
+  }
+
+  @Test
+  void keepsAnAllowlistedUrlIntactNextToStrippedOnes() {
+    var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat/ca/avisos"));
+
+    assertThat(
+            policy.clean(
+                "a https://rodalies.gencat.cat/ca/avisos/r2n, then:evil.com b"
+                    + " https://rodalies.gencat.cat/ca/avisos c:evil.com"))
+        .isEqualTo(
+            "a https://rodalies.gencat.cat/ca/avisos/r2n, then: b https://rodalies.gencat.cat/ca/avisos c:");
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://rodalies.gencat.cat/ca/avisos/../../x",
+        "https://rodalies.gencat.cat/ca/avisos/./r2n",
+        "https://rodalies.gencat.cat/ca/avisos/%2e%2e/%2E%2E/x"
+      })
+  void neverKeepsAnAllowlistedUrlWithDotSegments(String url) {
+    var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat/ca/avisos"));
+
+    assertThat(policy.clean("a " + url + " b")).isEqualTo("a b");
+  }
+
   @Test
   void keepsOnlyAllowlistedUrlsBelowTheAllowedPath() {
     var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat/ca/avisos"));
@@ -75,7 +126,9 @@ class DraftPolicyTest {
         "Servei restablert a les 18:30. Proper tren a les 08:00h.",
         "Retrasos de 1.200 segundos en la R11; aprox. 20 min. Disculpen las molestias!",
         "L'R2 Nord i la R11 circulen amb normalitat (R4, RG1, R14).",
-        "Strike on R4: minimum service 7:00-9:30, e.g. every 30 min."
+        "Strike on R4: minimum service 7:00-9:30, e.g. every 30 min.",
+        "Proper tren a les 18.30 h i a les 19.05h; R2N_R11 enllaçats.",
+        "Versió 2.0 del servei: 3 de cada 4 trens (75 %)."
       })
   void leavesOrdinaryNoticeTextAlone(String text) {
     assertThat(policy.clean(text)).isEqualTo(text);
