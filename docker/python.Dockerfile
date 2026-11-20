@@ -1,0 +1,40 @@
+# One image for the Python services: `diagnosis-agent` (A2A server) and `mesh-tools` (MCP server),
+# chosen by the Compose `command`. Build context: the repository root (see the root .dockerignore).
+# Both base images are digest-pinned in docker/versions.env and passed as build args.
+ARG UV_IMAGE
+ARG PYTHON_IMAGE
+
+FROM ${UV_IMAGE} AS uv
+
+FROM ${PYTHON_IMAGE} AS build
+COPY --from=uv /usr/local/bin/uv /usr/local/bin/uv
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
+WORKDIR /src
+# Dependencies first (cached while only the code changes), then the project itself, non-editable.
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project --no-editable
+COPY src/ src/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-editable
+
+FROM ${PYTHON_IMAGE}
+RUN groupadd --system --gid 10001 mesh \
+ && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin mesh
+COPY --from=build /app/.venv /app/.venv
+COPY contracts/ /app/contracts/
+COPY policies/policies.yaml /app/policies/policies.yaml
+COPY config/registry.yaml /app/config/registry.yaml
+COPY data/world/world.json /app/data/world/world.json
+COPY evals/scripts/ /app/evals/scripts/
+# The package is installed into site-packages, so every data file is located by environment.
+ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8080 \
+    MESH_CONTRACTS_DIR=/app/contracts MESH_POLICY_FILE=/app/policies/policies.yaml \
+    MESH_REGISTRY_FILE=/app/config/registry.yaml MESH_WORLD_DIR=/app/data/world \
+    MESH_LLM_FAKE_SCRIPTS=/app/evals/scripts
+USER 10001:10001
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"]
+CMD ["diagnosis-agent"]

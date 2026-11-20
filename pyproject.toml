@@ -28,6 +28,11 @@ dependencies = [
     "uvicorn==0.54.0",
 ]
 
+[project.scripts]
+# One image, two processes (docker/python.Dockerfile): the A2A server and the MCP server.
+diagnosis-agent = "a2a_mesh.diagnosis.server:main"
+mesh-tools = "a2a_mesh.tools.server:main"
+
 [dependency-groups]
 dev = [
     # Decodes the recorded Renfe GTFS-Realtime feeds in scripts/build-world-snapshot.py only.
