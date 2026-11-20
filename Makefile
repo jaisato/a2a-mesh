@@ -58,5 +58,6 @@ repo-checks: sync
 	scripts/lint-workflows.sh
 	$(UV) pre-commit run --all-files --show-diff-on-failure
 
-# Exactly what GitHub CI runs (.github/workflows/ci.yml), job by job.
+# What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
+# lockfile, a Go module or docker/versions.env changes.
 ci: lint test repo-checks
