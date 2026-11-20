@@ -1,6 +1,7 @@
 package com.jasato.mesh.comms.a2a;
 
 import com.jasato.mesh.comms.AgentProperties;
+import com.jasato.mesh.comms.Problems;
 import com.jasato.mesh.comms.card.AgentCardSigner;
 import com.jasato.mesh.comms.card.SignedAgentCard;
 import java.io.IOException;
@@ -16,9 +17,11 @@ import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
 import org.springaicommunity.a2a.server.controller.MessageController;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.HttpRequestHandler;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
@@ -90,6 +93,12 @@ public class A2aServerConfig {
         .build();
   }
 
+  /** Bounds every request body before it is read into memory or parsed (413 beyond the limit). */
+  @Bean
+  RequestSizeFilter requestSizeFilter(@Value("${mesh.a2a.max-request-bytes}") int maxRequestBytes) {
+    return new RequestSizeFilter(maxRequestBytes);
+  }
+
   /** Replaces spring-ai-a2a's endpoint (it backs off on this bean) with the 1.0-only one. */
   @Bean
   MessageController messageController(
@@ -112,7 +121,7 @@ public class A2aServerConfig {
             .writeValueAsString(signer.publicJwks())
             .getBytes(StandardCharsets.UTF_8);
     HttpRequestHandler notFound =
-        (request, response) -> response.sendError(HttpStatus.NOT_FOUND.value());
+        (request, response) -> Problems.write(response, HttpStatus.NOT_FOUND.value());
     return new SimpleUrlHandlerMapping(
         Map.of(
             AGENT_CARD_PATH,
@@ -129,7 +138,8 @@ public class A2aServerConfig {
   private static HttpRequestHandler document(String contentType, byte[] body) {
     return (request, response) -> {
       if (!"GET".equals(request.getMethod())) {
-        response.sendError(HttpStatus.METHOD_NOT_ALLOWED.value());
+        response.setHeader(HttpHeaders.ALLOW, "GET");
+        Problems.write(response, HttpStatus.METHOD_NOT_ALLOWED.value());
         return;
       }
       response.setContentType(contentType);

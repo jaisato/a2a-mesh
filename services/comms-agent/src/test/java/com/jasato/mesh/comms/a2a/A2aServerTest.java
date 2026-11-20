@@ -83,8 +83,59 @@ class A2aServerTest {
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
-    assertThat(http.send(post, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(405);
-    assertThat(get("/tasks/any-task").statusCode()).isEqualTo(404);
+    var notAllowed = http.send(post, HttpResponse.BodyHandlers.ofByteArray());
+
+    assertProblem(notAllowed, 405, "Method Not Allowed");
+    assertThat(notAllowed.headers().firstValue("Allow")).hasValue("GET");
+    assertProblem(get("/tasks/any-task"), 404, "Not Found");
+  }
+
+  @Test
+  void everyOtherErrorIsAProblemThatEchoesNothing() throws Exception {
+    assertProblem(get("/no-such-path/secret-token"), 404, "Not Found");
+    assertProblem(get("/actuator/env"), 404, "Not Found");
+    var delete =
+        http.send(
+            HttpRequest.newBuilder(uri("/")).DELETE().header("A2A-Version", "1.0").build(),
+            HttpResponse.BodyHandlers.ofByteArray());
+    assertProblem(delete, 405, "Method Not Allowed");
+  }
+
+  @Test
+  void capsTheRequestBodyWhetherDeclaredOrStreamed() throws Exception {
+    String big =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"GetTask\",\"params\":{\"id\":\""
+            + "x".repeat(300 * 1024)
+            + "\"}}";
+    var declared =
+        HttpRequest.newBuilder(uri("/"))
+            .header("Content-Type", "application/json")
+            .header("A2A-Version", "1.0")
+            .POST(HttpRequest.BodyPublishers.ofString(big))
+            .build();
+    var streamed =
+        HttpRequest.newBuilder(uri("/"))
+            .header("Content-Type", "application/json")
+            .header("A2A-Version", "1.0")
+            .POST(
+                HttpRequest.BodyPublishers.ofInputStream(() ->
+                    new java.io.ByteArrayInputStream(
+                        big.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+            .build();
+
+    assertProblem(
+        http.send(declared, HttpResponse.BodyHandlers.ofByteArray()), 413, "Content Too Large");
+    assertProblem(
+        http.send(streamed, HttpResponse.BodyHandlers.ofByteArray()), 413, "Content Too Large");
+  }
+
+  private static void assertProblem(HttpResponse<byte[]> response, int status, String title) {
+    assertThat(response.statusCode()).isEqualTo(status);
+    assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+    JsonNode problem = JSON.readTree(response.body());
+    assertThat(problem.propertyNames()).containsExactlyInAnyOrder("type", "title", "status");
+    assertThat(problem.path("title").asString()).isEqualTo(title);
+    assertThat(problem.path("status").asInt()).isEqualTo(status);
   }
 
   @Test
@@ -100,6 +151,7 @@ class A2aServerTest {
 
     assertThat(response.statusCode()).isEqualTo(415);
     assertThat(JSON.readTree(response.body()).has("error")).isFalse();
+    assertThat(response.headers().firstValue("Content-Type")).hasValue("application/problem+json");
   }
 
   @Test

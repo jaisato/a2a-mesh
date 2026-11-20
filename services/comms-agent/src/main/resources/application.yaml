@@ -1,16 +1,13 @@
 spring:
   application:
     name: comms-agent
-  # RFC 9457 bodies for HTTP-level errors (415, 405...): never a JSON object with an "error" key
-  # that a JSON-RPC client would mistake for a JSON-RPC error.
-  mvc:
-    problemdetails:
-      enabled: true
   main:
     banner-mode: "off"
 server:
   port: ${MESH_AGENT_PORT:8080}
 mesh:
+  # local or test allow the fake LLM and the TCK scenarios; unset means production (fail closed).
+  env: ${MESH_ENV:production}
   agent:
     name: comms-agent
     public-url: ${MESH_AGENT_PUBLIC_URL:http://localhost:8080}
@@ -23,6 +20,8 @@ mesh:
     model: ${MESH_LLM_MODEL:}
     fake-mode: ${MESH_LLM_FAKE_MODE:ok}
   a2a:
+    # Largest request body accepted (JSON-RPC envelope included); larger ones get 413.
+    max-request-bytes: ${MESH_A2A_MAX_REQUEST_BYTES:262144}
     # TCK executor scenarios by messageId prefix (ConformanceExecutor): local stack only.
     conformance-scenarios: ${MESH_A2A_CONFORMANCE_SCENARIOS:false}
   notice:
