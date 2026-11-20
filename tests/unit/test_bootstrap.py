@@ -1,0 +1,93 @@
+import re
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SECRET_KEYS = ("POSTGRES_PASSWORD", "KEYCLOAK_ADMIN_PASSWORD")
+KEY_PATH = ".local/keys/approval-signing.pem"
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    """A throwaway copy of the repository layout the script expects."""
+    (tmp_path / "scripts").mkdir()
+    shutil.copy2(ROOT / "scripts" / "bootstrap.sh", tmp_path / "scripts" / "bootstrap.sh")
+    return tmp_path
+
+
+def _bootstrap(checkout: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(checkout / "scripts" / "bootstrap.sh")],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd="/",
+    )
+
+
+def _read_env(checkout: Path) -> dict[str, str]:
+    lines = (checkout / ".env.local").read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_creates_private_env_file_with_random_secrets(checkout: Path) -> None:
+    result = _bootstrap(checkout)
+
+    assert result.returncode == 0, result.stderr
+    env = _read_env(checkout)
+    for key in SECRET_KEYS:
+        assert re.fullmatch(r"[0-9a-f]{64}", env[key]), key
+    assert env["POSTGRES_PASSWORD"] != env["KEYCLOAK_ADMIN_PASSWORD"]
+    assert env["MESH_APPROVAL_SIGNING_KEY_PATH"] == KEY_PATH
+    assert _mode(checkout / ".env.local") == 0o600
+    assert _mode(checkout / ".local" / "keys") == 0o700
+
+
+def test_never_prints_secrets(checkout: Path) -> None:
+    result = _bootstrap(checkout)
+
+    env = _read_env(checkout)
+    for key in SECRET_KEYS:
+        assert env[key] not in result.stdout
+        assert env[key] not in result.stderr
+
+
+def test_rerun_keeps_existing_values_and_fills_missing_ones(checkout: Path) -> None:
+    env_file = checkout / ".env.local"
+    env_file.write_text("POSTGRES_PASSWORD=chosen-by-hand\nCUSTOM=kept\n")
+    env_file.chmod(0o644)
+
+    first = _bootstrap(checkout)
+    snapshot = env_file.read_text()
+    second = _bootstrap(checkout)
+
+    assert first.returncode == 0, first.stderr
+    assert second.returncode == 0, second.stderr
+    env = _read_env(checkout)
+    assert env["POSTGRES_PASSWORD"] == "chosen-by-hand"
+    assert env["CUSTOM"] == "kept"
+    assert re.fullmatch(r"[0-9a-f]{64}", env["KEYCLOAK_ADMIN_PASSWORD"])
+    assert env_file.read_text() == snapshot
+    assert _mode(env_file) == 0o600
+
+
+def test_refuses_a_symlinked_env_file(
+    checkout: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    target = tmp_path_factory.mktemp("elsewhere") / "secrets"
+    target.write_text("")
+    (checkout / ".env.local").symlink_to(target)
+
+    result = _bootstrap(checkout)
+
+    assert result.returncode != 0
+    assert "symlink" in result.stderr
+    assert target.read_text() == ""
