@@ -33,7 +33,8 @@ se tipan en Python y cómo se calcula el hash.
   dependencia nueva y ninguna coerción: las marcas de tiempo siguen siendo las cadenas RFC 3339 recibidas y lo que se
   hashea o reenvía es el valor validado, no un modelo re-serializado. Java usa records y Go structs con el mismo criterio
   (`read`/`Decode` validan antes de mapear).
-- **Hash canónico**: `payload_sha256` es siempre SHA-256 sobre RFC 8785 (JCS): `rfc8785` 0.1.4 (Trail of Bits) en Python,
+- **Hash canónico**: `payload_sha256` es siempre SHA-256 sobre RFC 8785 (JCS) del texto recibido, que se rechaza si su
+  forma canónica no lo identifica exactamente (ver Consecuencias): `rfc8785` 0.1.4 (Trail of Bits) en Python,
   `io.github.erdtman:java-json-canonicalization` 1.1 (publicada por uno de los autores del RFC) en Java y
   `github.com/gowebpki/jcs` v1.0.2 en Go.
 - **Errores**: puntero JSON y palabra clave, nunca el valor, en los tres lenguajes.
@@ -58,7 +59,9 @@ se tipan en Python y cómo se calcula el hash.
   diferencia descubierta se fija con una fixture nueva antes de corregirla.
 - La imagen de `comms` necesita el contexto de build en la raíz del repositorio para copiar `contracts/`; `ops` es
   autocontenido gracias a la copia embebida.
-- Java y Go redondean enteros fuera de ±(2^53 − 1) al canonicalizar mientras Python los rechaza: la consola no firma esos
-  payloads y la aprobación falla cerrada. Ningún contrato los usa.
+- La canonicalización tiene que ser inyectiva: si dos payloads distintos dieran los mismos bytes, uno podría sustituir al
+  aprobado. Por eso los tres lenguajes rechazan números fuera de ±(2^53 − 1), números escritos con más precisión de la que
+  guarda un double, NaN, infinito y claves duplicadas, los verificadores hashean el texto recibido y todo número de los
+  esquemas tiene `minimum` y `maximum`.
 - Añadir un contrato exige su esquema, al menos 3 fixtures válidas y 5 inválidas, `make contracts-sync` y, si un lenguaje
   lo consume, su tipo.

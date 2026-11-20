@@ -52,20 +52,29 @@ json, NoticeDraft.class)` en Java y `contracts.Decode[TicketProposal](v, "ticket
 exacto que aprobó el humano (el borrador o la propuesta, o el `edited_payload` si lo editó), en hexadecimal en minúsculas.
 La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que recibe: si no coincide, rechaza.
 
-- Python: `a2a_mesh.contracts.canonical_sha256` (`rfc8785`); Java: `CanonicalJson.sha256Hex`
-  (`java-json-canonicalization`); Go: `contracts.CanonicalSHA256` (`gowebpki/jcs`).
-- `fixtures/hash/*.json` (`{"payload": …, "sha256": …}`) fija el resultado: el ejemplo de la sección 3.2.2 del RFC
-  (comprobado byte a byte con la 3.2.4), orden de claves por unidades UTF-16, catalán con `·`, escapes, formatos numéricos
-  (`1.0`, `1e21`, `-0`, enteros en el límite de IEEE-754) y listas anidadas.
-- Los tres rechazan al hashear los números fuera del rango de un double (`1e400`). Python rechaza además los enteros fuera
-  de ±(2^53 − 1), NaN e infinito; Java y Go redondearían esos enteros, pero la consola (Python) no llega a firmar un
-  payload así, de modo que la aprobación falla cerrada. Ningún contrato necesita enteros tan grandes.
+- Un verificador hashea el **texto recibido**, no un objeto ya convertido a double: Python
+  `canonical_sha256(loads_exact(texto))`, Java `CanonicalJson.sha256Hex(CanonicalJson.parse(texto))` y Go
+  `contracts.CanonicalSHA256(bytes)`, sobre `rfc8785`, `java-json-canonicalization` y `gowebpki/jcs`.
+- **Dos payloads distintos nunca comparten forma canónica.** Si no, un orquestador comprometido podría cambiar un entero
+  grande tras la aprobación y el verificador, que redondea a double al canonicalizar, seguiría viendo el mismo hash. Por
+  eso los tres lenguajes rechazan con un error tipado (`CanonicalizationError`, `NonCanonicalJsonException`,
+  `ErrNotCanonical`): todo número fuera de ±(2^53 − 1) (incluido `1e21`), todo número cuyo texto no denote exactamente el
+  valor de su forma canónica (`0.10000000000000001`, `20.000000000000001`, `1e-400`, `1e400`), NaN e infinito, y las
+  claves duplicadas. «Exactamente representable» se entiende así: `0.1` vale, porque su forma canónica `0.1` denota el
+  mismo decimal que el texto.
+- Los esquemas acotan además cada número (`minimum`/`maximum`): tokens ≤ 10 000 000, `cost_usd` ≤ 1000, `iat`/`exp` entre
+  2000 y 2100 y los números libres de `json_value` dentro de ±(2^53 − 1).
+- `fixtures/hash/*.json` fija el resultado: `{"payload": …, "sha256": …}` para los que se hashean (muestra del RFC con sus
+  cadenas y escapes, orden de claves por unidades UTF-16, catalán con `·`, escapes, formatos numéricos como `1.0`,
+  `1.50E+2`, `-0` o `5e-324`, enteros en el límite y listas anidadas) y `{"payload": …, "expect": "reject"}` para los que
+  los tres deben rechazar. La biblioteca de Python se comprueba además byte a byte contra la sección 3.2.4 del RFC con los
+  números originales de la muestra (que este proyecto rechaza: `1E30` y `333333333.33333329`).
 - El esquema no puede expresar todo: los verificadores exigen además `exp − iat ≤ 900 s`, `exp` en el futuro, `jti` de un
   solo uso, el rol `incident-approver` y un `aud` que nombre al agente que verifica.
 
 ## Fixtures
 
-`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 43 y 144), con
+`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 43 y 150), con
 datos sintéticos de Rodalies y sin datos personales. Cada inválida parte de una válida y rompe **una sola** regla, y el
 nombre del fichero dice cuál (`edit-without-payload.json`, `description-too-long.json`). Los tres lenguajes recorren todas:
 aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si aparece una diferencia entre validadores, se
