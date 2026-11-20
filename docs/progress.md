@@ -3,8 +3,8 @@
 | Fase | PR | Estado | Evidencia |
 |---|---|---|---|
 | 0 Fundaciones | 1 `chore/bootstrap` | fusionada (#1) | `make ci` verde en local en la rama: pytest 25 tests con 100 % de ramas, Maven 19 tests con JaCoCo al 88,9 % de líneas y 100 % de ramas, Go 93,2 % de sentencias con `-race`, `repo-checks` sin fugas en todo el historial; `make audit` sin vulnerabilidades |
-| 0 Fundaciones | 2 `ci/github-actions` | en revisión | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
-| 1 Contratos y A2A | 3 `feat/contracts` | pendiente | — |
+| 0 Fundaciones | 2 `ci/github-actions` | fusionada (#2) | `make ci` verde en local; actionlint limpio; tests de fallo cerrado del escaneo (clon superficial e imagen sin digest) |
+| 1 Contratos y A2A | 3 `feat/contracts` | en revisión | `make ci` verde en local con `main` (PR 2) integrada: pytest 328 tests con 100 % de ramas, Maven 222 tests con JaCoCo al 94,6 % de líneas y 100 % de ramas, Go 95,6 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 43 fixtures válidas aceptadas, las 144 inválidas rechazadas y los 8 hashes RFC 8785 idénticos en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | pendiente | — |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | pendiente | — |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
@@ -21,10 +21,16 @@
 
 Este fichero registra comprobaciones reales y limitaciones; el alcance aceptado está en [`plan.md`](plan.md).
 
-La fase 0 solo pone fundaciones: los servicios exponen salud y nada más. Todavía no hay contratos, A2A, Temporal ni
-compose; no hay ninguna cifra de evals, caos o coste.
+La fase 0 solo pone fundaciones: los servicios exponen salud y nada más. Todavía no hay A2A, Temporal ni compose; no hay
+ninguna cifra de evals, caos o coste.
 
 **CI (PR 2)**: `ci.yml` en PR y push a `main`, sin `schedule`, acciones fijadas por SHA y `permissions: {}`. Un job
 `changes` decide qué lenguajes corren; `audit` solo corre si cambia un lockfile o `docker/versions.env`; `repo-checks`
 corre siempre; `ci-ok` es el único check obligatorio de `main` y falla si algún job necesario no acaba en `success` o
 `skipped`.
+
+**Contratos (PR 3)**: 13 esquemas JSON Schema 2020-12 en `contracts/` con sus fixtures; Python, Java y Go validan y
+hashean las mismas como biblioteca, lista para las fronteras A2A de las PR 4, 5 y 8. Limitaciones: los tres validadores
+coinciden en las fixtures, no necesariamente en cada caso límite de formatos y regex (cada diferencia nueva se fija con una
+fixture); Java y Go redondean al hashear enteros fuera de ±(2^53 − 1), que Python rechaza; cada lenguaje solo tiene tipos
+para los contratos que consume. Ningún agente usa aún los contratos en tráfico real.

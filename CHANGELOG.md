@@ -38,6 +38,8 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   en el build) e `internal/contracts` de `ops` (santhosh-tekuri v6, `gowebpki/jcs`, copia embebida).
 - `make contracts` (las tres suites de fixtures), `make contracts-sync` y `lint-contracts` en `make lint`, que falla si la
   copia de Go diverge; ADR-0002 (JSON Schema como fuente única) y `contracts/README.md`.
+- `.gitleaks.toml`: las reglas por defecto más una única excepción, valores hexadecimales (SHA-256) dentro de
+  `contracts/fixtures/`, que `generic-api-key` confundía con claves por el campo `dedupe_key`.
 
 ### Changed
 

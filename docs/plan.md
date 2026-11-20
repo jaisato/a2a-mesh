@@ -59,8 +59,8 @@ A2A es el contrato entre equipos; MCP, el acceso a herramientas; Temporal, un de
 | Fase | PR | Evidencia de salida | Estado |
 |---|---|---|---|
 | 0 Fundaciones | 1 `chore/bootstrap`: estructura, uv + Maven + Go en contenedor, Makefile, pre-commit + gitleaks, spec, ADR-0001 | `make ci` verde en local | fusionada (#1) |
-| 0 Fundaciones | 2 `ci/github-actions`: `ci.yml` con un job por lenguaje filtrado por ruta + `repo-checks`, Dependabot mensual agrupado, protección de `main` (check obligatorio `ci-ok`) | CI verde en la propia PR | en revisión (#2) |
-| 1 Contratos y A2A | 3 `feat/contracts`: JSON Schema de Incident, Diagnosis, ActionPlan, NoticeDraft, TicketProposal y Approval; fixtures; formato de escenarios | los 3 lenguajes aceptan y rechazan las mismas fixtures | pendiente |
+| 0 Fundaciones | 2 `ci/github-actions`: `ci.yml` con un job por lenguaje filtrado por ruta + `repo-checks`, Dependabot mensual agrupado, protección de `main` (check obligatorio `ci-ok`) | CI verde en la propia PR | fusionada (#2) |
+| 1 Contratos y A2A | 3 `feat/contracts`: JSON Schema de Incident, Diagnosis, ActionPlan, NoticeDraft, TicketProposal y Approval; fixtures; formato de escenarios | los 3 lenguajes aceptan y rechazan las mismas fixtures | en revisión |
 | 1 Contratos y A2A | 4 `feat/comms-agent`: servidor A2A Java, tarjeta firmada (JCS + JWS) con test de interoperabilidad, `draft_notice` ca/es/en con etiqueta del art. 50, LLM doble | TCK nivel MUST en verde contra `comms` | pendiente |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent`: servidor A2A Python, grafo LangGraph con `mesh-tools` sobre datos grabados, cliente A2A hacia `comms`, registro con verificación de firmas | incidencia → diagnóstico + borradores en compose | pendiente |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow`: spike de `temporalio-langgraph` y del almacén de tareas, Temporal en compose, workflow, delegación con seguimiento de la tarea remota, libro de presupuesto | matar el worker a mitad y terminar igual sin repagar nodos | pendiente |
