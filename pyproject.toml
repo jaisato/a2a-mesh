@@ -39,8 +39,8 @@ dev = [
     "gtfs-realtime-bindings==3.0.0",
     # The HTTP client mcp 2.3 speaks; tests drive the mesh-tools app through its ASGI transport.
     "httpx2==2.16.0",
-    "hypothesis==6.170.14",
-    "import-linter==2.15",
+    "hypothesis==6.170.15",
+    "import-linter==2.16",
     "mypy==2.4.1",
     "pip-audit==2.10.1",
     "pre-commit==4.7.0",
