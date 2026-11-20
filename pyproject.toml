@@ -1,0 +1,118 @@
+[project]
+name = "a2a-mesh"
+version = "0.1.0"
+description = "Polyglot A2A multi-agent incident response for Rodalies with durable execution and human approval of every side effect."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+license = { file = "LICENSE" }
+authors = [{ name = "Jairo Sarabia" }]
+# Runtime dependencies arrive with the features that need them (a2a-sdk, temporalio, langgraph...).
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.170.14",
+    "import-linter==2.15",
+    "mypy==2.4.1",
+    "pip-audit==2.10.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.4",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/a2a_mesh"]
+
+[tool.uv]
+default-groups = ["dev"]
+# Two-week maturity rule (docs/plan.md): resolve only releases uploaded before this instant.
+# Move it forward deliberately; a dependency that must be newer gets an exclude-newer-package entry.
+exclude-newer = "2026-11-06T00:00:00Z"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "S", "ASYNC", "C4", "SIM", "RUF", "PT", "DTZ", "LOG", "N",
+    "TID", "PTH", "BLE", "T20", "ARG",
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # ca/es/en notices legitimately contain typographic characters
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S603", "S607"]
+"scripts/**" = ["T201"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["a2a_mesh", "tests"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["src", "tests", "scripts"]
+mypy_path = "src"
+explicit_package_bases = true
+warn_unreachable = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers --strict-config"
+xfail_strict = true
+
+[tool.coverage.run]
+source_pkgs = ["a2a_mesh"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+skip_covered = false
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
+
+[tool.importlinter]
+root_packages = ["a2a_mesh"]
+
+[[tool.importlinter.contracts]]
+name = "Contracts are the shared vocabulary and import no other a2a_mesh package"
+type = "forbidden"
+source_modules = ["a2a_mesh.contracts"]
+forbidden_modules = [
+    "a2a_mesh.adapters",
+    "a2a_mesh.console",
+    "a2a_mesh.diagnosis",
+    "a2a_mesh.policies",
+    "a2a_mesh.security",
+    "a2a_mesh.telemetry",
+    "a2a_mesh.tools",
+]
+
+[[tool.importlinter.contracts]]
+name = "Deployables (console, diagnosis agent, mesh-tools MCP server) do not import each other"
+type = "independence"
+modules = ["a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.tools"]
+
+[[tool.importlinter.contracts]]
+name = "Building blocks never import a deployable"
+type = "forbidden"
+source_modules = [
+    "a2a_mesh.adapters",
+    "a2a_mesh.policies",
+    "a2a_mesh.security",
+    "a2a_mesh.telemetry",
+]
+forbidden_modules = ["a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.tools"]
