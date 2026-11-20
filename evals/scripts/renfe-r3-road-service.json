@@ -1,0 +1,81 @@
+{
+  "incident_id": "AVISO_521823",
+  "description": "Real R3 road-service alert: no extra tools, the first diagnosis breaks the contract and the repair retry succeeds.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1500,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_521823",
+          "summary": "R3 runs only between La Garriga and Puigcerdà.",
+          "probable_cause": "CONSTRUCTION",
+          "confidence": 1.5,
+          "affected_lines": [
+            "R3"
+          ]
+        },
+        "usage": {
+          "input_tokens": 2000,
+          "output_tokens": 80
+        }
+      },
+      {
+        "json": {
+          "incident_id": "AVISO_521823",
+          "summary": "R3 trains run only between La Garriga and Puigcerdà / La Tor de Querol; road services replace the Fabra i Puig - La Garriga section.",
+          "probable_cause": "CONSTRUCTION",
+          "cause_detail": "A long-running service change with alternative road transport, typical of track works on the single-track section.",
+          "confidence": 0.55,
+          "affected_lines": [
+            "R3"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 25,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_521823",
+              "summary": "road service between Fabra i Puig and La Garriga"
+            },
+            {
+              "tool": "get_line_status",
+              "ref": "R3",
+              "summary": "R3 line status"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2300,
+          "output_tokens": 260
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Remind passengers of the road service between Fabra i Puig and La Garriga."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1900,
+          "output_tokens": 70
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "incident_id": "AVISO_521806",
+  "description": "Real low-information R7 alert: the tool step times out, the diagnosis is not JSON and its repair is incomplete, and the plan step times out, so every LLM step falls back deterministically.",
+  "turns": {
+    "gather_context": [
+      {
+        "error": "timeout"
+      }
+    ],
+    "diagnose": [
+      {
+        "content": "Probably nothing serious, maybe works?",
+        "usage": {
+          "input_tokens": 1400,
+          "output_tokens": 12
+        }
+      },
+      {
+        "json": {
+          "incident_id": "AVISO_521806",
+          "summary": "R7 runs a reduced section."
+        },
+        "usage": {
+          "input_tokens": 1500,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "error": "timeout"
+      }
+    ]
+  }
+}

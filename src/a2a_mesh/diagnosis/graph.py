@@ -1,0 +1,594 @@
+"""The incident graph: gather_context -> diagnose -> plan_actions -> delegate_drafts -> report.
+
+Built for PR 6, where ``temporalio-langgraph`` runs the graph inside a Temporal workflow and each
+node as an activity: the state is plain JSON, nodes are idempotent functions of their input state
+(their only side effects are read-only tool calls, LLM calls and an idempotent delegation keyed by
+``action_id``), the routing function is pure, every message carries an explicit id, nothing relies
+on a checkpointer and nothing calls ``interrupt()``.
+
+Context gathering is deterministic first (``get_line_status`` and ``get_active_incidents`` for the
+incident's lines, always) and agentic within a bound (at most four extra read-only calls the LLM
+asks for). Every LLM answer is JSON validated against its contract, with one repair retry and a
+deterministic low-confidence fallback; the plan is then filtered by the policy engine. A per-task
+token budget is kept in an append-only ledger: LLM steps are skipped with their fallback when less
+than the policy floor remains, and the remainder is passed on to the comms agent.
+"""
+
+import operator
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, Final, Literal, TypedDict, cast
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+
+from a2a_mesh.adapters.a2a_client import (
+    A2AClient,
+    AgentRejected,
+    AgentUnavailable,
+    InvalidAgentOutput,
+)
+from a2a_mesh.adapters.llm import LlmSettings, usage_record
+from a2a_mesh.adapters.mcp_client import McpSession, McpToolbox, ToolOutcome, compact
+from a2a_mesh.contracts import (
+    CanonicalizationError,
+    ContractError,
+    loads_exact,
+    validate,
+)
+from a2a_mesh.diagnosis import prompts
+from a2a_mesh.policies import PolicyEngine, scan, wrap_untrusted
+from a2a_mesh.registry import AgentRegistry, UntrustedAgentError
+
+__all__ = [
+    "AGENT_NAME",
+    "MAX_EXTRA_TOOL_CALLS",
+    "GraphDeps",
+    "IncidentState",
+    "build_graph",
+    "initial_state",
+    "remaining_tokens",
+    "route_after_plan",
+]
+
+AGENT_NAME: Final = "diagnosis-agent"
+MAX_EXTRA_TOOL_CALLS: Final = 4
+DETERMINISTIC_TOOLS: Final = ("get_line_status", "get_active_incidents")
+FALLBACK_CONFIDENCE: Final = 0.2
+_SERVICE_LEVEL: Final = {"normal": "normal", "degraded": "degraded", "disrupted": "interrupted"}
+_SKILL_SUFFIX: Final = {"draft_notice": "notice", "propose_ticket": "ticket"}
+_PENDING_AGENT: Final = {"propose_ticket": "ops-agent"}  # ops-agent arrives in PR 8
+
+
+class IncidentState(TypedDict, total=False):
+    """JSON-only state; list fields with ``operator.add`` are append-only across nodes."""
+
+    request: dict[str, Any]  # validated diagnose-incident-input.v1 wire value
+    budget_limit: int
+    input_flags: list[str]
+    tool_results: list[dict[str, Any]]
+    diagnosis: dict[str, Any]
+    diagnosis_source: str
+    plan: dict[str, Any]
+    plan_source: str
+    policy_drops: list[dict[str, str]]
+    actions: list[dict[str, Any]]
+    drafts: list[dict[str, Any]]
+    report: dict[str, Any]
+    steps: Annotated[list[str], operator.add]
+    usage: Annotated[list[dict[str, Any]], operator.add]
+    llm_calls: Annotated[int, operator.add]
+
+
+@dataclass(frozen=True, slots=True)
+class GraphDeps:
+    model: BaseChatModel
+    llm: LlmSettings
+    tools: McpToolbox
+    registry: AgentRegistry
+    a2a: A2AClient
+    policy: PolicyEngine
+
+
+def initial_state(request: Mapping[str, Any], policy: PolicyEngine) -> IncidentState:
+    """The graph input for a validated ``diagnose-incident-input.v1`` request."""
+    budget = request.get("budget")
+    requested = int(budget["remaining_tokens"]) if budget is not None else None
+    return {
+        "request": dict(request),
+        "budget_limit": policy.task_budget(requested),
+        "steps": [],
+        "usage": [],
+        "llm_calls": 0,
+    }
+
+
+def used_tokens(ledger: Iterable[Mapping[str, Any]]) -> int:
+    return sum(entry["usage"]["input_tokens"] + entry["usage"]["output_tokens"] for entry in ledger)
+
+
+def remaining_tokens(state: IncidentState, extra: Sequence[Mapping[str, Any]] = ()) -> int:
+    return max(state["budget_limit"] - used_tokens([*state.get("usage", []), *extra]), 0)
+
+
+def route_after_plan(state: IncidentState) -> Literal["delegate_drafts", "report"]:
+    """Pure and deterministic, as Temporal requires of code that runs in the workflow."""
+    return "delegate_drafts" if state["plan"]["actions"] else "report"
+
+
+def _incident(state: IncidentState) -> dict[str, Any]:
+    incident: dict[str, Any] = state["request"]["incident"]
+    return incident
+
+
+def _incident_block(incident: Mapping[str, Any]) -> str:
+    facts = {key: incident[key] for key in ("incident_id", "lines", "cause", "effect", "severity")}
+    blocks = [f"Incident facts: {compact(facts)}"]
+    for language, text in sorted(incident["description"].items()):
+        blocks.append(wrap_untrusted(text, f"incident.description.{language}"))
+    return "\n".join(blocks)
+
+
+def _evidence_block(results: Sequence[Mapping[str, Any]]) -> str:
+    return "\n".join(
+        wrap_untrusted(compact({"ok": r["ok"], "data": r["data"]}), f"mesh-tools.{r['tool']}")
+        for r in results
+    )
+
+
+def _slug(incident_id: str, suffix: str) -> str:
+    """A deterministic ``act-`` id: the LLM never chooses ids, and delegations key on them."""
+    base = re.sub(r"[^a-z0-9]+", "-", incident_id.lower()).strip("-") or "incident"
+    return f"act-{base[: 39 - len(suffix)].strip('-')}-{suffix}"
+
+
+def _violations(error: ContractError) -> str:
+    return ", ".join(f"{v.pointer or '/'} ({v.keyword})" for v in error.violations[:10])
+
+
+class _Llm:
+    """Budgeted LLM calls for one node; every answer is metered into the ledger."""
+
+    def __init__(self, deps: GraphDeps, state: IncidentState, node: str) -> None:
+        self._deps = deps
+        self._state = state
+        self._node = node
+        self.usage: list[dict[str, Any]] = []
+        self.calls = 0
+
+    def affordable(self) -> bool:
+        return remaining_tokens(self._state, self.usage) >= self._deps.policy.llm_call_floor_tokens
+
+    async def ask(
+        self, messages: list[BaseMessage], tools: list[dict[str, Any]] | None = None
+    ) -> AIMessage | None:
+        if not self.affordable():
+            return None
+        model: Any = self._deps.model.bind_tools(tools) if tools else self._deps.model
+        if not tools:
+            model = model.bind(response_format={"type": "json_object"})
+        self.calls += 1
+        metadata = {"incident_id": _incident(self._state)["incident_id"], "mesh_node": self._node}
+        try:
+            answer = await model.ainvoke(messages, config={"metadata": metadata})
+        except Exception:  # noqa: BLE001 - any LLM failure degrades to the deterministic fallback
+            return None
+        if not isinstance(answer, AIMessage):
+            return None
+        self.usage.append(
+            {"step": self._node, "agent": AGENT_NAME, "usage": usage_record(answer, self._deps.llm)}
+        )
+        return answer
+
+
+def _parse_object(answer: AIMessage | None) -> dict[str, Any] | None:
+    if answer is None or not isinstance(answer.content, str):
+        return None
+    try:
+        value = loads_exact(answer.content.strip())
+    except CanonicalizationError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+async def _structured(
+    llm: _Llm,
+    messages: list[BaseMessage],
+    contract: str,
+    shape: Any,
+) -> dict[str, Any] | None:
+    """Ask, validate ``shape(parsed)`` against ``contract`` and repair once; None means fallback."""
+    for _attempt in range(2):
+        answer = await llm.ask(messages)
+        parsed = _parse_object(answer)
+        candidate = shape(parsed) if parsed is not None else None
+        if candidate is None:
+            violations = "/ (json)"
+        else:
+            try:
+                validate(contract, candidate)
+            except ContractError as error:
+                violations = _violations(error)
+            else:
+                return cast("dict[str, Any]", candidate)
+        if answer is None:
+            return None
+        messages = [
+            *messages,
+            answer,
+            HumanMessage(
+                prompts.REPAIR.format(contract=contract, violations=violations),
+                id=f"repair-{contract}",
+            ),
+        ]
+    return None
+
+
+def build_graph(
+    deps: GraphDeps,
+) -> CompiledStateGraph[IncidentState, None, IncidentState, IncidentState]:
+    """The compiled graph; PR 6 runs the same nodes as Temporal activities."""
+
+    async def deterministic_calls(session: McpSession, lines: list[str]) -> list[dict[str, Any]]:
+        results = []
+        for tool, args in (
+            ("get_line_status", {"line_ids": lines}),
+            ("get_active_incidents", {"line_ids": lines}),
+        ):
+            outcome = await session.call(tool, args)
+            results.append(_result(tool, "deterministic", args, outcome))
+        return results
+
+    async def gather_context(state: IncidentState) -> IncidentState:
+        incident = _incident(state)
+        lines = incident["lines"]
+        llm = _Llm(deps, state, "gather_context")
+        results: list[dict[str, Any]] = []
+        try:
+            async with deps.tools.session() as session:
+                results = await deterministic_calls(session, lines)
+                offered = [
+                    spec
+                    for spec in await session.read_only_tools()
+                    if spec.name not in DETERMINISTIC_TOOLS
+                ]
+                results += await _agentic_calls(llm, session, incident, results, offered)
+        except Exception:  # noqa: BLE001 - mesh-tools down: diagnose from the incident alone
+            results = results or [
+                _result(
+                    tool,
+                    "deterministic",
+                    {"line_ids": lines},
+                    ToolOutcome(False, {"error": "mesh-tools unavailable"}),
+                )
+                for tool in DETERMINISTIC_TOOLS
+            ]
+        return {
+            "input_flags": list(scan(incident["description"].values())),
+            "tool_results": results,
+            "steps": ["gather_context"],
+            "usage": llm.usage,
+            "llm_calls": llm.calls,
+        }
+
+    async def diagnose(state: IncidentState) -> IncidentState:
+        incident = _incident(state)
+        llm = _Llm(deps, state, "diagnose")
+        messages: list[BaseMessage] = [
+            SystemMessage(prompts.DIAGNOSE, id="sys-diagnose"),
+            HumanMessage(
+                f"{_incident_block(incident)}\nEvidence:\n{_evidence_block(state['tool_results'])}",
+                id="ctx-diagnose",
+            ),
+        ]
+        diagnosis = await _structured(
+            llm,
+            messages,
+            "diagnosis.v1",
+            lambda parsed: {**parsed, "incident_id": incident["incident_id"]},
+        )
+        source = "llm"
+        if diagnosis is None:
+            diagnosis, source = _fallback_diagnosis(incident, state["tool_results"]), "fallback"
+        return {
+            "diagnosis": diagnosis,
+            "diagnosis_source": source,
+            "steps": ["diagnose"],
+            "usage": llm.usage,
+            "llm_calls": llm.calls,
+        }
+
+    async def plan_actions(state: IncidentState) -> IncidentState:
+        incident = _incident(state)
+        llm = _Llm(deps, state, "plan_actions")
+        requestable = [
+            s for s in ("draft_notice", "propose_ticket") if deps.policy.is_requestable(s)
+        ]
+        messages: list[BaseMessage] = [
+            SystemMessage(
+                prompts.PLAN.replace("{skills}", ", ".join(requestable)).replace(
+                    "{max_actions}", str(deps.policy.max_actions)
+                ),
+                id="sys-plan",
+            ),
+            HumanMessage(
+                f"{_incident_block(incident)}\n"
+                + wrap_untrusted(compact(state["diagnosis"]), "diagnosis (LLM output)"),
+                id="ctx-plan",
+            ),
+        ]
+        drops: list[dict[str, str]] = []
+
+        def shape(parsed: dict[str, Any]) -> dict[str, Any] | None:
+            actions = parsed.get("actions")
+            if not isinstance(actions, list):
+                return None
+            kept, dropped = deps.policy.filter_actions(actions)
+            drops[:] = [{"skill": d.skill, "reason": d.reason} for d in dropped]
+            return {
+                "incident_id": incident["incident_id"],
+                "actions": [
+                    {
+                        **action,
+                        "action_id": _slug(incident["incident_id"], _SKILL_SUFFIX[action["skill"]]),
+                    }
+                    for action in kept
+                ],
+            }
+
+        plan = await _structured(llm, messages, "action-plan.v1", shape)
+        source = "llm"
+        if plan is None:
+            plan, source, drops = _fallback_plan(incident, deps.policy), "fallback", []
+        return {
+            "plan": plan,
+            "plan_source": source,
+            "policy_drops": drops,
+            "steps": ["plan_actions"],
+            "usage": llm.usage,
+            "llm_calls": llm.calls,
+        }
+
+    async def delegate_drafts(state: IncidentState) -> IncidentState:
+        incident = _incident(state)
+        actions: list[dict[str, Any]] = []
+        drafts: list[dict[str, Any]] = []
+        usage: list[dict[str, Any]] = []
+        for action in state["plan"]["actions"]:
+            if action["skill"] != "draft_notice":
+                actions.append(
+                    _action(action, _PENDING_AGENT[action["skill"]], "pending_agent", [])
+                )
+                continue
+            languages = list(deps.policy.languages_for(incident["lines"]))
+            request = {
+                "action_id": action["action_id"],
+                "incident": incident,
+                "diagnosis": state["diagnosis"],
+                "languages": languages,
+                "channels": _channels(action["params"], deps.policy.channels),
+                "budget": {"remaining_tokens": remaining_tokens(state, usage)},
+            }
+            try:
+                endpoint = await deps.registry.resolve("draft_notice")
+                result = await deps.a2a.call(
+                    endpoint,
+                    "draft_notice",
+                    request,
+                    input_contract="draft-notice-input.v1",
+                    output_contract="notice-draft.v1",
+                    message_id=f"msg-{action['action_id']}",
+                )
+                _check_drafts(
+                    result.outputs, incident["incident_id"], action["action_id"], languages
+                )
+            except (
+                UntrustedAgentError,
+                AgentUnavailable,
+                AgentRejected,
+                InvalidAgentOutput,
+                ContractError,
+            ) as error:
+                failed = _action(action, "comms-agent", "failed", languages)
+                actions.append({**failed, "error": f"{type(error).__name__}: {error}"[:200]})
+                continue
+            drafts += result.outputs
+            if result.usage is not None:
+                usage.append(
+                    {"step": "delegate_drafts", "agent": endpoint.name, "usage": result.usage}
+                )
+            ids = [draft["notice_id"] for draft in result.outputs]
+            actions.append(
+                {**_action(action, endpoint.name, "drafted", languages), "notice_ids": ids}
+            )
+        return {"actions": actions, "drafts": drafts, "steps": ["delegate_drafts"], "usage": usage}
+
+    def report(state: IncidentState) -> IncidentState:
+        actions = state.get("actions") or [
+            _action(a, _PENDING_AGENT.get(a["skill"], "comms-agent"), "pending_agent", [])
+            for a in state["plan"]["actions"]
+        ]
+        steps = [*state["steps"], "report"]
+        used = used_tokens(state["usage"])
+        document = {
+            "incident_id": _incident(state)["incident_id"],
+            "outcome": "partial" if any(a["status"] == "failed" for a in actions) else "completed",
+            "diagnosis_source": state["diagnosis_source"],
+            "plan_source": state["plan_source"],
+            "input_flags": state["input_flags"],
+            "steps": steps,
+            "llm_calls": state["llm_calls"],
+            "tool_calls": [
+                {"tool": r["tool"], "origin": r["origin"], "ok": r["ok"]}
+                for r in state["tool_results"]
+            ],
+            "policy_drops": state["policy_drops"],
+            "actions": actions,
+            "budget": {
+                "limit_tokens": state["budget_limit"],
+                "used_tokens": min(used, 10_000_000),
+                "remaining_tokens": remaining_tokens(state),
+            },
+            "usage": state["usage"],
+        }
+        validate("incident-report.v1", document)
+        return {"report": document, "steps": ["report"]}
+
+    graph = StateGraph(IncidentState)
+    graph.add_node("gather_context", gather_context)
+    graph.add_node("diagnose", diagnose)
+    graph.add_node("plan_actions", plan_actions)
+    graph.add_node("delegate_drafts", delegate_drafts)
+    graph.add_node("report", report)
+    graph.add_edge(START, "gather_context")
+    graph.add_edge("gather_context", "diagnose")
+    graph.add_edge("diagnose", "plan_actions")
+    graph.add_conditional_edges("plan_actions", route_after_plan, ["delegate_drafts", "report"])
+    graph.add_edge("delegate_drafts", "report")
+    graph.add_edge("report", END)
+    return graph.compile()
+
+
+def _result(
+    tool: str, origin: str, args: Mapping[str, Any], outcome: ToolOutcome
+) -> dict[str, Any]:
+    return {
+        "tool": tool,
+        "origin": origin,
+        "args": dict(args),
+        "ok": outcome.ok,
+        "data": outcome.data,
+    }
+
+
+async def _agentic_calls(
+    llm: _Llm,
+    session: McpSession,
+    incident: Mapping[str, Any],
+    known: Sequence[Mapping[str, Any]],
+    offered: Sequence[Any],
+) -> list[dict[str, Any]]:
+    """Let the LLM ask for at most ``MAX_EXTRA_TOOL_CALLS`` more read-only calls."""
+    names = {spec.name for spec in offered}
+    tools = [spec.as_openai_tool() for spec in offered]
+    messages: list[BaseMessage] = [
+        SystemMessage(prompts.GATHER, id="sys-gather"),
+        HumanMessage(
+            f"{_incident_block(incident)}\nKnown context:\n{_evidence_block(known)}",
+            id="ctx-gather",
+        ),
+    ]
+    results: list[dict[str, Any]] = []
+    while len(results) < MAX_EXTRA_TOOL_CALLS:
+        answer = await llm.ask(messages, tools)
+        if answer is None or not answer.tool_calls:
+            break
+        messages.append(answer)
+        for call in answer.tool_calls:
+            call_id = call["id"] or f"call-{len(results)}"
+            if len(results) >= MAX_EXTRA_TOOL_CALLS:
+                content = "Tool budget exhausted: no more calls."
+            elif call["name"] not in names:
+                content = "Unknown tool: only the offered read-only tools exist."
+            else:
+                outcome = await session.call(call["name"], call["args"])
+                results.append(_result(call["name"], "llm", call["args"], outcome))
+                content = wrap_untrusted(compact(outcome.data), f"mesh-tools.{call['name']}")
+            messages.append(ToolMessage(content, tool_call_id=call_id, id=f"tool-{call_id}"))
+    return results
+
+
+def _fallback_diagnosis(
+    incident: Mapping[str, Any], results: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Low-confidence diagnosis from the feed's own enums and the deterministic tool answers."""
+    statuses = [
+        line
+        for r in results
+        if r["tool"] == "get_line_status" and r["ok"]
+        for line in r["data"].get("lines", [])
+        if line.get("known")
+    ]
+    worst = max(
+        (line["status"] for line in statuses),
+        key=lambda status: ("normal", "degraded", "disrupted").index(status),
+        default="degraded",
+    )
+    delay = max((round(line["avg_delay_minutes"]) for line in statuses), default=0)
+    evidence = [
+        {
+            "tool": r["tool"],
+            "ref": f"{r['tool']}#{index}",
+            "summary": f"{r['tool']} {'answered' if r['ok'] else 'failed'} ({r['origin']})",
+        }
+        for index, r in enumerate(results[:20])
+    ] or [{"tool": "get_line_status", "ref": "unavailable", "summary": "no tool answered"}]
+    lines = ", ".join(incident["lines"])[:200]
+    diagnosis = {
+        "incident_id": incident["incident_id"],
+        "summary": (
+            f"Deterministic fallback for {lines}: the source reports {incident['cause']} / "
+            f"{incident['effect']}; the LLM diagnosis was unavailable or invalid."
+        ),
+        "probable_cause": incident["cause"],
+        "cause_detail": "Cause as reported by the source feed; not analysed by the LLM.",
+        "confidence": FALLBACK_CONFIDENCE,
+        "affected_lines": list(incident["lines"]),
+        "impact": {
+            "estimated_delay_minutes": min(delay, 600),
+            "service_level": _SERVICE_LEVEL[worst],
+        },
+        "evidence": evidence,
+    }
+    validate("diagnosis.v1", diagnosis)
+    return diagnosis
+
+
+def _fallback_plan(incident: Mapping[str, Any], policy: PolicyEngine) -> dict[str, Any]:
+    """Inform passengers and nothing else: the one action that is always proportionate."""
+    actions = []
+    if policy.is_requestable("draft_notice") and policy.max_actions > 0:
+        actions.append(
+            {
+                "action_id": _slug(incident["incident_id"], "notice"),
+                "skill": "draft_notice",
+                "params": {},
+                "rationale": "Deterministic fallback: inform passengers; a human reviews drafts.",
+            }
+        )
+    plan = {"incident_id": incident["incident_id"], "actions": actions}
+    validate("action-plan.v1", plan)
+    return plan
+
+
+def _channels(params: Mapping[str, Any], allowed: Sequence[str]) -> list[str]:
+    wanted = params.get("channels")
+    if isinstance(wanted, list) and wanted and all(channel in allowed for channel in wanted):
+        return list(dict.fromkeys(wanted))
+    return list(allowed)
+
+
+def _action(
+    action: Mapping[str, Any], agent: str, status: str, languages: list[str]
+) -> dict[str, Any]:
+    return {
+        "action_id": action["action_id"],
+        "skill": action["skill"],
+        "agent": agent,
+        "status": status,
+        "languages": languages,
+        "notice_ids": [],
+    }
+
+
+def _check_drafts(
+    drafts: Sequence[Mapping[str, Any]], incident_id: str, action_id: str, languages: list[str]
+) -> None:
+    """Schema-valid is not enough: the drafts must answer THIS action, once per policy language."""
+    if sorted(d["language"] for d in drafts) != sorted(languages):
+        raise InvalidAgentOutput("drafts do not cover exactly the policy languages")
+    if any(d["incident_id"] != incident_id or d["action_id"] != action_id for d in drafts):
+        raise InvalidAgentOutput("drafts answer another incident or action")

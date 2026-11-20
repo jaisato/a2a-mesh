@@ -73,6 +73,7 @@ def test_filter_drops_disallowed_duplicated_and_excess_actions(engine: PolicyEng
         _action("propose_ticket", 5),
         _action("x" * 80, 6),
         _action(42, 7),
+        _action("Draft_Notice", 8),
     ]
     kept, drops = engine.filter_actions(actions)
     assert [action["action_id"] for action in kept] == ["act-1", "act-4"]
@@ -81,6 +82,7 @@ def test_filter_drops_disallowed_duplicated_and_excess_actions(engine: PolicyEng
         Drop("draft_notice", "skill_limit"),
         Drop("unknown", "malformed"),
         Drop("propose_ticket", "skill_limit"),
+        Drop("unknown", "skill_not_allowed"),
         Drop("unknown", "skill_not_allowed"),
         Drop("unknown", "skill_not_allowed"),
     ]

@@ -38,7 +38,7 @@ class FakeComms:
     """Records what it received; ``mode`` picks the behaviour of the next calls."""
 
     key: TestKey = field(default_factory=TestKey)
-    mode: str = "ok"  # ok | fail | invalid | no-artifacts | bad-usage | non-data
+    mode: str = "ok"  # ok fail invalid no-artifacts bad-usage non-data one-language other-action
     requests: list[dict[str, Any]] = field(default_factory=list)
     headers: list[dict[str, str]] = field(default_factory=list)
     skills: list[str] = field(default_factory=lambda: ["draft_notice", "publish_notice"])
@@ -68,12 +68,14 @@ class FakeComms:
 def _drafts(request: dict[str, Any], mode: str) -> list[dict[str, Any]]:
     incident = request["incident"]
     drafts = []
-    for language in request["languages"]:
+    languages = request["languages"][:1] if mode == "one-language" else request["languages"]
+    action_id = "act-someone-else" if mode == "other-action" else request["action_id"]
+    for language in languages:
         drafts.append(
             {
                 "notice_id": f"ntc-{request['action_id'].removeprefix('act-')}-{language}",
                 "incident_id": incident["incident_id"],
-                "action_id": request["action_id"],
+                "action_id": action_id,
                 "language": language,
                 "title": TITLES[language] if mode != "invalid" else "",
                 "body": f"{TITLES[language]}: {', '.join(incident['lines'])}.",

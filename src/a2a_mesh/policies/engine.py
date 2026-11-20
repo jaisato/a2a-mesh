@@ -8,6 +8,7 @@ a schema cannot say: a skill with side effects is never requestable.
 """
 
 import os
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ POLICY_FILE_ENV: Final = "MESH_POLICY_FILE"
 TASK_TOKEN_BUDGET_ENV: Final = "MESH_TASK_TOKEN_BUDGET"  # noqa: S105 - a variable name
 LANGUAGE_ORDER: Final = ("ca", "es", "en")
 _MAX_TOKENS: Final = 10_000_000  # usage.v1 tokens bound
+_SKILL_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 _SKILL = {
     "type": "object",
@@ -127,8 +129,8 @@ class _Skill:
 
 
 def _printable_skill(value: object) -> str:
-    # The value comes from LLM output: keep it only when it is a short identifier.
-    if isinstance(value, str) and value.isascii() and value.isidentifier() and len(value) <= 64:
+    # The value comes from LLM output: keep it only when it is a short lowercase identifier.
+    if isinstance(value, str) and _SKILL_NAME.fullmatch(value):
         return value
     return "unknown"
 
