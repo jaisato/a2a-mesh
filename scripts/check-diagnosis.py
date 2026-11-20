@@ -6,11 +6,11 @@ project environment:
     uv run --frozen python scripts/check-diagnosis.py
 
 1. Verifies the served Agent Card with a2a-sdk against the local key from `make keys` (``kid`` =
-   RFC 7638 thumbprint) and checks that a request without ``A2A-Version: 1.0`` is refused.
+   RFC 7638 thumbprint) and checks that a request without ``A2A-Version`` gets -32009.
 2. Sends each ``evals/scenarios/*.json`` incident as ``diagnose-incident-input.v1`` over A2A
    JSON-RPC and expects a completed task whose artifacts all validate against their
    ``mesh.contract``, a plan within the scenario's skills, notice drafts written by the real Java
-   comms-agent in exactly the policy languages, a completed report and a valid ``mesh.usage``.
+   comms-agent in exactly the policy languages, a completed report and a ``mesh.usage``.
 """
 
 import argparse
@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 from a2a.client.card_resolver import parse_agent_card
+from a2a.utils.errors import JSON_RPC_ERROR_CODE_MAP, VersionNotSupportedError
 from jwt import PyJWK
 
 from a2a_mesh.contracts import validate
@@ -31,6 +32,7 @@ from a2a_mesh.security import card_verifier, load_private_key, public_jwk
 ROOT = Path(__file__).resolve().parent.parent
 SCENARIOS = ROOT / "evals" / "scenarios"
 VERSION = {"A2A-Version": "1.0"}
+VERSION_NOT_SUPPORTED = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]  # -32009
 
 
 def _send(incident: dict[str, Any]) -> dict[str, Any]:
@@ -60,8 +62,11 @@ def _verify_card(http: httpx.Client, key_path: Path) -> None:
         raise SystemExit(f"the served JWKS does not hold the local key {pinned}")
     card_verifier(keys)(card)
     refused = http.post("/", json=_send(_scenarios()[0]["incident"]), headers={"A2A-Version": ""})
-    if "error" not in refused.json():
-        raise SystemExit("a request without A2A-Version: 1.0 was not refused")
+    error = refused.json().get("error") or {}
+    if error.get("code") != VERSION_NOT_SUPPORTED:
+        raise SystemExit(
+            f"a request without A2A-Version was not refused with {VERSION_NOT_SUPPORTED}"
+        )
     print(f"diagnosis-agent card verifies with a2a-sdk (kid {pinned}); no-version request refused")
 
 
@@ -97,10 +102,9 @@ def _check(http: httpx.Client, scenario: dict[str, Any]) -> str:
             f"{scenario['id']}: report outcome {report['outcome']}: {report['actions']}"
         )
     usage = task.get("metadata", {}).get("mesh.usage")
-    if usage is not None:
-        validate(
-            "usage.v1", {**usage, **{k: int(usage[k]) for k in ("input_tokens", "output_tokens")}}
-        )
+    if usage is None:
+        raise SystemExit(f"{scenario['id']}: the task carries no mesh.usage")
+    validate("usage.v1", {**usage, **{k: int(usage[k]) for k in ("input_tokens", "output_tokens")}})
     tools = [call["tool"] for call in report["tool_calls"]]
     return (
         f"{scenario['id']}: {by_contract['diagnosis.v1'][0]['probable_cause']} "
