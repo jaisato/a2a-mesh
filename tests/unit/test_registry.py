@@ -179,6 +179,7 @@ async def test_unknown_skill_has_no_agent(key: TestKey) -> None:
         (lambda: httpx.Response(200, content=b"{not json"), "JWKS is not strict JSON"),
         (lambda: httpx.Response(200, content=b'{"keys": {}}'), "JWKS has no keys"),
         (lambda: httpx.Response(200, content=b"[]"), "JWKS has no keys"),
+        (lambda: httpx.Response(200, content=b" " * (64 * 1024 + 1)), "larger than 65536 B"),
     ],
 )
 async def test_bad_jwks_responses_fail_closed(

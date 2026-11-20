@@ -33,6 +33,7 @@ from a2a_mesh.security import ALGORITHM, card_verifier, jwk_thumbprint
 
 __all__ = [
     "CARD_PATH",
+    "MAX_BODY_BYTES",
     "REGISTRY_FILE_ENV",
     "TRUST_FILE_ENV",
     "AgentConfig",
@@ -47,6 +48,7 @@ __all__ = [
 ]
 
 CARD_PATH: Final = "/.well-known/agent-card.json"
+MAX_BODY_BYTES: Final = 64 * 1024  # cards and JWKS are a few KiB; read no more than this
 REGISTRY_FILE_ENV: Final = "MESH_REGISTRY_FILE"
 TRUST_FILE_ENV: Final = "MESH_TRUST_FILE"
 _KID_PATTERN: Final = "^[A-Za-z0-9_-]{43}$"  # base64url SHA-256, as RFC 7638 thumbprints are
@@ -226,14 +228,21 @@ class AgentRegistry:
         return endpoint
 
     async def _get_json(self, agent: str, url: str, what: str) -> object:
+        body = bytearray()
         try:
-            response = await self._http.get(url, timeout=self._timeout)
+            async with self._http.stream("GET", url, timeout=self._timeout) as response:
+                if response.status_code != httpx.codes.OK:
+                    raise UntrustedAgentError(agent, f"{what} returned HTTP {response.status_code}")
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BODY_BYTES:
+                        raise UntrustedAgentError(
+                            agent, f"{what} is larger than {MAX_BODY_BYTES} B"
+                        )
         except httpx.HTTPError as error:
             raise UntrustedAgentError(agent, f"{what} unreachable") from error
-        if response.status_code != httpx.codes.OK:
-            raise UntrustedAgentError(agent, f"{what} returned HTTP {response.status_code}")
         try:
-            return loads_exact(response.content)
+            return loads_exact(bytes(body))
         except CanonicalizationError as error:
             raise UntrustedAgentError(agent, f"{what} is not strict JSON") from error
 
