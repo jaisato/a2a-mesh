@@ -1,11 +1,11 @@
 # Every target works from a fresh clone. Python runs through uv against the frozen lockfile;
 # Java and Go run in digest-pinned containers (scripts/test-java.sh, scripts/test-go.sh), so the
-# host needs only uv, Docker and python3.
+# host needs only uv, Docker, git and python3.
 UV := uv run --frozen
 AUDIT_DIR := .local/audit
 
 .PHONY: bootstrap sync lint lint-python lint-java lint-go test test-python test-java test-go \
-	audit audit-python audit-go ci
+	audit audit-python audit-go repo-checks ci
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -51,5 +51,10 @@ audit-python: sync
 audit-go:
 	scripts/test-go.sh audit
 
+# Secrets over the whole git history (pinned gitleaks container) and the repository hygiene hooks.
+repo-checks: sync
+	scripts/scan-secrets.sh
+	$(UV) pre-commit run --all-files --show-diff-on-failure
+
 # Exactly what GitHub CI runs (PR 2).
-ci: lint test
+ci: lint test repo-checks
