@@ -101,7 +101,7 @@ def test_scripts_load_by_incident_and_reject_malformed(tmp_path: Path) -> None:
 
 def test_settings_for_the_fake_provider(tmp_path: Path) -> None:
     settings = LlmSettings.from_env(
-        {"MESH_LLM_PROVIDER": "fake", "MESH_LLM_FAKE_SCRIPTS": str(tmp_path)}
+        {"MESH_ENV": "test", "MESH_LLM_PROVIDER": "fake", "MESH_LLM_FAKE_SCRIPTS": str(tmp_path)}
     )
     assert (settings.provider, settings.model, settings.fake_scripts_dir) == (
         "fake",
@@ -109,7 +109,7 @@ def test_settings_for_the_fake_provider(tmp_path: Path) -> None:
         tmp_path,
     )
     assert isinstance(build_chat_model(settings), ScriptedChatModel)
-    default = LlmSettings.from_env({"MESH_LLM_PROVIDER": "fake"})
+    default = LlmSettings.from_env({"MESH_ENV": "local", "MESH_LLM_PROVIDER": "fake"})
     assert default.fake_scripts_dir is not None
     assert default.fake_scripts_dir.name == "scripts"
 
@@ -142,9 +142,9 @@ def test_settings_for_an_openai_compatible_gateway() -> None:
     [
         {"MESH_LLM_PROVIDER": "ollama"},
         {"MESH_LLM_PROVIDER": "openai", "MESH_LLM_MODEL": "fast"},
-        {"MESH_LLM_PROVIDER": "fake", "MESH_LLM_TIMEOUT_SECONDS": "abc"},
-        {"MESH_LLM_PROVIDER": "fake", "MESH_LLM_MAX_TOKENS": "0"},
-        {"MESH_LLM_PROVIDER": "fake", "MESH_LLM_PRICE_INPUT_PER_MTOK": "nan"},
+        {"MESH_ENV": "test", "MESH_LLM_PROVIDER": "fake", "MESH_LLM_TIMEOUT_SECONDS": "abc"},
+        {"MESH_ENV": "test", "MESH_LLM_PROVIDER": "fake", "MESH_LLM_MAX_TOKENS": "0"},
+        {"MESH_ENV": "test", "MESH_LLM_PROVIDER": "fake", "MESH_LLM_PRICE_INPUT_PER_MTOK": "nan"},
     ],
 )
 def test_bad_settings_fail_closed(env: dict[str, str]) -> None:
@@ -153,8 +153,16 @@ def test_bad_settings_fail_closed(env: dict[str, str]) -> None:
 
 
 def test_settings_read_the_process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MESH_ENV", "test")
     monkeypatch.setenv("MESH_LLM_PROVIDER", "fake")
     assert LlmSettings.from_env().provider == "fake"
+
+
+@pytest.mark.parametrize("mesh_env", [None, "", "production", "staging"])
+def test_the_fake_llm_is_refused_outside_local_and_test(mesh_env: str | None) -> None:
+    env = {"MESH_LLM_PROVIDER": "fake"} | ({"MESH_ENV": mesh_env} if mesh_env is not None else {})
+    with pytest.raises(LlmConfigError, match="allowed only in local or test"):
+        LlmSettings.from_env(env)
 
 
 @pytest.mark.parametrize("variable", ["LANGSMITH_TRACING", "LANGCHAIN_TRACING_V2"])

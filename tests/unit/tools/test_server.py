@@ -9,7 +9,8 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server import MCPServer
 
 from a2a_mesh.adapters.mcp_client import McpToolbox, ToolSpec, compact
-from a2a_mesh.tools.server import TOOL_NAMES, build_app, build_server
+from a2a_mesh.security import ProductionGuardError
+from a2a_mesh.tools.server import TOOL_NAMES, app_from_env, build_app, build_server
 from a2a_mesh.tools.world import RecordedWorld
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -122,3 +123,22 @@ async def test_streamable_http_app_is_stateless_json() -> None:
             "/mcp", json={}, headers={"Host": "evil.example", "Content-Type": "application/json"}
         )
         assert refused.status_code in {400, 403, 421}
+
+
+def test_production_refuses_the_synthetic_recorded_world() -> None:
+    with pytest.raises(ProductionGuardError, match="recorded"):
+        app_from_env({})
+    with pytest.raises(ProductionGuardError):
+        app_from_env({"MESH_ENV": "production"})
+
+
+@pytest.mark.anyio
+async def test_local_app_from_env_serves_with_the_configured_hosts() -> None:
+    app = app_from_env({"MESH_ENV": "local", "MESH_TOOLS_ALLOWED_HOSTS": "tools.test:*, "})
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app), base_url="http://tools.test:8080"
+        ) as http,
+    ):
+        assert (await http.get("/healthz")).json() == {"status": "ok"}

@@ -30,6 +30,8 @@ from langchain_core.runnables import Runnable
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
+from a2a_mesh.security import ProductionGuardError, require_test_env
+
 __all__ = [
     "FAKE_MODEL",
     "LlmConfigError",
@@ -133,6 +135,10 @@ class LlmSettings:
         if not all(math.isfinite(p) and 0 <= p <= 1000 for p in (price_in, price_out)):
             raise LlmConfigError("MESH_LLM_PRICE_* must be between 0 and 1000 USD per Mtok")
         if provider == "fake":
+            try:
+                require_test_env("MESH_LLM_PROVIDER=fake", values)
+            except ProductionGuardError as error:
+                raise LlmConfigError(str(error)) from error
             scripts = values.get("MESH_LLM_FAKE_SCRIPTS")
             return cls(
                 "fake",

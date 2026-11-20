@@ -213,6 +213,7 @@ async def test_runtime_wires_everything_from_the_environment(
     trust.write_text(json.dumps({"comms-agent": []}), encoding="utf-8")
     monkeypatch.setenv("MESH_TRUST_FILE", str(trust))
     monkeypatch.setenv("MESH_LLM_PROVIDER", "fake")
+    monkeypatch.setenv("MESH_ENV", "test")
     app = build_runtime(ServerSettings(BASE, key_path, "http://mesh-tools:8080/mcp", 8080))
     async with _client(app) as http:
         card = (await http.get("/.well-known/agent-card.json")).json()
@@ -220,3 +221,14 @@ async def test_runtime_wires_everything_from_the_environment(
     assert card["name"] == "diagnosis-agent"
     assert card["signatures"]
     assert jwks["keys"][0]["kid"]
+
+
+def test_production_refuses_the_fake_llm_at_startup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key_path = tmp_path / "diagnosis-agent.pem"
+    key_path.write_bytes(generate_private_key_pem())
+    monkeypatch.delenv("MESH_ENV", raising=False)
+    monkeypatch.setenv("MESH_LLM_PROVIDER", "fake")
+    with pytest.raises(ValueError, match="MESH_LLM_PROVIDER=fake is refused when MESH_ENV is production"):
+        build_runtime(ServerSettings(BASE, key_path, "http://mesh-tools:8080/mcp", 8080))

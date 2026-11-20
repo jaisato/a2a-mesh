@@ -7,6 +7,7 @@ advertised JSON Schema) and returns bounded JSON from a ``WorldProvider``.
 """
 
 import os
+from collections.abc import Mapping
 from typing import Annotated, Any, Final
 
 import uvicorn
@@ -20,9 +21,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from a2a_mesh import __version__
+from a2a_mesh.security import require_test_env
 from a2a_mesh.tools.world import RecordedWorld, WorldProvider
 
-__all__ = ["TOOL_NAMES", "build_app", "build_server", "main"]
+__all__ = ["TOOL_NAMES", "app_from_env", "build_app", "build_server", "main"]
 
 TOOL_NAMES: Final = (
     "get_line_status",
@@ -103,7 +105,14 @@ def build_app(world: WorldProvider, allowed_hosts: list[str]) -> Starlette:
     return app
 
 
+def app_from_env(env: Mapping[str, str] | None = None) -> Starlette:
+    """The process app. The recorded world is synthetic test data: production refuses it until
+    PR 11 brings a live provider."""
+    values = os.environ if env is None else env
+    require_test_env("the recorded (synthetic) world", values)
+    hosts = values.get("MESH_TOOLS_ALLOWED_HOSTS", "mesh-tools:*,127.0.0.1:*,localhost:*")
+    return build_app(RecordedWorld(), [host.strip() for host in hosts.split(",") if host.strip()])
+
+
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
-    hosts = os.environ.get("MESH_TOOLS_ALLOWED_HOSTS", "mesh-tools:*,127.0.0.1:*,localhost:*")
-    app = build_app(RecordedWorld(), [host.strip() for host in hosts.split(",") if host.strip()])
-    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))  # noqa: S104
+    uvicorn.run(app_from_env(), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))  # noqa: S104
