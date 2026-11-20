@@ -4,9 +4,20 @@
 UV := uv run --frozen
 AUDIT_DIR := .local/audit
 GO_CONTRACTS := services/ops-agent/internal/contracts/schemas
+# Compose reads image references from docker/versions.env and optional overrides from .env.local;
+# the local file runs services as you so they can read the 0600 keys of `make keys`.
+COMPOSE := docker compose --env-file docker/versions.env $(if $(wildcard .env.local),--env-file .env.local) \
+	-f compose.yaml -f compose.local.yaml
+export MESH_UID := $(shell id -u)
+export MESH_GID := $(shell id -g)
+# One ES256 card signing key per agent (PR 5 and PR 8 add theirs).
+AGENT_KEYS := .local/keys/comms-agent.pem
+# The A2A Python SDK for the host-side checks (the diagnosis agent's own dependency from PR 5 on).
+A2A_SDK := --with 'a2a-sdk[signing]==1.3.0' --with cryptography==50.0.2
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
-	test-go contracts contracts-sync audit audit-python audit-go repo-checks ci
+	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
+	down check conformance
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -70,11 +81,38 @@ audit-go:
 	scripts/test-go.sh audit
 
 # Secrets over the full history of HEAD (pinned gitleaks container), workflow lint (pinned
-# actionlint container) and the repository hygiene hooks.
-repo-checks: sync
+# actionlint container), the Compose model and the repository hygiene hooks.
+repo-checks: sync lint-compose
 	scripts/scan-secrets.sh
 	scripts/lint-workflows.sh
 	$(UV) pre-commit run --all-files --show-diff-on-failure
+
+# Validates the Compose files without secrets or keys: .env.example stands in for .env.local.
+lint-compose:
+	docker compose --env-file docker/versions.env --env-file .env.example \
+		-f compose.yaml -f compose.local.yaml config --quiet
+
+# Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten.
+keys: $(AGENT_KEYS)
+
+.local/keys/%.pem:
+	@mkdir -p -m 700 .local/keys
+	@umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $@
+	@chmod 600 $@ && echo "created $@ (0600)"
+
+up: keys
+	$(COMPOSE) up --build --detach --wait --wait-timeout 300
+
+down:
+	$(COMPOSE) down --remove-orphans
+
+# Against `make up`: signed card verified with the Python SDK, one draft_notice round trip.
+check:
+	$(UV) $(A2A_SDK) python scripts/check-comms.py
+
+# The A2A TCK at the MUST level against `make up` (not part of `make ci`).
+conformance:
+	scripts/conformance.sh
 
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.

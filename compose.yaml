@@ -1,0 +1,50 @@
+# The mesh stack, one file for local and production (docs/plan.md); compose.local.yaml adds the
+# loopback ports. Image references come from docker/versions.env, so always go through make:
+#   docker compose --env-file docker/versions.env [--env-file .env.local] \
+#     -f compose.yaml -f compose.local.yaml ...
+# The services reach each other on the default network by service name (http://comms-agent:8080).
+name: a2a-mesh
+
+# Hardening every service gets: merge it with `<<: *hardened`.
+x-hardened: &hardened
+  read_only: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  restart: unless-stopped
+
+services:
+  comms-agent:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: services/comms-agent/Dockerfile
+      args:
+        MAVEN_IMAGE: ${MAVEN_IMAGE:?pass --env-file docker/versions.env (use make)}
+        JRE_IMAGE: ${JRE_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/comms-agent:local
+    mem_limit: 512m
+    environment:
+      MESH_AGENT_PUBLIC_URL: http://comms-agent:8080
+      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/comms_agent_signing_key
+      # The deterministic fake keeps the stack offline and free; set the four MESH_LLM_* values in
+      # .env.local to use inferagate or Gemini's OpenAI-compatible endpoint.
+      MESH_LLM_PROVIDER: ${MESH_LLM_PROVIDER:-fake}
+      MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:-}
+      MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:-}
+      MESH_LLM_MODEL: ${MESH_LLM_MODEL:-fake-llm}
+    secrets:
+      - comms_agent_signing_key
+    healthcheck:
+      test: ["CMD", "java", "-Xmx16m", "-Xss256k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+             "-cp", "/app/app.jar", "com.jasato.mesh.comms.HealthCheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+secrets:
+  # Created by `make keys` (0600, never printed).
+  comms_agent_signing_key:
+    file: .local/keys/comms-agent.pem
