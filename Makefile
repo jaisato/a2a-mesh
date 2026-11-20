@@ -51,10 +51,13 @@ audit-python: sync
 audit-go:
 	scripts/test-go.sh audit
 
-# Secrets over the whole git history (pinned gitleaks container) and the repository hygiene hooks.
+# Secrets over the full history of HEAD (pinned gitleaks container), workflow lint (pinned
+# actionlint container) and the repository hygiene hooks.
 repo-checks: sync
 	scripts/scan-secrets.sh
+	scripts/lint-workflows.sh
 	$(UV) pre-commit run --all-files --show-diff-on-failure
 
-# Exactly what GitHub CI runs (PR 2).
+# What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
+# lockfile, a Go module or docker/versions.env changes.
 ci: lint test repo-checks
