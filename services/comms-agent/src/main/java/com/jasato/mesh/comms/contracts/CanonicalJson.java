@@ -107,13 +107,20 @@ public final class CanonicalJson {
   /** Lowercase hex SHA-256 of the RFC 8785 canonical UTF-8 form of {@code payload}. */
   public static String sha256Hex(JsonNode payload) {
     try {
-      requireExact(payload);
-      byte[] canonical = new JsonCanonicalizer(JSON.writeValueAsString(payload)).getEncodedUTF8();
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));
-    } catch (IOException e) {
-      throw new NonCanonicalJsonException("payload cannot be canonicalised", e);
+      return HexFormat.of()
+          .formatHex(MessageDigest.getInstance("SHA-256").digest(canonicalBytes(payload)));
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("the JVM must provide SHA-256", e);
+    }
+  }
+
+  /** The RFC 8785 canonical UTF-8 form of {@code payload}, with the same exactness checks. */
+  public static byte[] canonicalBytes(JsonNode payload) {
+    try {
+      requireExact(payload);
+      return new JsonCanonicalizer(JSON.writeValueAsString(payload)).getEncodedUTF8();
+    } catch (IOException e) {
+      throw new NonCanonicalJsonException("payload cannot be canonicalised", e);
     }
   }
 

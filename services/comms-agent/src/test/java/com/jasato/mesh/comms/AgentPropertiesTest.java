@@ -12,11 +12,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 class AgentPropertiesTest {
 
   private static final URI LOCAL = URI.create("http://localhost:18301");
+  private static final String KEY = ".local/keys/comms-agent.pem";
 
   @Test
   void keepsAValidIdentity() {
     var properties =
-        new AgentProperties("comms-agent", URI.create("https://mesh.example.org/comms"));
+        new AgentProperties(
+            "comms-agent", URI.create("https://mesh.example.org/comms"), "0.1.0", KEY);
 
     assertThat(properties.name()).isEqualTo("comms-agent");
     assertThat(properties.publicUrl()).isEqualTo(URI.create("https://mesh.example.org/comms"));
@@ -25,7 +27,8 @@ class AgentPropertiesTest {
   @Test
   void dropsTrailingSlashesSoCardUrlsAreCanonical() {
     var properties =
-        new AgentProperties("comms-agent", URI.create("https://mesh.example.org/comms//"));
+        new AgentProperties(
+            "comms-agent", URI.create("https://mesh.example.org/comms//"), "0.1.0", KEY);
 
     assertThat(properties.publicUrl()).isEqualTo(URI.create("https://mesh.example.org/comms"));
   }
@@ -35,14 +38,14 @@ class AgentPropertiesTest {
   @ValueSource(strings = {"Comms", "1comms", "comms_agent", "c", "comms agent"})
   void rejectsNamesThatAreNotLowercaseSlugs(String name) {
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> new AgentProperties(name, LOCAL))
+        .isThrownBy(() -> new AgentProperties(name, LOCAL, "0.1.0", KEY))
         .withMessageContaining("mesh.agent.name");
   }
 
   @Test
   void rejectsAMissingUrl() {
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> new AgentProperties("comms-agent", null))
+        .isThrownBy(() -> new AgentProperties("comms-agent", null, "0.1.0", KEY))
         .withMessageContaining("mesh.agent.public-url");
   }
 
@@ -58,7 +61,26 @@ class AgentPropertiesTest {
       })
   void rejectsUrlsThatCannotBePublishedInAnAgentCard(String url) {
     assertThatIllegalArgumentException()
-        .isThrownBy(() -> new AgentProperties("comms-agent", URI.create(url)))
+        .isThrownBy(() -> new AgentProperties("comms-agent", URI.create(url), "0.1.0", KEY))
         .withMessageContaining("mesh.agent.public-url");
+  }
+
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(strings = {" "})
+  void rejectsAMissingVersion(String version) {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> new AgentProperties("comms-agent", LOCAL, version, KEY))
+        .withMessageContaining("mesh.agent.version");
+  }
+
+  @Test
+  void rejectsAMissingSigningKeyPath() {
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> new AgentProperties("comms-agent", LOCAL, "0.1.0", null))
+        .withMessageContaining("MESH_AGENT_SIGNING_KEY_PATH");
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> new AgentProperties("comms-agent", LOCAL, "0.1.0", " "))
+        .withMessageContaining("MESH_AGENT_SIGNING_KEY_PATH");
   }
 }

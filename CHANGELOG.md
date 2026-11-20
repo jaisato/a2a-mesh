@@ -7,14 +7,25 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- `comms-agent` (PR 4 del plan): servidor A2A v1.0 sobre spring-ai-a2a 0.4.0 (JSON-RPC, solo `A2A-Version: 1.0`, sin
+  cabecera responde `VersionNotSupportedError`) con la Agent Card firmada al arrancar (ES256 sobre JCS, `kid` RFC 7638,
+  JWKS pública) y vectores de interoperabilidad con `a2a-sdk` 1.3.0 en ambos sentidos más los cinco oficiales del SDK de
+  Python; ADR-0003.
+- Skill `draft_notice`: borradores `notice-draft.v1` en ca/es/en con Spring AI tras `MESH_LLM_BASE_URL`, texto de la
+  alerta como dato no confiable, post-validación (URL y markdown fuera, líneas, longitudes, heurística de inyección),
+  etiqueta del art. 50 puesta por código, plantilla determinista cuando el LLM falla, tarda, responde mal dos veces o no
+  hay presupuesto, y `mesh.usage` (`usage.v1`) por artefacto y por tarea; LLM doble determinista
+  (`MESH_LLM_PROVIDER=fake`).
+- Imagen de `comms` (multi-etapa, Temurin 25.0.4.1 JRE fijada por digest, uid 10001, raíz de solo lectura,
+  `HEALTHCHECK`), `.dockerignore` en lista blanca, `compose.yaml` y `compose.local.yaml` (127.0.0.1:18301), y `make keys`,
+  `up`, `down`, `check` y `conformance` (TCK 1.0.0.alpha3 fijado por commit); `make repo-checks` valida Compose con
+  `.env.example`.
 - `.github/workflows/ci.yml`: jobs `python`, `java` y `go` filtrados por ruta (`dorny/paths-filter`), `audit` cuando
   cambian dependencias, `repo-checks` siempre y `ci-ok` como único check obligatorio; acciones fijadas por SHA,
-  `permissions: {}`, concurrency con cancelación y `timeout-minutes`.
+  `permissions: {}`, concurrency que solo cancela ejecuciones de PR (las de `main` nunca) y `timeout-minutes`.
 - `.github/dependabot.yml`: actualizaciones mensuales agrupadas por ecosistema (uv, Maven, Go, GitHub Actions) con 14
   días de espera.
 - `scripts/lint-workflows.sh`: actionlint fijado por digest dentro de `make repo-checks`.
-
-
 - Paquete Python `a2a_mesh` (3.13, uv, hatchling) con los subpaquetes del plan y su responsabilidad documentada;
   ruff, `mypy --strict`, contratos de import-linter, pytest con cobertura de ramas ≥ 85 %, hypothesis y pip-audit.
 - `services/comms-agent`: proyecto Maven con Spring Boot 4.1.2 y Java 25 que solo expone la salud de actuator y valida
@@ -43,7 +54,8 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 - `make contracts` (las tres suites de fixtures), `make contracts-sync` y `lint-contracts` en `make lint`, que falla si la
   copia de Go diverge; ADR-0002 (JSON Schema como fuente única) y `contracts/README.md`.
 - `.gitleaks.toml`: las reglas por defecto más una única excepción, valores hexadecimales (SHA-256) dentro de
-  `contracts/fixtures/`, que `generic-api-key` confundía con claves por el campo `dedupe_key`.
+  `contracts/fixtures/`, que `generic-api-key` confundía con claves por el campo `dedupe_key`; la PR 4 del plan añade la
+  ruta exacta de la clave de test de los vectores de firma.
 
 ### Changed
 

@@ -1,0 +1,10 @@
+# Test overrides (classpath:/config/ wins over the main application.yaml, key by key).
+mesh:
+  env: test
+  agent:
+    public-url: http://localhost:18301
+    # The committed TEST-ONLY key of the signing interop vectors.
+    signing-key-path: ../../contracts/fixtures/agent-card-signing/test-key.pem
+  llm:
+    provider: fake
+    model: fake-llm
