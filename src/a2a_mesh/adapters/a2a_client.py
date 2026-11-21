@@ -36,6 +36,7 @@ from google.protobuf import json_format, struct_pb2
 
 from a2a_mesh.contracts import ContractError, validate
 from a2a_mesh.registry import AgentEndpoint
+from a2a_mesh.telemetry.spans import a2a_client, ainject_trace
 
 __all__ = [
     "SKILL_METADATA_KEY",
@@ -125,6 +126,7 @@ class A2AClient:
             headers={VERSION_HEADER: PROTOCOL_VERSION_1_0},
             transport=transport,
             timeout=timeout_seconds,
+            event_hooks={"request": [ainject_trace]},  # W3C traceparent on every call
         )
         self._timeout = timeout_seconds
         self._poll = poll_seconds
@@ -153,11 +155,11 @@ class A2AClient:
         task = None
         if task_id is not None:
             task = await self._guard(
-                endpoint, functools.partial(_known, transport, task_id), deadline
+                endpoint, functools.partial(_known, transport, task_id), deadline, "GetTask"
             )
         if task is None:
             response = await self._guard(
-                endpoint, lambda: transport.send_message(request), deadline
+                endpoint, lambda: transport.send_message(request), deadline, "SendMessage"
             )
             if not response.HasField("task"):
                 raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
@@ -169,7 +171,7 @@ class A2AClient:
                 raise AgentUnavailable(f"{endpoint.name} did not finish {skill} in time")
             await asyncio.sleep(self._poll)
             poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id))
-            task = await self._guard(endpoint, poll, deadline)
+            task = await self._guard(endpoint, poll, deadline, "GetTask")
         if task.status.state != TaskState.TASK_STATE_COMPLETED:
             raise AgentRejected(
                 f"{endpoint.name} ended {skill} as {TaskState.Name(task.status.state)}"
@@ -193,7 +195,9 @@ class A2AClient:
             endpoint, skill, payload, input_contract=input_contract, message_id=message_id
         )
         deadline = self._clock() + self._timeout
-        response = await self._guard(endpoint, lambda: transport.send_message(request), deadline)
+        response = await self._guard(
+            endpoint, lambda: transport.send_message(request), deadline, "SendMessage"
+        )
         if not response.HasField("task"):
             raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
         state = response.task.status.state
@@ -224,12 +228,30 @@ class A2AClient:
         return transport, request
 
     async def _guard[T](
-        self, endpoint: AgentEndpoint, call: Callable[[], Awaitable[T]], deadline: float
+        self,
+        endpoint: AgentEndpoint,
+        call: Callable[[], Awaitable[T]],
+        deadline: float,
+        method: str,
     ) -> T:
-        """One SDK call within what is left of the deadline, with every failure typed."""
+        """One SDK call (A2A ``method``) within what is left of the deadline, every failure typed
+        and the call an ``a2a.client`` span."""
         remaining = deadline - self._clock()
         if remaining <= 0:
             raise AgentUnavailable(f"{endpoint.name} did not answer in time")
+        with a2a_client(method, endpoint.name) as span:
+            result = await self._typed(endpoint, call, remaining)
+            task = result if isinstance(result, Task) else getattr(result, "task", None)
+            if isinstance(task, Task) and task.id:
+                span.set_attributes(
+                    {"a2a.task.id": task.id, "a2a.task.state": TaskState.Name(task.status.state)}
+                )
+            return result
+
+    @staticmethod
+    async def _typed[T](
+        endpoint: AgentEndpoint, call: Callable[[], Awaitable[T]], remaining: float
+    ) -> T:
         try:
             result: T = await asyncio.wait_for(call(), remaining)
         except json_format.Error as error:

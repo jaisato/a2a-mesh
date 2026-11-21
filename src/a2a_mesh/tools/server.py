@@ -43,6 +43,8 @@ from a2a_mesh.adapters.rodalies import (
     max_age_from_env,
 )
 from a2a_mesh.security import require_test_env
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.mcp import ToolSpans
 from a2a_mesh.tools.world import RecordedWorld, WorldProvider
 
 __all__ = [
@@ -124,6 +126,7 @@ def build_server(world: WorldProvider, p4: PreguntaDades | None = None) -> MCPSe
     server = MCPServer(
         "mesh-tools",
         version=__version__,
+        middleware=[ToolSpans()],
         instructions=(
             "Read-only Rodalies context for incident diagnosis: line status, hourly punctuality, "
             "weather along each line, active alerts and similar past tickets"
@@ -237,4 +240,5 @@ def app_from_env(env: Mapping[str, str] | None = None) -> Starlette:
 
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
+    configure("mesh-tools")
     uvicorn.run(app_from_env(), host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))  # noqa: S104

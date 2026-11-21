@@ -219,6 +219,12 @@
           }
         }
       }
+    },
+    "trace_id": {
+      "description": "W3C trace id (32 lowercase hex digits) of the incident run, to find its trace in Jaeger or Observatory; absent when the run was not traced. Optional, so reports written before it stay valid.",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[0-9a-f]{32}$"
     }
   },
   "$defs": {

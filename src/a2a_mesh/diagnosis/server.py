@@ -24,7 +24,6 @@ import uvicorn
 from a2a.helpers.proto_helpers import new_task
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import TaskStore, TaskUpdater
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Part, TaskState
@@ -54,6 +53,8 @@ from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.a2a import TracedRequestHandler
 
 __all__ = [
     "INPUT_CONTRACT",
@@ -190,7 +191,7 @@ async def _healthz(_request: Request) -> JSONResponse:
 def build_app(
     card: AgentCard, jwks: Mapping[str, Any], runner: IncidentStarter, store: TaskStore
 ) -> Starlette:
-    handler = DefaultRequestHandler(
+    handler = TracedRequestHandler(
         agent_executor=DiagnosisExecutor(runner), task_store=store, agent_card=card
     )
     document = dict(jwks)
@@ -252,4 +253,5 @@ async def _serve(settings: ServerSettings) -> None:  # pragma: no cover - exerci
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO)
+    configure("mesh-diagnosis-agent")
     asyncio.run(_serve(ServerSettings.from_env()))
