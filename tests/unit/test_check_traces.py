@@ -171,6 +171,7 @@ def test_observability_configs_and_dashboard_are_valid() -> None:
     for service in (
         "jaeger",
         "otel-collector",
+        "console",
         "comms-agent",
         "ops-agent",
         "mesh-tools",
@@ -178,6 +179,8 @@ def test_observability_configs_and_dashboard_are_valid() -> None:
         "diagnosis-worker",
     ):
         assert service in obs["services"]
+
+    assert _load_check_traces().SCENARIO_PATH.is_file()
 
     observatory = yaml.safe_load((ROOT / "compose.observatory.yaml").read_text(encoding="utf-8"))
     assert observatory["networks"]["observatory"]["external"] is True

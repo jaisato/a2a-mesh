@@ -31,7 +31,7 @@ import httpx
 from a2a_mesh.contracts import validate
 
 ROOT = Path(__file__).resolve().parent.parent
-SCENARIO_PATH = ROOT / "evals" / "scenarios" / "01-renfe-r1-infrastructure.json"
+SCENARIO_PATH = ROOT / "evals" / "scenarios" / "renfe-r1-infrastructure.json"
 VERSION = {"A2A-Version": "1.0"}
 TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 

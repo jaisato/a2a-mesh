@@ -63,7 +63,7 @@ IBAN y mensajes de excepción **nunca** salen en trazas ni métricas:
 | `mesh.side_effects` | Counter `{effect}` | `mesh.skill`, `mesh.result` | `diagnosis-worker`, `comms-agent`, `ops-agent` |
 | `gen_ai.client.token.usage` | Histogram `{token}` | `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.token.type`, `observatory.feature` | `diagnosis-worker`, `comms-agent` |
 | `mesh.llm.cost` | Counter `USD` | `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.response.model`, `observatory.feature` | `diagnosis-worker`, `comms-agent` |
-| `mesh.a2a.errors` | Counter `{error}` | `a2a.method.name`, `error.type` | `diagnosis-agent`, `diagnosis-worker`, `comms-agent`, `ops-agent` |
+| `mesh.a2a.errors` | Counter `{error}` | `a2a.method.name`, `error.type` | `console`, `diagnosis-agent`, `diagnosis-worker`, `comms-agent`, `ops-agent` |
 | `mesh.relay.refused` | Counter `{connection}` | `mesh.reason` (`peer_not_allowed`, `connection_cap`) | `siblings-relay` |
 
 ## Ejecución local con Jaeger v2

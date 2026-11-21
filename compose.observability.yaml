@@ -34,7 +34,7 @@ services:
     tmpfs:
       - /tmp:size=32m,mode=1777
     restart: unless-stopped
-    mem_limit: 192m
+    mem_limit: 384m  # 525 MB contrib binary thrashes cgroup v2 page cache below 384m
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
       - ./docker/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
@@ -48,9 +48,9 @@ services:
       # Distroless collector image ships no wget/curl to probe :13133; validate guards config on
       # startup and `make trace-check` verifies live OTLP :4318 ingestion end-to-end.
       test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otelcol-contrib/config.yaml"]
-      interval: 10s
-      timeout: 5s
-      start_period: 5s
+      interval: 15s
+      timeout: 15s
+      start_period: 10s
       retries: 3
 
   comms-agent:

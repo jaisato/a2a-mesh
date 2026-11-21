@@ -128,8 +128,8 @@ sequenceDiagram
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
 | `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |
-| `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` (solo `compose.observability.yaml`) | — (4317/4318/8889 internos) | 192 MiB |
-| `jaeger` | `jaegertracing/jaeger:2.23.0` (solo `compose.observability.yaml`) | 127.0.0.1:18091 (UI y API `/api/traces`) | 256 MiB |
+| `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` (solo `compose.observability.yaml`) | — (4317/4318/8889 internos) | 384 MiB / ~45 MiB |
+| `jaeger` | `jaegertracing/jaeger:2.23.0` (solo `compose.observability.yaml`) | 127.0.0.1:18091 (UI y API `/api/traces`) | 256 MiB / ~18 MiB |
 
 Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck. Postgres corre como su usuario
 (uid 999) sin pasar por root; Keycloak y Temporal, como el uid 1000 de sus imágenes; las imágenes Python, Java y Go, con
