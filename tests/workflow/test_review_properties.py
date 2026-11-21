@@ -1,13 +1,19 @@
 """Property tests of the review (PR 7): random submissions against the workflow on the test server.
 
-Each example runs one incident to its review and plays a random sequence of submissions, valid or
-not (tampered payload, another action's token, expired, wrong audience, a jti replayed for another
-action, edits signed over the edited or the original payload, redeliveries, stale reviews), then
-lets the rest be rejected or expire. The fake agents record every side-effect call, and whatever
-happened the invariants hold: every side-effect call carries a valid approval for exactly the
-payload delivered, each approved action runs once, and rejected or expired actions never run.
-``uv run --frozen pytest tests/workflow/test_review_properties.py --hypothesis-show-statistics``
-prints how often each move was accepted or refused.
+Each example runs one incident (two notices and a ticket proposal) to its review and plays a
+random sequence of submissions of one to three decisions each, mixing valid ones (approve, edit,
+reject) with invalid ones (a payload tampered after signing, another action's token, expired or
+about to expire, another audience, a jti replayed for another action, an edit signed over the
+original), plus stale reviews and exact redeliveries. A submission is taken or refused as a whole,
+so the test replays the validator's rules on a model to know which. Then the rest is decided with
+a random mix of approvals, edits and rejections, or left to expire. The fake agents record every
+side-effect call and, after every step, every call so far carries a valid approval for exactly the
+payload delivered; at the end each approved or edited action ran exactly once with its approved
+payload, and nothing rejected or expired ran.
+
+    uv run --frozen pytest tests/workflow/test_review_properties.py --hypothesis-show-statistics
+
+prints how often each kind of submission was taken or refused and how many side effects ran.
 """
 
 import asyncio
@@ -33,7 +39,6 @@ from tests.support.fake_ops import FakeOps
 from tests.support.graph import make_deps
 from tests.support.temporal import (
     APPROVER,
-    decide_all,
     env_now,
     fresh_incident,
     request_for,
@@ -42,28 +47,54 @@ from tests.support.temporal import (
     task_ref,
 )
 
-MOVES = (
-    "approve",
-    "reject",
-    "edit",
+VALID = ("approve", "edit", "reject")
+INVALID = (
     "edit_signed_as_proposed",
     "tampered",
     "other_action",
     "expired",
+    "expiring",
     "wrong_audience",
     "replayed_jti",
-    "redelivery",
-    "stale",
 )
+REFUSAL = {
+    "edit_signed_as_proposed": "approval_payload",
+    "tampered": "approval_payload",
+    "other_action": "approval_action",
+    "expired": "approval_expired",
+    "expiring": "approval_expiring",
+    "wrong_audience": "approval_audience",
+}
 PAYLOAD_KEYS = {"publish_notice": "notice", "open_ticket": "proposal"}
+ITEM = st.tuples(
+    # Valid decisions three times as often as invalid ones, so side effects do happen.
+    st.one_of(*[st.sampled_from(VALID)] * 3, st.sampled_from(INVALID)),
+    st.integers(min_value=0, max_value=2),
+)
+SUBMISSION = st.one_of(
+    *[st.lists(ITEM, min_size=1, max_size=3)] * 4,
+    st.sampled_from([["stale"], ["redelivery"]]),
+)
+
+
+@dataclass
+class Item:
+    """One decision of a submission and what the validator must make of it on its own."""
+
+    action_id: str
+    decision: str
+    payload: Any
+    token: str | None
+    jti: str | None
+    refusal: str | None
 
 
 @dataclass
 class Model:
-    """What the review must have accepted so far: action id -> (decision, payload, jti)."""
+    """What the review accepted: action id -> (decision, payload, jti, token)."""
 
     review: dict[str, Any]
-    decided: dict[str, tuple[str, Any, str | None]] = field(default_factory=dict)
+    decided: dict[str, tuple[str, Any, str | None, str | None]] = field(default_factory=dict)
     last_accepted: dict[str, Any] | None = None
 
 
@@ -73,62 +104,66 @@ def _edited(action: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _submission(model: Model, move: str, index: int, now: float) -> tuple[Any, str | None, Any]:
-    """(submission, the refusal code expected or None, what accepting it decides)."""
+def _item(model: Model, kind: str, index: int, now: float, earlier: list[Item]) -> Item:
     actions = model.review["actions"]
-    action = actions[index % len(actions)]
-    other = actions[(index + 1) % len(actions)]
-    rid = model.review["review_id"]
-    decided = action["action_id"] in model.decided
-    if move == "stale":
-        item: dict[str, Any] = {"review": {"action_id": action["action_id"], "decision": "reject"}}
-        return {"review_id": "rev-0000000000000000-1", "decisions": [item]}, "review_stale", None
-    if move == "redelivery":
-        if model.last_accepted is None:
-            return {"review_id": rid, "decisions": []}, "submission_malformed", None
-        return model.last_accepted, None, None
-    review_item: dict[str, Any] = {"action_id": action["action_id"], "decision": "approve"}
-    payload = action["payload"]
-    jti = str(uuid.uuid4())
-    claims: dict[str, Any] = {"jti": jti}
-    refusal: str | None = None
-    if move == "reject":
-        item = {"review": {**review_item, "decision": "reject"}}
-        # Rejecting again repeats the decision exactly (no token): a redelivery, not a change.
-        again = decided and model.decided[action["action_id"]][0] == "reject"
-        return (
-            {"review_id": rid, "decisions": [item]},
-            "action_decided" if decided and not again else None,
-            (
-                action["action_id"],
-                ("reject", payload, None),
-            ),
-        )
-    if move in {"edit", "edit_signed_as_proposed"}:
-        payload = _edited(action)
-        review_item |= {"decision": "edit", "edited_payload": payload}
-        signed = action["payload"] if move == "edit_signed_as_proposed" else payload
-        refusal = "approval_payload" if move == "edit_signed_as_proposed" else None
-    else:
-        signed = payload
-    if move == "tampered":
-        signed, refusal = {**payload, "title": "Cap incidència"}, "approval_payload"
-    elif move == "other_action":
-        claims["act"], refusal = {"action_id": other["action_id"]}, "approval_action"
-    elif move == "expired":
-        now, refusal = now - 3600, "approval_expired"
-    elif move == "wrong_audience":
-        claims["aud"], refusal = ["diagnosis-agent"], "approval_audience"
-    elif move == "replayed_jti":
-        replayable = [j for a, (_, _, j) in model.decided.items() if j and a != action["action_id"]]
-        if replayable:
-            claims["jti"], refusal = replayable[0], "approval_jti_reused"
-    token = APPROVER.approve(model.review, action, signed, now=now, **claims)
-    item = {"review": review_item, "approval": token}
-    if decided:
-        refusal = "action_decided"  # checked before the approval
-    decision = (action["action_id"], (review_item["decision"], payload, claims["jti"]))
-    return {"review_id": rid, "decisions": [item]}, refusal, decision
+    action, other = actions[index % len(actions)], actions[(index + 1) % len(actions)]
+    aid = action["action_id"]
+    if kind == "reject":
+        return Item(aid, "reject", action["payload"], None, None, None)
+    payload = _edited(action) if kind in {"edit", "edit_signed_as_proposed"} else action["payload"]
+    decision = "edit" if kind in {"edit", "edit_signed_as_proposed"} else "approve"
+    signed = action["payload"] if kind == "edit_signed_as_proposed" else payload
+    claims: dict[str, Any] = {"jti": str(uuid.uuid4())}
+    issued = now
+    if kind == "tampered":
+        signed = {**payload, "title": "Cap incidència"}
+    elif kind == "other_action":
+        claims["act"] = {"action_id": other["action_id"]}
+    elif kind == "expired":
+        issued = now - 3600
+    elif kind == "expiring":
+        issued = now - 500  # 100 s left: less than min_approval_seconds
+    elif kind == "wrong_audience":
+        claims["aud"] = ["diagnosis-agent"]
+    elif kind == "replayed_jti":
+        used = [j for a, (_, _, j, _) in model.decided.items() if j and a != aid]
+        used += [i.jti for i in earlier if i.jti and i.action_id != aid]
+        if used:
+            claims["jti"] = used[0]
+    token = APPROVER.approve(model.review, action, signed, now=issued, **claims)
+    return Item(aid, decision, payload, token, claims["jti"], REFUSAL.get(kind))
+
+
+def _payload_item(item: Item) -> dict[str, Any]:
+    review: dict[str, Any] = {"action_id": item.action_id, "decision": item.decision}
+    if item.decision == "edit":
+        review["edited_payload"] = item.payload
+    return {"review": review} if item.token is None else {"review": review, "approval": item.token}
+
+
+def _expect(model: Model, items: list[Item]) -> tuple[str | None, list[Item]]:
+    """The validator's verdict on a whole submission (check_submission's order of checks)."""
+    seen: set[str] = set()
+    jtis = {j: a for a, (_, _, j, _) in model.decided.items() if j}
+    taken: list[Item] = []
+    for item in items:
+        if item.action_id in seen:
+            return "action_duplicate", []
+        seen.add(item.action_id)
+        recorded = model.decided.get(item.action_id)
+        if recorded is not None:
+            same = recorded[0] == item.decision and recorded[3] == item.token
+            if same and (item.decision != "edit" or recorded[1] == item.payload):
+                continue  # a redelivery adds nothing
+            return "action_decided", []
+        if item.refusal is not None:
+            return item.refusal, []
+        if item.jti is not None:
+            if jtis.get(item.jti, item.action_id) != item.action_id:
+                return "approval_jti_reused", []
+            jtis[item.jti] = item.action_id
+        taken.append(item)
+    return None, taken
 
 
 def _check_call(call: dict[str, Any], skill: str, agent: str) -> None:
@@ -139,22 +174,71 @@ def _check_call(call: dict[str, Any], skill: str, agent: str) -> None:
     verify_approval(call["approval"], binding, keys=keys, audience=agent, now=issued + 5)
 
 
+def _calls(comms: FakeComms, ops: FakeOps) -> list[tuple[str, dict[str, Any]]]:
+    calls = [("publish_notice", c) for c in comms.publish_calls]
+    calls += [("open_ticket", c) for c in ops.open_calls]
+    for skill, call in calls:  # the invariant, after every step
+        _check_call(call, skill, "comms-agent" if skill == "publish_notice" else "ops-agent")
+    return calls
+
+
+async def _submit(
+    runner: TemporalRunner, wid: str, model: Model, shape: list[Any], now: float
+) -> None:
+    """Play one submission, check the verdict against the model and record what it took."""
+    actions = model.review["actions"]
+    taken: list[Item] = []
+    if shape == ["stale"]:
+        stale = _payload_item(_item(model, "reject", 0, now, []))
+        submission: dict[str, Any] = {"review_id": "rev-0-0", "decisions": [stale]}
+        refusal: str | None = "review_stale"
+    elif shape == ["redelivery"]:
+        if model.last_accepted is None:
+            return
+        submission, refusal = model.last_accepted, None
+    else:
+        items: list[Item] = []
+        for kind, index in shape:
+            items.append(_item(model, kind, index, now, items))
+        submission = {
+            "review_id": model.review["review_id"],
+            "decisions": [_payload_item(i) for i in items],
+        }
+        refusal, taken = _expect(model, items)
+    try:
+        await runner.review(wid, submission)
+        outcome = "accepted"
+    except ReviewRefused as refused:
+        outcome = refused.code
+    allowed = {refusal or "accepted"}
+    if len(model.decided) == len(actions):
+        # Everything decided: the run may have closed the review, or even finished.
+        allowed |= {"review_stale", "review_closed"}
+    event(f"{len(submission['decisions'])} decision(s): {outcome}")
+    assert outcome in allowed, (shape, outcome)
+    if outcome == "accepted":
+        for item in taken:
+            model.decided[item.action_id] = (item.decision, item.payload, item.jti, item.token)
+        model.last_accepted = submission
+
+
 @pytest.mark.anyio
 @settings(
-    max_examples=20,
+    max_examples=25,
     deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow],
 )
 @given(
-    moves=st.lists(
-        st.tuples(st.sampled_from(MOVES), st.integers(min_value=0, max_value=2)),
-        min_size=1,
-        max_size=8,
-    ),
-    expire=st.booleans(),
+    moves=st.lists(SUBMISSION, min_size=1, max_size=6),
+    finale=st.lists(st.sampled_from(VALID), min_size=3, max_size=3),
+    expire=st.integers(min_value=0, max_value=3).map(lambda n: n == 3),  # one in four expires
 )
 async def test_every_side_effect_carries_a_valid_approval_for_exactly_its_payload(
-    env: WorkflowEnvironment, store: TaskStateStore, moves: list[tuple[str, int]], expire: bool
+    env: WorkflowEnvironment,
+    store: TaskStateStore,
+    moves: list[list[Any]],
+    finale: list[str],
+    expire: bool,
 ) -> None:
     comms, ops = FakeComms(), FakeOps()
     queue, ref = f"properties-{uuid.uuid4().hex[:8]}", task_ref()
@@ -163,25 +247,11 @@ async def test_every_side_effect_carries_a_valid_approval_for_exactly_its_payloa
     async with running_worker(env.client, deps, store, task_queue=queue):
         wid = await runner.start(request_for(fresh_incident("renfe-r1-infrastructure")), ref)
         model = Model(await review_of(store, ref["task_id"]))
-        for move, index in moves:
-            submission, refusal, decision = _submission(model, move, index, await env_now(env))
-            try:
-                await runner.review(wid, submission)
-                outcome = "accepted"
-            except ReviewRefused as refused:
-                outcome = refused.code
-            event(f"{move}: {outcome}")
-            allowed = {refusal or "accepted"}
-            if len(model.decided) == len(model.review["actions"]):
-                # Everything decided: the run may have closed the review, or even finished.
-                allowed |= {"review_stale", "review_closed"}
-            assert outcome in allowed, move
-            if outcome != "accepted":
-                continue
-            if decision is not None:
-                model.decided[decision[0]] = decision[1]
-            model.last_accepted = submission
-        undecided = [a for a in model.review["actions"] if a["action_id"] not in model.decided]
+        actions = model.review["actions"]
+        for shape in moves:
+            await _submit(runner, wid, model, shape, await env_now(env))
+            _calls(comms, ops)
+        undecided = [i for i, a in enumerate(actions) if a["action_id"] not in model.decided]
         if undecided and expire:
             # Skip time only once the accepted side effects ran and the run waits for the rest:
             # skipping hours over an activity in flight times it out, which real time never does.
@@ -190,34 +260,29 @@ async def test_every_side_effect_carries_a_valid_approval_for_exactly_its_payloa
                     await asyncio.sleep(0.05)
             await env.sleep(timedelta(hours=4))
         elif undecided:
-            rest = {**model.review, "actions": undecided}
-            await runner.review(wid, decide_all(rest, now=await env_now(env)))
-            for action in undecided:
-                model.decided[action["action_id"]] = ("reject", action["payload"], None)
+            await _submit(
+                runner, wid, model, [(finale[i], i) for i in undecided], await env_now(env)
+            )
         await env.client.get_workflow_handle(wid).result()
-    calls = [("publish_notice", "comms-agent", c) for c in comms.publish_calls]
-    calls += [("open_ticket", "ops-agent", c) for c in ops.open_calls]
-    for skill, agent, call in calls:
-        _check_call(call, skill, agent)  # valid, and for exactly the payload delivered
-    ran = sorted(call["action_id"] for _, _, call in calls)
+    calls = _calls(comms, ops)
     approved = {
         action_id: payload
-        for action_id, (decision, payload, _) in model.decided.items()
+        for action_id, (decision, payload, _, _) in model.decided.items()
         if decision in {"approve", "edit"}
     }
-    assert ran == sorted(approved)  # each approved action once; nothing rejected or expired
-    for skill, _, call in calls:
-        assert call[PAYLOAD_KEYS[skill]] == approved[call["action_id"]]
+    assert sorted(call["action_id"] for _, call in calls) == sorted(approved)  # once each
+    for skill, call in calls:
+        assert call[PAYLOAD_KEYS[skill]] == approved[call["action_id"]]  # exactly as approved
     task = await store.get(ref["task_id"], ServerCallContext())
     assert task is not None
     report = next(
         from_struct(a.parts[0].data) for a in task.artifacts if a.name == "incident-report"
     )
     for entry in report["review"]["decisions"]:
-        decision = model.decided.get(entry["action_id"], ("none", None, None))[0]
+        decision = model.decided.get(entry["action_id"], ("none", None, None, None))[0]
         assert entry["decision"] == decision
         allowed = {"reject": {"rejected"}, "none": {"expired"}}.get(
             decision, {"published", "opened"}
         )
         assert entry["status"] in allowed
-    event(f"side effects: {len(calls)}; expired: {expire and bool(undecided)}")
+    event(f"side effects per example: {len(calls)}")
