@@ -128,8 +128,8 @@ CREATE TABLE IF NOT EXISTS used_jti (
   jti text PRIMARY KEY, notice_id text NOT NULL REFERENCES published_notices (notice_id),
   payload_sha256 text NOT NULL);
 CREATE TABLE IF NOT EXISTS drafted_messages (
-  message_id text NOT NULL, input_sha256 text NOT NULL, drafts_json text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (message_id, input_sha256));
+  message_id text NOT NULL, input_sha256 text NOT NULL, drafts_json jsonb NOT NULL,
+  created_at timestamptz NOT NULL, PRIMARY KEY (message_id, input_sha256));
 ```
 
 Cada publicación es una transacción READ COMMITTED con los dos `INSERT ... ON CONFLICT DO NOTHING`: una entrega
