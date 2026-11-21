@@ -10,6 +10,7 @@ payload delivered, each approved action runs once, and rejected or expired actio
 prints how often each move was accepted or refused.
 """
 
+import asyncio
 import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -93,9 +94,11 @@ def _submission(model: Model, move: str, index: int, now: float) -> tuple[Any, s
     refusal: str | None = None
     if move == "reject":
         item = {"review": {**review_item, "decision": "reject"}}
+        # Rejecting again repeats the decision exactly (no token): a redelivery, not a change.
+        again = decided and model.decided[action["action_id"]][0] == "reject"
         return (
             {"review_id": rid, "decisions": [item]},
-            "action_decided" if decided else None,
+            "action_decided" if decided and not again else None,
             (
                 action["action_id"],
                 ("reject", payload, None),
@@ -176,6 +179,11 @@ async def test_every_side_effect_carries_a_valid_approval_for_exactly_its_payloa
             model.last_accepted = submission
         undecided = [a for a in model.review["actions"] if a["action_id"] not in model.decided]
         if undecided and expire:
+            # Skip time only once the accepted side effects ran and the run waits for the rest:
+            # skipping hours over an activity in flight times it out, which real time never does.
+            async with asyncio.timeout(30):
+                while len((await review_of(store, ref["task_id"]))["actions"]) != len(undecided):  # noqa: ASYNC110 - polls the task store
+                    await asyncio.sleep(0.05)
             await env.sleep(timedelta(hours=4))
         elif undecided:
             rest = {**model.review, "actions": undecided}
