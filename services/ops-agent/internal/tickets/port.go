@@ -40,10 +40,14 @@ type OpenRequest struct {
 // opens nothing new; other content under that dedupe key is ErrConflict. One jti binds one
 // payload: re-presenting it with that payload returns the first result, with another payload it
 // is ErrJTIReused. The jti is recorded atomically with the ticket. Get recovers a ticket-ref by
-// its external_ref (the dedupe key) or returns ErrNotFound.
+// its external_ref (the dedupe key) or returns ErrNotFound. Redelivered is the read-only half of
+// the jti rule for an approval that has expired since it was used: the ticket of proposal when jti
+// already authorised exactly payloadSHA256 and the stored ticket matches proposal's content, else
+// ErrNotFound; it never opens anything.
 type Port interface {
 	Open(ctx context.Context, req OpenRequest) (contracts.TicketRef, error)
 	Get(ctx context.Context, externalRef string) (contracts.TicketRef, error)
+	Redelivered(ctx context.Context, jti, payloadSHA256 string, proposal contracts.TicketProposal) (contracts.TicketRef, error)
 }
 
 // ContentSHA256 is the JCS SHA-256 of what a ticket says (incident_id, category, priority, title,
@@ -78,7 +82,13 @@ type Memory struct {
 	mu      sync.Mutex
 	now     func() time.Time
 	tickets map[string]memoryTicket // by external_ref (dedupe key)
-	jtis    map[string]string       // jti → payload SHA-256 it authorised
+	jtis    map[string]jtiBinding   // jti → external_ref and payload SHA-256 it authorised
+}
+
+type jtiBinding struct {
+	externalRef   string
+	payloadSHA256 string
+	confirmed     bool
 }
 
 type memoryTicket struct {
@@ -89,7 +99,7 @@ type memoryTicket struct {
 
 // NewMemory returns an empty in-memory store.
 func NewMemory(now func() time.Time) *Memory {
-	return &Memory{now: now, tickets: map[string]memoryTicket{}, jtis: map[string]string{}}
+	return &Memory{now: now, tickets: map[string]memoryTicket{}, jtis: map[string]jtiBinding{}}
 }
 
 // Len is the number of tickets held.
@@ -112,7 +122,7 @@ func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, 
 	if found && existing.contentSHA256 != content {
 		return contracts.TicketRef{}, ErrConflict
 	}
-	if bound, used := m.jtis[req.JTI]; used && bound != req.PayloadSHA256 {
+	if bound, used := m.jtis[req.JTI]; used && bound.payloadSHA256 != req.PayloadSHA256 {
 		return contracts.TicketRef{}, ErrJTIReused
 	}
 	if !found {
@@ -120,20 +130,71 @@ func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, 
 			proposal: req.Proposal}
 		m.tickets[key] = existing
 	}
-	m.jtis[req.JTI] = req.PayloadSHA256
+	m.jtis[req.JTI] = jtiBinding{externalRef: key, payloadSHA256: req.PayloadSHA256, confirmed: true}
 	return existing.ref, nil
 }
 
 // BindJTI records that jti authorised payloadSHA256 (for externalRef), or returns ErrJTIReused
 // when it already authorised another payload: the jti rule for a port that keeps no tickets here.
-func (m *Memory) BindJTI(_ context.Context, jti, _, payloadSHA256 string) error {
+func (m *Memory) BindJTI(_ context.Context, jti, externalRef, payloadSHA256 string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if bound, used := m.jtis[jti]; used && bound != payloadSHA256 {
-		return ErrJTIReused
+	if bound, used := m.jtis[jti]; used {
+		if bound.payloadSHA256 != payloadSHA256 {
+			return ErrJTIReused
+		}
+		return nil
 	}
-	m.jtis[jti] = payloadSHA256
+	m.jtis[jti] = jtiBinding{externalRef: externalRef, payloadSHA256: payloadSHA256}
 	return nil
+}
+
+// ConfirmJTI implements JTIBinder: marks a bound jti as confirmed by the remote ticket port.
+func (m *Memory) ConfirmJTI(_ context.Context, jti string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bound, ok := m.jtis[jti]; ok {
+		bound.confirmed = true
+		m.jtis[jti] = bound
+	}
+	return nil
+}
+
+// ReleaseJTI implements JTIBinder: drops an unconfirmed jti binding after a definite refusal.
+func (m *Memory) ReleaseJTI(_ context.Context, jti string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bound, ok := m.jtis[jti]; ok && !bound.confirmed {
+		delete(m.jtis, jti)
+	}
+	return nil
+}
+
+// JTIBound implements JTIBinder: whether jti authorised exactly payloadSHA256 for externalRef.
+func (m *Memory) JTIBound(_ context.Context, jti, externalRef, payloadSHA256 string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bound, used := m.jtis[jti]
+	return used && bound.externalRef == externalRef && bound.payloadSHA256 == payloadSHA256, nil
+}
+
+// Redelivered implements Port.
+func (m *Memory) Redelivered(_ context.Context, jti, payloadSHA256 string, proposal contracts.TicketProposal) (contracts.TicketRef, error) {
+	content, err := ContentSHA256(proposal)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bound, used := m.jtis[jti]
+	if !used || bound.externalRef != proposal.DedupeKey || bound.payloadSHA256 != payloadSHA256 {
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	ticket, ok := m.tickets[proposal.DedupeKey]
+	if !ok || ticket.contentSHA256 != content {
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return ticket.ref, nil
 }
 
 // Get implements Port.

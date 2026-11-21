@@ -72,8 +72,23 @@
       <version>${java-json-canonicalization.version}</version>
     </dependency>
     <dependency>
+      <!-- The published-notice store (Postgres); Boot's DataSource auto-configuration is excluded:
+           the store opens its own pool only when MESH_NOTICE_DATABASE_URL is set. -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+    </dependency>
+    <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>testcontainers-postgresql</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

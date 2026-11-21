@@ -1,0 +1,11 @@
+{
+  "notice_id": "ntc-r2n-en-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "language": "en",
+  "published_at": "2026-11-20T08:52:31+01:00",
+  "channels": [
+    "web",
+    "app",
+    "station_display"
+  ]
+}

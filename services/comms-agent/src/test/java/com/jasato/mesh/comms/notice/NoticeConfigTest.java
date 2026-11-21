@@ -12,6 +12,8 @@ import org.springframework.ai.openai.OpenAiChatModel;
 
 class NoticeConfigTest {
 
+  private static final Duration WAIT = Duration.ofSeconds(45);
+
   private static final NoticeProperties NOTICE =
       new NoticeProperties(
           Map.of("es", "IA."), Duration.ofSeconds(20), 2, 1500, 600, 0.2, List.of(), Map.of());
@@ -44,18 +46,54 @@ class NoticeConfigTest {
   }
 
   @Test
+  void pinsTheApproverJwksAndRefusesATestOnlyOneInProduction() {
+    String testJwks = "src/test/resources/approval/approver-test.jwks.json";
+    var agent =
+        new com.jasato.mesh.comms.AgentProperties(
+            "comms-agent", java.net.URI.create("http://localhost"), "0.1.0", "unused");
+    var validator = new com.jasato.mesh.comms.contracts.ContractValidator();
+
+    assertThat(config.approvalVerifier(testJwks, agent, validator, config.clock(), "test"))
+        .isNotNull();
+    assertThatIllegalStateException()
+        .isThrownBy(
+            () -> config.approvalVerifier(testJwks, agent, validator, config.clock(), "production"))
+        .withMessageContaining("test-only");
+    assertThatIllegalStateException()
+        .isThrownBy(() -> config.approvalVerifier("", agent, validator, config.clock(), "test"))
+        .withMessageContaining("MESH_APPROVAL_JWKS_FILE is required");
+  }
+
+  @Test
+  void keepsNoticesInMemoryOnlyInLocalOrTestAndElseNeedsPostgres() {
+    assertThat(config.noticeStore("", "", "", "test")).isInstanceOf(InMemoryNoticeStore.class);
+    assertThat(config.noticeStore(" ", null, null, "local"))
+        .isInstanceOf(InMemoryNoticeStore.class);
+    for (String env : new String[] {"production", "staging", ""}) {
+      assertThatIllegalStateException()
+          .isThrownBy(() -> config.noticeStore("", "", "", env))
+          .withMessageContaining("MESH_NOTICE_DATABASE_URL");
+    }
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.noticeStore("jdbc:h2:mem:x", "u", "p", "production"))
+        .withMessage("MESH_NOTICE_DATABASE_URL must be a jdbc:postgresql:// URL");
+  }
+
+  @Test
   void refusesTheFakeAndTheTckScenariosOutsideLocalOrTest() {
     for (String env : new String[] {"production", "staging", ""}) {
       assertThatIllegalStateException()
           .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
           .withMessageContaining("MESH_LLM_PROVIDER=fake");
       assertThatIllegalStateException()
-          .isThrownBy(() -> config.agentExecutor(null, null, true, env))
+          .isThrownBy(
+              () -> config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, env))
           .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
     }
-    assertThat(config.agentExecutor(null, null, false, "production"))
-        .isInstanceOf(DraftNoticeExecutor.class);
-    assertThat(config.agentExecutor(null, null, true, "local"))
+    assertThat(
+            config.agentExecutor(null, null, NOTICE, null, null, null, false, WAIT, "production"))
+        .isInstanceOf(SkillRouter.class);
+    assertThat(config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, "local"))
         .isInstanceOf(com.jasato.mesh.comms.a2a.ConformanceExecutor.class);
   }
 

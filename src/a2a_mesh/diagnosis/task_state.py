@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from a2a_mesh.adapters.a2a_client import USAGE_METADATA_KEY, to_value
-from a2a_mesh.diagnosis.runner import IncidentResult
+from a2a_mesh.diagnosis.runner import IncidentResult, work_artifacts
 
 __all__ = [
     "CONTRACT_METADATA_KEY",
@@ -40,6 +40,7 @@ CONTRACT_METADATA_KEY: Final = "mesh.contract"
 _JSON: Final = "application/json"
 _STATES: Final = {
     "working": TaskState.TASK_STATE_WORKING,
+    "input-required": TaskState.TASK_STATE_INPUT_REQUIRED,
     "completed": TaskState.TASK_STATE_COMPLETED,
     "failed": TaskState.TASK_STATE_FAILED,
     "canceled": TaskState.TASK_STATE_CANCELED,
@@ -165,13 +166,20 @@ def _artifact(name: str, contract: str, value: Mapping[str, Any]) -> Artifact:
 async def publish_update(store: TaskStateStore, update: Mapping[str, Any]) -> None:
     """Publish one workflow state change to every task following the workflow.
 
-    ``update``: ``tasks`` (``TaskRef`` list), ``seq``, ``state`` (working, completed, failed,
-    canceled),
-    ``text`` (status message or None), ``at`` (ISO timestamp from ``workflow.now()``),
-    ``workflow_id`` and, when completed, ``final`` (the final ``IncidentState``).
+    ``update``: ``tasks`` (``TaskRef`` list), ``seq``, ``state`` (working, input-required,
+    completed, failed, canceled), ``text`` (status message or None), ``at`` (ISO timestamp from
+    ``workflow.now()``), ``workflow_id``; when completed, ``final`` (the final ``IncidentState``)
+    and, while the run waits for its human review, ``review``: the diagnosis, plan, drafts and
+    proposals under review and the ``review-request.v1`` itself.
     """
     artifacts = None
     metadata: dict[str, Any] = {WORKFLOW_METADATA_KEY: update["workflow_id"]}
+    if (review := update.get("review")) is not None:
+        listed = work_artifacts(
+            review["diagnosis"], review["plan"], review["drafts"], review["proposals"]
+        )
+        listed.append(("review-request", "review-request.v1", review["request"]))
+        artifacts = [_artifact(*artifact) for artifact in listed]
     if update.get("final") is not None:
         result = IncidentResult.from_state(update["final"])
         artifacts = [_artifact(*artifact) for artifact in result.artifacts()]

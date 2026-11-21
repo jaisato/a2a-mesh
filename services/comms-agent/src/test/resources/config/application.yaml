@@ -5,6 +5,9 @@ mesh:
     public-url: http://localhost:18301
     # The committed TEST-ONLY key of the signing interop vectors.
     signing-key-path: ../../contracts/fixtures/agent-card-signing/test-key.pem
+  approval:
+    # The TEST-ONLY approver key of the approval verification matrix (marked mesh_test_only).
+    jwks-file: src/test/resources/approval/approver-test.jwks.json
   llm:
     provider: fake
     model: fake-llm

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from a2a.server.context import ServerCallContext
+from a2a.types import TaskState
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
@@ -25,14 +26,17 @@ from temporalio.client import Client
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from a2a_mesh.adapters.a2a_client import from_struct
 from a2a_mesh.adapters.llm import ScriptedChatModel, load_scripts
 from a2a_mesh.diagnosis.graph import GraphDeps
 from a2a_mesh.diagnosis.task_state import TaskRef, TaskStateStore
 from a2a_mesh.diagnosis.worker import build_worker
 from a2a_mesh.diagnosis.workflow import TASK_QUEUE
+from tests.support.approvals import TestApprover
 from tests.support.graph import ROOT, SCRIPTS, scenario
 
 TEST_SERVER_DIR = Path(os.environ.get("MESH_TEMPORAL_TEST_DIR", ROOT / ".local" / "temporal"))
+APPROVER = TestApprover()  # the key every test worker pins for reviews
 
 
 class CountingModel(ScriptedChatModel):
@@ -95,9 +99,20 @@ async def running_worker(
     *,
     fault: str | None = None,
     task_queue: str = TASK_QUEUE,
+    approver: TestApprover = APPROVER,
+    review_timers: tuple[int, int, int] | None = None,
 ) -> AsyncIterator[Worker]:
     """A worker with no workflow cache, so a replacement worker replays the history at once."""
-    worker = build_worker(client, deps, store, fault, task_queue=task_queue, max_cached_workflows=0)
+    worker = build_worker(
+        client,
+        deps,
+        store,
+        fault,
+        task_queue=task_queue,
+        max_cached_workflows=0,
+        approver_jwks=approver.jwks,
+        review_timers=review_timers,
+    )
     async with worker:
         yield worker
 
@@ -110,6 +125,58 @@ async def wait_for(store: TaskStateStore, task_id: str, text: str) -> None:
             if task is not None and any(p.text == text for p in task.status.message.parts):
                 return
             await asyncio.sleep(0.05)
+
+
+async def review_of(
+    store: TaskStateStore, task_id: str, text: str = "awaiting human review"
+) -> Any:
+    """The ``review-request.v1`` of a task once it is ``input-required`` with status ``text``."""
+    async with asyncio.timeout(30):
+        while True:
+            task = await store.get(task_id, ServerCallContext())
+            if (
+                task is not None
+                and task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+                and any(p.text == text for p in task.status.message.parts)
+            ):
+                (review,) = [a for a in task.artifacts if a.name == "review-request"]
+                return from_struct(review.parts[0].data)
+            await asyncio.sleep(0.05)
+
+
+def decide_all(
+    review: Mapping[str, Any], decision: str = "reject", *, now: float | None = None
+) -> dict[str, Any]:
+    """A submission deciding every pending action the same way (approvals by ``APPROVER``).
+
+    ``now``: the test server's clock (``env_now``) once a test has skipped time.
+    """
+    decisions = []
+    for action in review["actions"]:
+        item: dict[str, Any] = {"review": {"action_id": action["action_id"], "decision": decision}}
+        if decision != "reject":
+            item["approval"] = APPROVER.approve(review, action, now=now)
+        decisions.append(item)
+    return {"review_id": review["review_id"], "decisions": decisions}
+
+
+async def env_now(env: WorkflowEnvironment) -> float:
+    """The workflow clock of the shared test server, which time skipping moves ahead."""
+    return (await env.get_current_time()).timestamp()
+
+
+async def finish_review(
+    env: WorkflowEnvironment,
+    runner: Any,
+    store: TaskStateStore,
+    wid: str,
+    task_id: str,
+    decision: str = "reject",
+) -> Any:
+    """Decide every action of the run's review (reject by default) and return the run's result."""
+    review = await review_of(store, task_id)
+    await runner.review(wid, decide_all(review, decision, now=await env_now(env)))
+    return await env.client.get_workflow_handle(wid).result()
 
 
 def request_for(incident: Mapping[str, Any], **extra: Any) -> dict[str, Any]:

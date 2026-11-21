@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,10 +40,15 @@ var (
 )
 
 // JTIBinder keeps the jti rule of ADR-0006 for a port whose tickets live elsewhere: BindJTI
-// records the payload a jti authorised and returns ErrJTIReused for another one. Memory and
-// Postgres implement it.
+// records the payload a jti authorised and returns ErrJTIReused for another one; ConfirmJTI marks
+// it confirmed after P2 accepted it; ReleaseJTI drops an unconfirmed binding after a definite
+// refusal (409/4xx) so a rejected approval cannot later impersonate another ticket; JTIBound tells,
+// read-only, whether jti authorised exactly that payload for externalRef. Memory and Postgres implement it.
 type JTIBinder interface {
 	BindJTI(ctx context.Context, jti, externalRef, payloadSHA256 string) error
+	ConfirmJTI(ctx context.Context, jti string) error
+	ReleaseJTI(ctx context.Context, jti string) error
+	JTIBound(ctx context.Context, jti, externalRef, payloadSHA256 string) (bool, error)
 }
 
 // Legacy opens tickets in legacy-to-ai through POST /internal/v1/support-tickets. The
@@ -99,56 +105,116 @@ func (l *Legacy) Open(ctx context.Context, req OpenRequest) (contracts.TicketRef
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Idempotency-Key", p.DedupeKey)
-	return l.send(httpReq, p.DedupeKey, ErrPortUnavailable)
+	data, err := l.sendRaw(httpReq, ErrPortUnavailable)
+	if err != nil {
+		if errors.Is(err, ErrConflict) || errors.Is(err, ErrPortUnavailable) {
+			_ = l.jtis.ReleaseJTI(context.WithoutCancel(ctx), req.JTI)
+		}
+		return contracts.TicketRef{}, err
+	}
+	ref, err := legacyRef(data, p.DedupeKey)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	_ = l.jtis.ConfirmJTI(context.WithoutCancel(ctx), req.JTI)
+	return ref, nil
+}
+
+// Redelivered implements Port: P2's ticket of proposal when the local binding says jti authorised
+// exactly payloadSHA256 for proposal.DedupeKey and P2's stored ticket has the exact same content.
+func (l *Legacy) Redelivered(ctx context.Context, jti, payloadSHA256 string, proposal contracts.TicketProposal) (contracts.TicketRef, error) {
+	bound, err := l.jtis.JTIBound(ctx, jti, proposal.DedupeKey, payloadSHA256)
+	switch {
+	case err != nil:
+		return contracts.TicketRef{}, err
+	case !bound:
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	data, err := l.getRaw(ctx, proposal.DedupeKey)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	ref, err := legacyRef(data, proposal.DedupeKey)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	if !legacyContentMatches(data, proposal) {
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return ref, nil
 }
 
 // Get implements Port with P2's lookup by tenant and external_ref.
 func (l *Legacy) Get(ctx context.Context, externalRef string) (contracts.TicketRef, error) {
+	data, err := l.getRaw(ctx, externalRef)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	return legacyRef(data, externalRef)
+}
+
+func (l *Legacy) getRaw(ctx context.Context, externalRef string) ([]byte, error) {
 	if !externalPattern.MatchString(externalRef) {
-		return contracts.TicketRef{}, ErrNotFound
+		return nil, ErrNotFound
 	}
 	query := url.Values{"tenant_id": {l.tenant}, "external_ref": {externalRef}}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, l.base+legacyPath+"?"+query.Encode(), nil)
 	if err != nil {
-		return contracts.TicketRef{}, err
+		return nil, err
 	}
-	return l.send(httpReq, externalRef, ErrNotFound)
+	return l.sendRaw(httpReq, ErrNotFound)
 }
 
-// send makes one call and maps P2's answer: 200/201 → the ticket-ref, 404 → notFound (an unknown
-// tenant for Open, no ticket for Get), 409 → ErrConflict, 5xx/429/transport errors → a plain error
-// the caller may retry, anything else (401, 400, a redirect) → ErrPortUnavailable.
-func (l *Legacy) send(req *http.Request, externalRef string, notFound error) (contracts.TicketRef, error) {
+// sendRaw makes one call and maps P2's status: 200/201 → the raw JSON body, 404 → notFound (an
+// unknown tenant for Open, no ticket for Get), 409 → ErrConflict, 5xx/429/transport errors → a
+// plain error the caller may retry, anything else (401, 400, a redirect) → ErrPortUnavailable.
+func (l *Legacy) sendRaw(req *http.Request, notFound error) ([]byte, error) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+l.token)
 	resp, err := l.http.Do(req)
 	if err != nil {
-		return contracts.TicketRef{}, fmt.Errorf("legacy-to-ai unreachable: %w", err)
+		return nil, fmt.Errorf("legacy-to-ai unreachable: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, legacyMaxBody+1))
 	switch {
 	case err != nil:
-		return contracts.TicketRef{}, fmt.Errorf("legacy-to-ai answer unreadable: %w", err)
+		return nil, fmt.Errorf("legacy-to-ai answer unreadable: %w", err)
 	case len(data) > legacyMaxBody:
-		return contracts.TicketRef{}, errors.New("legacy-to-ai answer too large")
+		return nil, errors.New("legacy-to-ai answer too large")
 	}
 	switch code := resp.StatusCode; {
 	case code == http.StatusOK || code == http.StatusCreated:
-		return legacyRef(data, externalRef)
+		return data, nil
 	case code == http.StatusNotFound:
 		if notFound == ErrPortUnavailable {
 			l.logger.Error("legacy-to-ai does not know the tenant or the route", "status", code)
 		}
-		return contracts.TicketRef{}, notFound
+		return nil, notFound
 	case code == http.StatusConflict:
-		return contracts.TicketRef{}, ErrConflict
+		return nil, ErrConflict
 	case code >= 500 || code == http.StatusTooManyRequests:
-		return contracts.TicketRef{}, fmt.Errorf("legacy-to-ai answered %d", code)
+		return nil, fmt.Errorf("legacy-to-ai answered %d", code)
 	default:
 		l.logger.Error("legacy-to-ai refused the request", "status", code)
-		return contracts.TicketRef{}, ErrPortUnavailable
+		return nil, ErrPortUnavailable
 	}
+}
+
+// legacyContentMatches checks that P2's stored ticket row carries the exact content of proposal.
+func legacyContentMatches(data []byte, p contracts.TicketProposal) bool {
+	var row struct {
+		Category      string   `json:"category"`
+		Priority      string   `json:"priority"`
+		Title         string   `json:"title"`
+		Description   string   `json:"description"`
+		AffectedLines []string `json:"affected_lines"`
+	}
+	if json.Unmarshal(data, &row) != nil {
+		return false
+	}
+	return row.Category == p.Category && row.Priority == p.Priority && row.Title == p.Title &&
+		row.Description == p.Description && slices.Equal(row.AffectedLines, p.AffectedLines)
 }
 
 // legacyRef reads the fields of a ticket-ref.v1 from P2's answer and checks them: the reference

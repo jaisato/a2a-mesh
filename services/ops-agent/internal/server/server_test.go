@@ -549,6 +549,10 @@ func (b brokenPort) Get(context.Context, string) (contracts.TicketRef, error) {
 	return contracts.TicketRef{}, b.err
 }
 
+func (b brokenPort) Redelivered(context.Context, string, string, contracts.TicketProposal) (contracts.TicketRef, error) {
+	return contracts.TicketRef{}, b.err
+}
+
 // recordingPort shows what open_ticket hands the port.
 type recordingPort struct {
 	tickets.Port
@@ -588,6 +592,13 @@ func TestStoreFailuresFailTheTask(t *testing.T) {
 			if state(task) != "TASK_STATE_FAILED" || reason(task) != want || strings.Contains(statusText(task), "refused") {
 				t.Fatalf("state %s reason %q text %q", state(task), reason(task), statusText(task))
 			}
+			expired := a.approve(t, proposal, func(c map[string]any) {
+				c["iat"], c["exp"] = time.Now().Add(-16*time.Minute).Unix(), time.Now().Add(-2*time.Minute).Unix()
+			})
+			redelivered := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), expired))
+			if state(redelivered) != "TASK_STATE_FAILED" || reason(redelivered) != want {
+				t.Fatalf("redelivered state %s reason %q, want %s", state(redelivered), reason(redelivered), want)
+			}
 		})
 	}
 }
@@ -602,5 +613,38 @@ func TestListTasksServesAnonymousCallers(t *testing.T) {
 	tasks, _ := result["tasks"].([]any)
 	if len(tasks) != 1 || tasks[0].(map[string]any)["id"] != created["id"] {
 		t.Fatalf("%s", mustJSON(out))
+	}
+}
+
+// An approval that expires after it opened a ticket still gets that ticket back when the same
+// action is delivered again (a retry after an outage): a read-only lookup by jti and payload hash.
+// Nothing new is ever opened with an expired approval.
+func TestAnExpiredApprovalOnlyFindsWhatItAlreadyOpened(t *testing.T) {
+	a := start(t, nil, false)
+	proposal := proposalFixture(t, "r2n-infrastructure-p2")
+	jti := newJTI()
+	fresh := a.approve(t, proposal, func(c map[string]any) { c["jti"] = jti })
+	first := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), fresh))
+	expire := func(c map[string]any) {
+		c["iat"], c["exp"] = time.Now().Add(-16*time.Minute).Unix(), time.Now().Add(-2*time.Minute).Unix()
+	}
+	again := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal),
+		a.approve(t, proposal, func(c map[string]any) { expire(c); c["jti"] = jti })))
+	if state(again) != "TASK_STATE_COMPLETED" || !bytes.Equal(artifact(t, again), artifact(t, first)) {
+		t.Fatalf("redelivery after expiry = %v, want the first ticket", again)
+	}
+	tampered := bytes.Replace(proposal, []byte(`"P2"`), []byte(`"P1"`), 1)
+	for name, body := range map[string]string{
+		"a jti never used": openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, expire)),
+		"another payload": openInput("act-r2n-ticket", string(tampered),
+			a.approve(t, proposal, func(c map[string]any) { expire(c); c["jti"] = jti })),
+	} {
+		task := a.sendRaw(t, card.SkillOpen, body)
+		if state(task) != "TASK_STATE_REJECTED" || reason(task) != string(approval.Expired) {
+			t.Fatalf("%s = %s %s, want rejected %s", name, state(task), reason(task), approval.Expired)
+		}
+	}
+	if n := a.store.Len(); n != 1 {
+		t.Fatalf("%d tickets, want 1", n)
 	}
 }

@@ -246,6 +246,10 @@ func CanonicalSHA256(data []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// CheckJSON applies the strict parser rules (see checkJSON) to a document that is not a contract,
+// such as a JWS header: ErrNotCanonical for duplicate keys, invalid UTF-8 and the rest.
+func CheckJSON(data []byte) error { return checkJSON(data) }
+
 type frame struct {
 	object, wantKey bool
 	keys            map[string]struct{}

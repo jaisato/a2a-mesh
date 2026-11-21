@@ -423,6 +423,45 @@ type failingJTIs struct{ err error }
 
 func (f failingJTIs) BindJTI(context.Context, string, string, string) error { return f.err }
 
+func (f failingJTIs) ConfirmJTI(context.Context, string) error { return f.err }
+
+func (f failingJTIs) ReleaseJTI(context.Context, string) error { return f.err }
+
+func (f failingJTIs) JTIBound(context.Context, string, string, string) (bool, error) {
+	return false, f.err
+}
+
+func TestLegacyRedeliveredVerifiesContentAndConfirmedBindings(t *testing.T) {
+	s, p2 := newLegacyStore(t, NewMemory(fixedNow))
+	// 1. An attempt whose POST fails with 500 stays bound (unconfirmed), then another proposal
+	// opens a ticket under the same dedupe_key: Redelivered must reject the content mismatch.
+	failed := approved(t, "infrastructure", payloadB, jti2)
+	failed.Proposal.Title = "different title"
+	p2.override = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+	if _, err := s.Open(t.Context(), failed); err == nil {
+		t.Fatal("500 must fail open")
+	}
+	p2.override = nil
+	orig := approved(t, "infrastructure", payloadA, jti1)
+	first, err := s.Open(t.Context(), orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Redelivered(t.Context(), jti2, payloadB, failed.Proposal); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("content mismatch = %v, want ErrNotFound", err)
+	}
+	// 2. A confirmed jti survives a later transient 401 on retry and still answers Redelivered.
+	p2.override = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
+	if _, err := s.Open(t.Context(), orig); !errors.Is(err, ErrPortUnavailable) {
+		t.Fatalf("401 = %v, want ErrPortUnavailable", err)
+	}
+	p2.override = nil
+	again, err := s.Redelivered(t.Context(), jti1, payloadA, orig.Proposal)
+	if err != nil || again != first {
+		t.Fatalf("confirmed redelivery = %+v, %v; want %+v", again, err, first)
+	}
+}
+
 func TestLegacyBindsTheJTIBeforeCallingP2(t *testing.T) {
 	for _, want := range []error{ErrJTIReused, errors.New("ticket store: down")} {
 		s, p2 := newLegacyStore(t, failingJTIs{want})

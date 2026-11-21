@@ -1,4 +1,5 @@
-"""The A2A front on Temporal: SendMessage answers working at once, GetTask reads durable state."""
+"""The A2A front on Temporal: SendMessage answers working at once, GetTask reads durable state, and
+a SendMessage to a task waiting for its review hands a review-submission.v1 to the run's Update."""
 
 import asyncio
 from pathlib import Path
@@ -15,9 +16,12 @@ from a2a_mesh.diagnosis.task_state import TaskStateStore
 from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
 from tests.support.cards import TestKey
 from tests.support.fake_comms import FakeComms
+from tests.support.fake_ops import FakeOps
 from tests.support.graph import make_deps
 from tests.support.temporal import (
     counting_model,
+    decide_all,
+    env_now,
     fresh_incident,
     request_for,
     running_worker,
@@ -40,10 +44,36 @@ def _http(app: Starlette) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, base_url=BASE, headers={"A2A-Version": "1.0"})
 
 
-async def _rpc(http: httpx.AsyncClient, method: str, params: dict[str, Any]) -> dict[str, Any]:
+async def _call(http: httpx.AsyncClient, method: str, params: dict[str, Any]) -> dict[str, Any]:
     body = {"jsonrpc": "2.0", "id": "1", "method": method, "params": params}
-    result: dict[str, Any] = (await http.post("/", json=body)).json()["result"]
+    response: dict[str, Any] = (await http.post("/", json=body)).json()
+    return response
+
+
+async def _rpc(http: httpx.AsyncClient, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = (await _call(http, method, params))["result"]
     return result
+
+
+def _reply(task: dict[str, Any], data: Any, message_id: str) -> dict[str, Any]:
+    """A SendMessage that continues ``task`` with one data part."""
+    message = {
+        "messageId": message_id,
+        "taskId": task["id"],
+        "contextId": task["contextId"],
+        "role": "ROLE_USER",
+        "parts": [{"data": data, "mediaType": "application/json"}],
+        "metadata": {"mesh.skill": SKILL},
+    }
+    return {"message": message}
+
+
+def _review(task: dict[str, Any]) -> dict[str, Any]:
+    """The review-request.v1 artifact of ``task`` (input-required)."""
+    assert task["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+    (artifact,) = [a for a in task["artifacts"] if a["name"] == "review-request"]
+    review: dict[str, Any] = _integral(artifact["parts"][0]["data"])
+    return review
 
 
 async def _send(http: httpx.AsyncClient, request: dict[str, Any], message_id: str) -> Any:
@@ -56,11 +86,15 @@ async def _send(http: httpx.AsyncClient, request: dict[str, Any], message_id: st
     return (await _rpc(http, "SendMessage", {"message": message}))["task"]
 
 
-async def _until_terminal(http: httpx.AsyncClient, task_id: str) -> dict[str, Any]:
+async def _until_terminal(
+    http: httpx.AsyncClient, task_id: str, *, done: bool = False
+) -> dict[str, Any]:
+    """Until the task stops working (and, with ``done``, stops waiting for its review)."""
+    waiting = {"TASK_STATE_WORKING", *(("TASK_STATE_INPUT_REQUIRED",) if done else ())}
     async with asyncio.timeout(60):
         while True:
             task = await _rpc(http, "GetTask", {"id": task_id})
-            if task["status"]["state"] != "TASK_STATE_WORKING":
+            if task["status"]["state"] not in waiting:
                 return task
             await asyncio.sleep(0.05)
 
@@ -72,14 +106,21 @@ async def test_incidents_run_on_temporal_and_survive_a_server_restart(
     request = request_for(fresh_incident("renfe-r1-infrastructure"))
     model = counting_model()
     store = await sqlite_store(tmp_path)
-    deps = make_deps(FakeComms(), model=model)
+    deps = make_deps(FakeComms(), ops=FakeOps(), model=model)
     async with (
         running_worker(env.client, deps, store, task_queue=QUEUE),
         _http(_app(env, store)) as http,
     ):
         first = await _send(http, request, "m-1")
         second = await _send(http, request, "m-2")  # the same incident again
-        done = [await _until_terminal(http, task["id"]) for task in (first, second)]
+        waiting = await _until_terminal(http, first["id"])
+        review = _review(waiting)
+        refused = await _call(http, "SendMessage", _reply(waiting, {"review_id": "x"}, "m-3"))
+        assert refused["error"]["code"] == -32602  # InvalidParams
+        assert refused["error"]["message"] == "submission_malformed"
+        submission = decide_all(review, now=await env_now(env))
+        await _rpc(http, "SendMessage", _reply(waiting, submission, "m-4"))
+        done = [await _until_terminal(http, task["id"], done=True) for task in (first, second)]
 
     assert first["status"]["state"] == second["status"]["state"] == "TASK_STATE_WORKING"
     assert first["metadata"]["mesh.workflow_id"] == second["metadata"]["mesh.workflow_id"]
@@ -88,7 +129,7 @@ async def test_incidents_run_on_temporal_and_survive_a_server_restart(
     for artifact in done[0]["artifacts"]:
         validate(artifact["metadata"]["mesh.contract"], _integral(artifact["parts"][0]["data"]))
     assert len(model.calls) == 4  # one run for both tasks
-    assert [m["messageId"] for m in done[0]["history"]] == ["m-1"]
+    assert [m["messageId"] for m in done[0]["history"]][:1] == ["m-1"]
 
     # A new server process (a new store on the same database) still serves both tasks.
     restarted = await sqlite_store(tmp_path)

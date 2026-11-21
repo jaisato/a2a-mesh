@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/review-request.v1.schema.json",
+  "title": "ReviewRequest",
+  "description": "What the incident workflow publishes, as an artifact of its A2A task in TASK_STATE_INPUT_REQUIRED, while it waits for a human review: the side effects it proposes that are still undecided, each with the exact payload, its RFC 8785 (JCS) SHA-256 and the agent that would execute it (the approval's aud). An approval signs act.payload_sha256 = payload_sha256 to approve, or the JCS SHA-256 of the edited payload to edit. The workflow never approves on its own: it reminds at remind_at, escalates at escalate_at and at deadline cancels every action still undecided.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "review_id",
+    "incident_id",
+    "stage",
+    "opened_at",
+    "remind_at",
+    "escalate_at",
+    "deadline",
+    "actions"
+  ],
+  "properties": {
+    "review_id": {
+      "$ref": "#/$defs/review_id"
+    },
+    "incident_id": {
+      "$ref": "incident.v1.schema.json#/$defs/incident_id"
+    },
+    "stage": {
+      "description": "pending until remind_at, reminded until escalate_at, then escalated.",
+      "enum": [
+        "pending",
+        "reminded",
+        "escalated"
+      ]
+    },
+    "opened_at": {
+      "$ref": "incident.v1.schema.json#/$defs/timestamp"
+    },
+    "remind_at": {
+      "$ref": "incident.v1.schema.json#/$defs/timestamp"
+    },
+    "escalate_at": {
+      "$ref": "incident.v1.schema.json#/$defs/timestamp"
+    },
+    "deadline": {
+      "description": "When every undecided action is cancelled.",
+      "$ref": "incident.v1.schema.json#/$defs/timestamp"
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/action"
+      }
+    }
+  },
+  "$defs": {
+    "review_id": {
+      "description": "One review per incident run, chosen by the workflow.",
+      "type": "string",
+      "maxLength": 44,
+      "pattern": "^rev-[a-z0-9-]{1,40}$"
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action_id",
+        "skill",
+        "agent",
+        "payload",
+        "payload_sha256"
+      ],
+      "properties": {
+        "action_id": {
+          "description": "open_ticket: the action_id of the proposal. publish_notice: the draft's action_id followed by '-' and its language (one approval binds one payload).",
+          "$ref": "action-plan.v1.schema.json#/$defs/action_id"
+        },
+        "skill": {
+          "enum": [
+            "publish_notice",
+            "open_ticket"
+          ]
+        },
+        "agent": {
+          "$ref": "approval-claims.v1.schema.json#/$defs/slug"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "notice-draft.v1.schema.json"
+            },
+            {
+              "$ref": "ticket-proposal.v1.schema.json"
+            }
+          ]
+        },
+        "payload_sha256": {
+          "$ref": "approval-claims.v1.schema.json#/$defs/sha256_hex"
+        }
+      },
+      "if": {
+        "properties": {
+          "skill": {
+            "const": "publish_notice"
+          }
+        },
+        "required": [
+          "skill"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "notice-draft.v1.schema.json"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "payload": {
+            "$ref": "ticket-proposal.v1.schema.json"
+          }
+        }
+      }
+    }
+  }
+}

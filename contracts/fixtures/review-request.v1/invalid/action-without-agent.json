@@ -1,0 +1,119 @@
+{
+  "review_id": "rev-5f0c1d2e3a4b5c6d-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "stage": "pending",
+  "opened_at": "2026-11-20T07:45:00Z",
+  "remind_at": "2026-11-20T08:00:00Z",
+  "escalate_at": "2026-11-20T08:30:00Z",
+  "deadline": "2026-11-20T10:45:00Z",
+  "actions": [
+    {
+      "action_id": "act-r2n-notice-ca",
+      "skill": "publish_notice",
+      "agent": "comms-agent",
+      "payload": {
+        "notice_id": "ntc-r2n-ca-1",
+        "incident_id": "rp-20261120-0742-r2n",
+        "action_id": "act-r2n-notice",
+        "language": "ca",
+        "title": "R2 Nord: retards de fins a 20 minuts",
+        "body": "Per una avaria a la senyalització entre Montcada i Reixac i Granollers Centre, els trens de l'R2 Nord circulen amb retards de fins a 20 minuts. Disculpeu les molèsties.",
+        "lines": [
+          "R2N"
+        ],
+        "channels": [
+          "web",
+          "app",
+          "station_display"
+        ],
+        "ai_disclosure": {
+          "generated": true,
+          "text": "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
+        },
+        "generated_by": {
+          "agent": "comms-agent",
+          "model": "gemini-2.5-flash"
+        }
+      },
+      "payload_sha256": "d7971d4f65e88de91d29d1344b07dc1fc785911432d082600970914fbc869abc"
+    },
+    {
+      "action_id": "act-r2n-notice-es",
+      "skill": "publish_notice",
+      "agent": "comms-agent",
+      "payload": {
+        "notice_id": "ntc-r2n-es-1",
+        "incident_id": "rp-20261120-0742-r2n",
+        "action_id": "act-r2n-notice",
+        "language": "es",
+        "title": "R2 Nord: retrasos de hasta 20 minutos",
+        "body": "Por una avería en la señalización entre Montcada i Reixac y Granollers Centre, los trenes de la R2 Nord circulan con retrasos de hasta 20 minutos.",
+        "lines": [
+          "R2N"
+        ],
+        "channels": [
+          "web",
+          "app",
+          "station_display"
+        ],
+        "ai_disclosure": {
+          "generated": true,
+          "text": "Aviso redactado con IA y revisado por una persona antes de publicarlo."
+        },
+        "generated_by": {
+          "agent": "comms-agent",
+          "model": "gemini-2.5-flash"
+        }
+      },
+      "payload_sha256": "f36c564b6d08924762dbe3c0cf8ad446a0a64ee40e7906ef71ec6d9c86e1603b"
+    },
+    {
+      "action_id": "act-r2n-notice-en",
+      "skill": "publish_notice",
+      "agent": "comms-agent",
+      "payload": {
+        "notice_id": "ntc-r2n-en-1",
+        "incident_id": "rp-20261120-0742-r2n",
+        "action_id": "act-r2n-notice",
+        "language": "en",
+        "title": "R2 North: delays of up to 20 minutes",
+        "body": "A signalling fault between Montcada i Reixac and Granollers Centre delays R2 North trains by up to 20 minutes.",
+        "lines": [
+          "R2N"
+        ],
+        "channels": [
+          "web",
+          "app",
+          "station_display"
+        ],
+        "ai_disclosure": {
+          "generated": true,
+          "text": "Notice drafted with AI and reviewed by a person before publication."
+        },
+        "generated_by": {
+          "agent": "comms-agent",
+          "model": "gemini-2.5-flash"
+        }
+      },
+      "payload_sha256": "92c193787366a3382c159c598c8e6f3aecb06d7c741dbe8cbe61aa9d6e73b852"
+    },
+    {
+      "action_id": "act-r2n-ticket",
+      "skill": "open_ticket",
+      "payload": {
+        "proposal_id": "tkp-r2n-1",
+        "incident_id": "rp-20261120-0742-r2n",
+        "action_id": "act-r2n-ticket",
+        "dedupe_key": "2dec366189df9fb865bfe239eceb2303097389414b16f3a4e8b211b4249dccfd",
+        "category": "infrastructure",
+        "priority": "P2",
+        "title": "Fallo de enclavamiento en Montcada Bifurcació (R2 Nord)",
+        "description": "Retrasos de unos 20 minutos en la R2 Nord desde las 07:35. Revisar el enclavamiento de Montcada Bifurcació.",
+        "affected_lines": [
+          "R2N"
+        ]
+      },
+      "payload_sha256": "a6bc90c13d4c39c0d75b9597a4d2f22c6e4f5ada9eaa40782ec3e7aa0039c461"
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 # Orchestrator policy, evaluated OUTSIDE the LLM by a2a_mesh.policies and failing closed: the model
 # proposes, this file disposes (pattern from agentmesh/policies/policies.yaml and its ADR-0003).
-# Approval rules arrive with the console (PR 7); here each skill only says whether it has side effects.
+# Every skill with side effects requires a human approval token bound to its exact payload (PR 7):
+# the engine refuses to delegate one without it, in code, whatever this file says.
 version: 1
 
 limits:
@@ -8,7 +9,8 @@ limits:
   max_actions_per_incident: 5
 
 # Skills the mesh knows. Only `requestable` ones may appear in a plan; a skill with side effects is
-# never requestable (it runs only after a human approval token, PR 7). Anything not listed is denied.
+# never requestable and always `requires_approval` (it runs only after a human approval token bound
+# to its exact payload). Anything not listed is denied.
 skills:
   draft_notice:
     side_effect: false
@@ -21,9 +23,24 @@ skills:
   publish_notice:
     side_effect: true
     requestable: false
+    requires_approval: true
   open_ticket:
     side_effect: true
     requestable: false
+    requires_approval: true
+
+# Human review of the side effects (ADR-0007), in minutes after the review opens, by the incident's
+# GTFS-RT severity. Defaults we chose, not a Renfe rule: remind the approvers, then escalate, then
+# cancel every undecided action. Nothing is ever approved automatically.
+review:
+  # An approval must still have this many seconds before its exp when the review takes it, so it
+  # reaches comms or ops valid (they accept at most 900 s of lifetime and 60 s of skew).
+  min_approval_seconds: 120
+  escalation:
+    SEVERE: {remind_after: 5, escalate_after: 15, expire_after: 60}
+    WARNING: {remind_after: 15, escalate_after: 45, expire_after: 180}
+    INFO: {remind_after: 30, escalate_after: 120, expire_after: 480}
+    UNKNOWN_SEVERITY: {remind_after: 15, escalate_after: 45, expire_after: 180}
 
 # Mandatory notice languages: every Rodalies line gets Catalan and Spanish; lines serving Barcelona
 # airport (El Prat Aeroport) add English. A notice covers the union over the incident's lines.

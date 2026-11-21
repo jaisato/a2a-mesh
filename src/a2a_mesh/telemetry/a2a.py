@@ -63,9 +63,15 @@ class TracedRequestHandler(DefaultRequestHandler):
         self, params: SendMessageRequest, context: ServerCallContext
     ) -> Message | Task:
         with _server_span("SendMessage", context) as current, invoke_agent(*self._agent):
-            result: Message | Task = await super().on_message_send(params, context)
+            result: Message | Task = await self._dispatch_message(params, context)
             _task(current, result)
             return result
+
+    async def _dispatch_message(
+        self, params: SendMessageRequest, context: ServerCallContext
+    ) -> Message | Task:
+        result: Message | Task = await super().on_message_send(params, context)
+        return result
 
     async def on_get_task(self, params: GetTaskRequest, context: ServerCallContext) -> Task | None:
         with _server_span("GetTask", context) as current:

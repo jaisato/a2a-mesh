@@ -71,32 +71,64 @@ func NewVerifier(keys map[string]*ecdsa.PublicKey, validator *contracts.Validato
 	return &Verifier{keys: keys, validator: validator, audience: audience, now: now}
 }
 
-type header struct {
-	Alg  string          `json:"alg"`
-	Kid  string          `json:"kid"`
-	Crit json.RawMessage `json:"crit"`
+// header reads the protected header as Python and Java do: a JSON object with no duplicate members
+// (strict parser), exact member names (RFC 7515; encoding/json would match "CRIT" or "ALG" to the
+// fields), no crit, and alg and kid either strings or absent, null counting as absent.
+func header(raw []byte) (alg, kid string, ok bool) {
+	var members map[string]json.RawMessage
+	if contracts.CheckJSON(raw) != nil || json.Unmarshal(raw, &members) != nil || members == nil {
+		return "", "", false
+	}
+	if _, critical := members["crit"]; critical {
+		return "", "", false
+	}
+	alg, okAlg := optionalString(members["alg"])
+	kid, okKid := optionalString(members["kid"])
+	return alg, kid, okAlg && okKid
+}
+
+func optionalString(raw json.RawMessage) (string, bool) {
+	if raw == nil || string(raw) == "null" {
+		return "", true
+	}
+	var value string
+	return value, json.Unmarshal(raw, &value) == nil
+}
+
+func decodeSegment(segment string) ([]byte, bool) {
+	// Go's base64.Strict still strips CR and LF, unlike Python and Java; refuse them explicitly.
+	if strings.ContainsAny(segment, "\r\n") {
+		return nil, false
+	}
+	data, err := b64.DecodeString(segment)
+	return data, err == nil
 }
 
 // Verify returns the claims of a token that is signed by a pinned key, valid now and bound to b,
 // or a Rejection. The jti is returned unchecked: single use is the ticket store's job, atomically
-// with the ticket.
+// with the ticket. When expiry is the one failure (signature, claims, audience, role and binding
+// all hold) it returns the claims together with Expired: the caller may then look the jti up,
+// read-only, and answer a redelivery of what it already did with the first result (ADR-0006);
+// Expired still authorises nothing new.
 func (v *Verifier) Verify(token string, b Binding) (contracts.ApprovalClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return contracts.ApprovalClaims{}, Malformed
 	}
-	rawHeader, errHeader := b64.DecodeString(parts[0])
-	payload, errPayload := b64.DecodeString(parts[1])
-	signature, errSignature := b64.DecodeString(parts[2])
-	var h header
-	if errHeader != nil || errPayload != nil || errSignature != nil || json.Unmarshal(rawHeader, &h) != nil ||
-		h.Crit != nil || len(signature) != signatureSize {
+	rawHeader, okHeader := decodeSegment(parts[0])
+	payload, okPayload := decodeSegment(parts[1])
+	signature, okSignature := decodeSegment(parts[2])
+	if !okHeader || !okPayload || !okSignature || len(signature) != signatureSize {
 		return contracts.ApprovalClaims{}, Malformed
 	}
-	if h.Alg != "ES256" {
+	alg, kid, ok := header(rawHeader)
+	if !ok {
+		return contracts.ApprovalClaims{}, Malformed
+	}
+	if alg != "ES256" {
 		return contracts.ApprovalClaims{}, Algorithm
 	}
-	key, ok := v.keys[h.Kid]
+	key, ok := v.keys[kid]
 	if !ok {
 		return contracts.ApprovalClaims{}, UnknownKey
 	}
@@ -110,25 +142,33 @@ func (v *Verifier) Verify(token string, b Binding) (contracts.ApprovalClaims, er
 		return contracts.ApprovalClaims{}, Claims
 	}
 	now := v.now()
+	expired := !now.Before(time.Unix(claims.Exp, 0).Add(MaxClockSkew))
+	var rejection Rejection
 	switch {
-	case !now.Before(time.Unix(claims.Exp, 0).Add(MaxClockSkew)):
-		return contracts.ApprovalClaims{}, Expired
 	case time.Unix(claims.IAT, 0).After(now.Add(MaxClockSkew)):
-		return contracts.ApprovalClaims{}, NotYetValid
+		rejection = NotYetValid
 	case claims.Exp <= claims.IAT || claims.Exp-claims.IAT > MaxLifetime:
-		return contracts.ApprovalClaims{}, Lifetime
+		rejection = Lifetime
 	case !slices.Contains(claims.Audience, v.audience):
-		return contracts.ApprovalClaims{}, Audience
+		rejection = Audience
 	case !slices.Contains(claims.Roles, ApproverRole):
-		return contracts.ApprovalClaims{}, Role
+		rejection = Role
 	case claims.Act.Skill != b.Skill:
-		return contracts.ApprovalClaims{}, Skill
+		rejection = Skill
 	case claims.Act.ActionID != b.ActionID:
-		return contracts.ApprovalClaims{}, Action
+		rejection = Action
 	case claims.Act.IncidentID != b.IncidentID:
-		return contracts.ApprovalClaims{}, Incident
+		rejection = Incident
 	case claims.Act.PayloadSHA256 != b.PayloadSHA256:
-		return contracts.ApprovalClaims{}, Payload
+		rejection = Payload
+	}
+	switch {
+	case expired && rejection == "":
+		return claims, Expired // bound but expired: only a read-only lookup may follow
+	case expired:
+		return contracts.ApprovalClaims{}, Expired
+	case rejection != "":
+		return contracts.ApprovalClaims{}, rejection
 	}
 	return claims, nil
 }

@@ -1,10 +1,13 @@
 package com.jasato.mesh.comms.notice;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /**
@@ -12,8 +15,10 @@ import java.util.function.Supplier;
  * messages. The diagnosis workflow retries a delegation after a crash with the same {@code
  * messageId} (fixed by workflow and action), so a repeat must not pay the LLM again. The key is the
  * {@code messageId} and the input together: the same id with another input is answered anew. A
- * repeat that arrives while the first delivery is still working waits for it; a failed answer is
- * not kept, so a repeat of a failed delivery is answered anew. Messages without an id are always
+ * repeat that arrives while the first delivery is still working waits for it, at most the repeat
+ * timeout (below the orchestrator's A2A client timeout, so the caller sees a clear failure instead
+ * of its own timeout); a failed answer (any {@link Throwable}) is not kept and releases the waiting
+ * repeats, so a repeat of a failed delivery is answered anew. Messages without an id are always
  * answered anew.
  *
  * @param <I> the validated input
@@ -26,8 +31,10 @@ final class RepeatedMessages<I, R> {
   private record Key(String messageId, Object input) {}
 
   private final Map<Key, CompletableFuture<R>> recent;
+  private final Duration repeatTimeout;
 
-  RepeatedMessages(int capacity) {
+  RepeatedMessages(int capacity, Duration repeatTimeout) {
+    this.repeatTimeout = repeatTimeout;
     this.recent =
         Collections.synchronizedMap(
             new LinkedHashMap<>(16, 0.75f, true) {
@@ -47,8 +54,12 @@ final class RepeatedMessages<I, R> {
     CompletableFuture<R> earlier = recent.putIfAbsent(key, mine);
     if (earlier != null) {
       try {
-        return earlier.join();
+        // A copy: the timeout must end this wait only, never the first delivery's own answer.
+        return earlier.copy().orTimeout(repeatTimeout.toMillis(), TimeUnit.MILLISECONDS).join();
       } catch (CompletionException e) {
+        if (e.getCause() instanceof TimeoutException) {
+          throw new StillRunningException(repeatTimeout);
+        }
         return answer(messageId, input, first); // the first delivery failed: answer this one
       }
     }
@@ -56,14 +67,24 @@ final class RepeatedMessages<I, R> {
       R answer = first.get();
       mine.complete(answer);
       return answer;
-    } catch (RuntimeException e) {
+    } catch (Throwable e) {
       recent.remove(key, mine);
-      mine.completeExceptionally(e);
+      mine.completeExceptionally(e); // an Error too, or the repeats waiting for it never wake up
       throw e;
     }
   }
 
   int size() {
     return recent.size();
+  }
+
+  /** A repeat waited the whole repeat timeout and the first delivery is still working. */
+  static final class StillRunningException extends RuntimeException {
+    StillRunningException(Duration waited) {
+      super(
+          "the first delivery of this message is still running after "
+              + waited.toMillis()
+              + " ms; retry later");
+    }
   }
 }

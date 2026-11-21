@@ -5,6 +5,7 @@ import com.jasato.mesh.comms.contracts.ContractValidator;
 import com.jasato.mesh.comms.contracts.ContractViolationException;
 import com.jasato.mesh.comms.contracts.DraftNoticeInput;
 import com.jasato.mesh.comms.contracts.Usage;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -25,13 +26,12 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * A2A glue of the draft_notice skill. Input that breaks {@code draft-notice-input.v1}, or a {@code
- * mesh.skill} message metadata value other than {@code draft_notice}, fails the task (the JSON-RPC
- * request itself was valid, so it is not an invalid-params error). A completed task carries one
- * {@code notice-draft.v1} artifact per language; every task carries the {@code usage.v1} total in
- * its metadata under {@code mesh.usage}. A repeated {@code messageId} with the same input (a
- * retried delegation) gets the drafts of its first delivery, with their usage, without drafting
- * again ({@link RepeatedMessages}).
+ * A2A glue of the draft_notice skill ({@link SkillRouter} picks it). Input that breaks {@code
+ * draft-notice-input.v1} fails the task (the JSON-RPC request itself was valid, so it is not an
+ * invalid-params error). A completed task carries one {@code notice-draft.v1} artifact per
+ * language; every task carries the {@code usage.v1} total in its metadata under {@code mesh.usage}.
+ * A repeated {@code messageId} with the same input (a retried delegation) gets the drafts of its
+ * first delivery, with their usage, without drafting again ({@link RepeatedMessages}).
  */
 public class DraftNoticeExecutor implements AgentExecutor {
 
@@ -47,23 +47,21 @@ public class DraftNoticeExecutor implements AgentExecutor {
 
   private final ContractValidator validator;
   private final NoticeService notices;
-  private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats =
-      new RepeatedMessages<>(RepeatedMessages.CAPACITY);
+  private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats;
 
-  public DraftNoticeExecutor(ContractValidator validator, NoticeService notices) {
+  /**
+   * @param repeatTimeout how long a repeated message waits for its first delivery's drafts
+   */
+  public DraftNoticeExecutor(
+      ContractValidator validator, NoticeService notices, Duration repeatTimeout) {
     this.validator = validator;
     this.notices = notices;
+    this.repeats = new RepeatedMessages<>(RepeatedMessages.CAPACITY, repeatTimeout);
   }
 
   @Override
   public void execute(RequestContext context, AgentEmitter emitter) {
     Message message = context.getMessage();
-    Object skill =
-        message == null || message.metadata() == null ? null : message.metadata().get(SKILL_KEY);
-    if (skill != null && !SKILL.equals(skill)) {
-      fail(emitter, SKILL_KEY + " must be " + SKILL + ", the only skill of this agent");
-      return;
-    }
     DraftNoticeInput input;
     try {
       input = read(message);
@@ -77,8 +75,13 @@ public class DraftNoticeExecutor implements AgentExecutor {
       return;
     }
     // A delegation retried with the same messageId gets the same drafts, paid once.
-    List<NoticeService.Drafted> drafts =
-        repeats.answer(message.messageId(), input, () -> notices.draft(input));
+    List<NoticeService.Drafted> drafts;
+    try {
+      drafts = repeats.answer(message.messageId(), input, () -> notices.draft(input));
+    } catch (RepeatedMessages.StillRunningException e) {
+      fail(emitter, e.getMessage());
+      return;
+    }
     for (NoticeService.Drafted drafted : drafts) {
       Map<String, Object> metadata = new LinkedHashMap<>();
       metadata.put("mesh.contract", "notice-draft.v1");
@@ -97,7 +100,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
     emitter.complete();
   }
 
-  private static void fail(AgentEmitter emitter, String reason) {
+  static void fail(AgentEmitter emitter, String reason) {
     reportUsage(emitter, NoticeService.total(List.of()));
     emitter.fail(emitter.newAgentMessage(List.of(new TextPart(reason, null)), null));
   }

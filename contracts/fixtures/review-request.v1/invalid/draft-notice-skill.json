@@ -1,0 +1,41 @@
+{
+  "review_id": "rev-5f0c1d2e3a4b5c6d-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "stage": "pending",
+  "opened_at": "2026-11-20T07:45:00Z",
+  "remind_at": "2026-11-20T08:00:00Z",
+  "escalate_at": "2026-11-20T08:30:00Z",
+  "deadline": "2026-11-20T10:45:00Z",
+  "actions": [
+    {
+      "action_id": "act-r2n-notice-ca",
+      "skill": "draft_notice",
+      "agent": "comms-agent",
+      "payload": {
+        "notice_id": "ntc-r2n-ca-1",
+        "incident_id": "rp-20261120-0742-r2n",
+        "action_id": "act-r2n-notice",
+        "language": "ca",
+        "title": "R2 Nord: retards de fins a 20 minuts",
+        "body": "Per una avaria a la senyalització entre Montcada i Reixac i Granollers Centre, els trens de l'R2 Nord circulen amb retards de fins a 20 minuts. Disculpeu les molèsties.",
+        "lines": [
+          "R2N"
+        ],
+        "channels": [
+          "web",
+          "app",
+          "station_display"
+        ],
+        "ai_disclosure": {
+          "generated": true,
+          "text": "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
+        },
+        "generated_by": {
+          "agent": "comms-agent",
+          "model": "gemini-2.5-flash"
+        }
+      },
+      "payload_sha256": "d7971d4f65e88de91d29d1344b07dc1fc785911432d082600970914fbc869abc"
+    }
+  ]
+}

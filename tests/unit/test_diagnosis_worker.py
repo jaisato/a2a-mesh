@@ -1,14 +1,26 @@
-"""The diagnosis worker's settings and its production guards (fake LLM, fault points)."""
+"""The diagnosis worker's settings and its production guards (fake LLM, fault points, test
+approver keys and review timers)."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from a2a_mesh.diagnosis.activities import FAULT_POINTS, fault_point
-from a2a_mesh.diagnosis.worker import WorkerSettings, build_deps
+from a2a_mesh.diagnosis.worker import WorkerSettings, approver_jwks, build_deps, review_timers
 from a2a_mesh.security import ProductionGuardError
+from tests.support.approvals import TestApprover
 
+APPROVER = TestApprover()
 DB = {"MESH_DIAGNOSIS_DB_PASSWORD": "p"}
+
+
+@pytest.fixture(autouse=True)
+def _production_jwks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test's DB settings pin a JWKS with no test marker, as production would."""
+    path = tmp_path / "console-approver.jwks.json"
+    path.write_text(json.dumps({"keys": [APPROVER.jwk]}), encoding="utf-8")
+    monkeypatch.setitem(DB, "MESH_APPROVAL_JWKS_FILE", str(path))
 
 
 def test_settings_default_to_the_compose_services() -> None:
@@ -59,3 +71,45 @@ def test_the_worker_wires_the_graph_adapters(
     deps = build_deps(WorkerSettings.from_env(DB))
     assert deps.llm.provider == "fake"
     assert deps.policy.is_requestable("draft_notice")
+
+
+def test_the_approver_jwks_is_required_and_pinned(tmp_path: Path) -> None:
+    assert WorkerSettings.from_env(DB).approver_jwks == {"keys": [APPROVER.jwk]}
+    with pytest.raises(ValueError, match="MESH_APPROVAL_JWKS_FILE is required"):
+        approver_jwks({})
+    bad = tmp_path / "bad.json"
+    for content, what in (("{", "JSONDecodeError"), ('{"keys": []}', "no keys")):
+        bad.write_text(content, encoding="utf-8")
+        with pytest.raises(ValueError, match=f"not a usable JWKS: {what}"):
+            approver_jwks({"MESH_APPROVAL_JWKS_FILE": str(bad)})
+    with pytest.raises(ValueError, match=r"not a usable JWKS: FileNotFoundError"):
+        approver_jwks({"MESH_APPROVAL_JWKS_FILE": str(tmp_path / "missing.json")})
+
+
+@pytest.mark.parametrize(
+    ("name", "marked"),
+    [("console.jwks.json", True), ("approver-test.jwks.json", True), ("approver-test.json", False)],
+)
+def test_a_test_approver_key_starts_only_in_local_and_test(
+    tmp_path: Path, name: str, marked: bool
+) -> None:
+    path = tmp_path / name
+    path.write_text(json.dumps(APPROVER.jwks if marked else {"keys": [APPROVER.jwk]}), "utf-8")
+    env = {"MESH_APPROVAL_JWKS_FILE": str(path)}
+    with pytest.raises(ProductionGuardError, match="test approver key"):
+        approver_jwks(env)
+    assert approver_jwks({**env, "MESH_ENV": "test"})["keys"][0]["kid"] == APPROVER.jwk["kid"]
+
+
+def test_review_timers_can_be_shortened_in_local_and_test_only() -> None:
+    assert review_timers({}) is None
+    assert review_timers({"MESH_ENV": "local", "MESH_REVIEW_TIMERS_SECONDS": "4,8,16"}) == (
+        4,
+        8,
+        16,
+    )
+    with pytest.raises(ProductionGuardError, match="MESH_REVIEW_TIMERS_SECONDS=4,8,16"):
+        review_timers({"MESH_REVIEW_TIMERS_SECONDS": "4,8,16"})
+    for value in ("4,8", "a,b,c", "8,4,16", "0,4,8", "4,4,8"):
+        with pytest.raises(ValueError, match="MESH_REVIEW_TIMERS_SECONDS must"):
+            review_timers({"MESH_ENV": "test", "MESH_REVIEW_TIMERS_SECONDS": value})
