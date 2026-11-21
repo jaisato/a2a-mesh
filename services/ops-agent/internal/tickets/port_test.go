@@ -88,14 +88,38 @@ func portContract(t *testing.T, fresh func(t *testing.T) store) {
 			t.Fatalf("second = %+v, %v; first %+v", second, err, first)
 		}
 	})
-	t.Run("another proposal with the same dedupe key is a conflict", func(t *testing.T) {
+	t.Run("other content under the same dedupe key is a conflict", func(t *testing.T) {
 		s := fresh(t)
 		_, _ = s.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1))
-		if _, err := s.Open(t.Context(), approved(t, "infrastructure", payloadB, jti2)); !errors.Is(err, ErrConflict) {
+		other := approved(t, "infrastructure", payloadB, jti2)
+		other.Proposal.Title = "another title"
+		if _, err := s.Open(t.Context(), other); !errors.Is(err, ErrConflict) {
 			t.Fatalf("err = %v, want ErrConflict", err)
 		}
 		if s.count(t) != 1 {
 			t.Fatal("a conflict must not open a ticket")
+		}
+	})
+	t.Run("the same content from another action is the same ticket", func(t *testing.T) {
+		s := fresh(t)
+		first, _ := s.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1))
+		again := approved(t, "infrastructure", payloadB, jti2)
+		again.Proposal.ActionID, again.Proposal.ProposalID = "act-r2n-ticket-2", "tkp-r2n-ticket-2"
+		ref, err := s.Open(t.Context(), again)
+		if err != nil || ref != first || s.count(t) != 1 {
+			t.Fatalf("ref = %+v, %v; first %+v", ref, err, first)
+		}
+	})
+	t.Run("get recovers a ref by external_ref", func(t *testing.T) {
+		s := fresh(t)
+		req := approved(t, "infrastructure", payloadA, jti1)
+		if _, err := s.Get(t.Context(), req.Proposal.DedupeKey); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("before opening: %v", err)
+		}
+		ref, _ := s.Open(t.Context(), req)
+		got, err := s.Get(t.Context(), req.Proposal.DedupeKey)
+		if err != nil || got != ref {
+			t.Fatalf("get = %+v, %v; want %+v", got, err, ref)
 		}
 	})
 	t.Run("a jti that authorised another proposal is refused and opens nothing", func(t *testing.T) {
@@ -149,6 +173,33 @@ func TestLegacyPortIsAStubUntilPR11(t *testing.T) {
 	var port Port = Legacy{}
 	if _, err := port.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1)); !errors.Is(err, ErrPortUnavailable) {
 		t.Fatalf("err = %v", err)
+	}
+	if _, err := port.Get(t.Context(), payloadA); !errors.Is(err, ErrPortUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestContentIgnoresTheIDsButNothingElse(t *testing.T) {
+	base := approved(t, "infrastructure", payloadA, jti1).Proposal
+	want, _ := ContentSHA256(base)
+	ids := base
+	ids.ProposalID, ids.ActionID = "tkp-x", "act-x"
+	if got, _ := ContentSHA256(ids); got != want {
+		t.Fatal("proposal_id and action_id must not change the content")
+	}
+	for name, edit := range map[string]func(*contracts.TicketProposal){
+		"incident":    func(p *contracts.TicketProposal) { p.IncidentID = "other" },
+		"category":    func(p *contracts.TicketProposal) { p.Category = "weather" },
+		"priority":    func(p *contracts.TicketProposal) { p.Priority = "P1" },
+		"title":       func(p *contracts.TicketProposal) { p.Title = "other" },
+		"description": func(p *contracts.TicketProposal) { p.Description = "other" },
+		"lines":       func(p *contracts.TicketProposal) { p.AffectedLines = []string{"R1"} },
+	} {
+		p := base
+		edit(&p)
+		if got, _ := ContentSHA256(p); got == want {
+			t.Errorf("%s must change the content", name)
+		}
 	}
 }
 
@@ -209,6 +260,26 @@ func TestPostgresPort(t *testing.T) {
 		}
 	})
 
+	t.Run("the stored status is returned", func(t *testing.T) {
+		p, err := NewPostgres(t.Context(), dsn, fixedNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		req := approved(t, "third_party", payloadA, "55555555-5555-4555-8555-555555555555")
+		if _, err := p.Open(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.pool.Exec(t.Context(), "UPDATE tickets SET status = 'acknowledged' WHERE external_ref = $1", req.Proposal.DedupeKey); err != nil {
+			t.Fatal(err)
+		}
+		again, err := p.Open(t.Context(), req)
+		got, errGet := p.Get(t.Context(), req.Proposal.DedupeKey)
+		if err != nil || errGet != nil || again.Status != "acknowledged" || got != again {
+			t.Fatalf("open = %+v, %v; get = %+v, %v", again, err, got, errGet)
+		}
+	})
+
 	t.Run("errors fail closed and never show the DSN", func(t *testing.T) {
 		if _, err := NewPostgres(t.Context(), "postgres://ops:secret-password@[::1", fixedNow); err == nil ||
 			regexp.MustCompile("secret-password").MatchString(err.Error()) {
@@ -226,6 +297,9 @@ func TestPostgresPort(t *testing.T) {
 		p.Close()
 		if _, err := p.Open(t.Context(), approved(t, "other", payloadA, jti1)); err == nil {
 			t.Fatal("a closed pool must fail the open")
+		}
+		if _, err := p.Get(t.Context(), payloadA); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("a closed pool must fail the get: %v", err)
 		}
 	})
 }

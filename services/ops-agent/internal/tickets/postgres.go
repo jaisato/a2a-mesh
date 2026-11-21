@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
@@ -18,7 +19,7 @@ const schema = `
 CREATE TABLE IF NOT EXISTS tickets (
 	ticket_id      text PRIMARY KEY,
 	external_ref   text NOT NULL UNIQUE,
-	payload_sha256 text NOT NULL,
+	content_sha256 text NOT NULL,
 	proposal       jsonb NOT NULL,
 	status         text NOT NULL,
 	opened_at      timestamptz NOT NULL
@@ -59,23 +60,27 @@ func (p *Postgres) Open(ctx context.Context, req OpenRequest) (contracts.TicketR
 	if err != nil {
 		return contracts.TicketRef{}, err
 	}
+	content, err := ContentSHA256(req.Proposal)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	key, opened := req.Proposal.DedupeKey, openedAt(p.now)
-	if _, err := tx.Exec(ctx, `INSERT INTO tickets (ticket_id, external_ref, payload_sha256, proposal, status, opened_at)
+	if _, err := tx.Exec(ctx, `INSERT INTO tickets (ticket_id, external_ref, content_sha256, proposal, status, opened_at)
 		VALUES ($1, $2, $3, $4, 'open', $5) ON CONFLICT (external_ref) DO NOTHING`,
-		newTicketID(), key, req.PayloadSHA256, proposal, opened); err != nil {
+		newTicketID(), key, content, proposal, opened); err != nil {
 		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
 	}
-	var id, payload string
-	if err := tx.QueryRow(ctx, `SELECT ticket_id, payload_sha256, opened_at FROM tickets WHERE external_ref = $1`, key).
-		Scan(&id, &payload, &opened); err != nil {
+	var id, storedContent, status string
+	if err := tx.QueryRow(ctx, `SELECT ticket_id, content_sha256, status, opened_at FROM tickets WHERE external_ref = $1`, key).
+		Scan(&id, &storedContent, &status, &opened); err != nil {
 		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
 	}
-	if payload != req.PayloadSHA256 {
+	if storedContent != content {
 		return contracts.TicketRef{}, ErrConflict
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO used_jti (jti, external_ref, payload_sha256, used_at)
@@ -92,5 +97,20 @@ func (p *Postgres) Open(ctx context.Context, req OpenRequest) (contracts.TicketR
 	if err := tx.Commit(ctx); err != nil {
 		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
 	}
-	return ticketRef(id, key, opened), nil
+	return ticketRef(id, key, status, opened), nil
+}
+
+// Get implements Port.
+func (p *Postgres) Get(ctx context.Context, externalRef string) (contracts.TicketRef, error) {
+	var id, status string
+	var opened time.Time
+	err := p.pool.QueryRow(ctx, `SELECT ticket_id, status, opened_at FROM tickets WHERE external_ref = $1`, externalRef).
+		Scan(&id, &status, &opened)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return contracts.TicketRef{}, ErrNotFound
+	case err != nil:
+		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
+	}
+	return ticketRef(id, externalRef, status, opened), nil
 }

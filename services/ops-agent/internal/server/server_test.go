@@ -534,6 +534,10 @@ func (b brokenPort) Open(context.Context, tickets.OpenRequest) (contracts.Ticket
 	return contracts.TicketRef{}, b.err
 }
 
+func (b brokenPort) Get(context.Context, string) (contracts.TicketRef, error) {
+	return contracts.TicketRef{}, b.err
+}
+
 func TestStoreFailuresFailTheTask(t *testing.T) {
 	for want, port := range map[string]tickets.Port{
 		"ticket_store_unavailable": brokenPort{errors.New("connection refused")},

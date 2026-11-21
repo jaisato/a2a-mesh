@@ -3,6 +3,7 @@ package tickets
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -12,8 +13,10 @@ import (
 
 // The Port errors are fixed reason codes, safe to return to the caller.
 var (
-	// ErrConflict: a ticket with this dedupe key exists for a different proposal.
+	// ErrConflict: a ticket with this dedupe key exists with different content.
 	ErrConflict = errors.New("ticket_conflict")
+	// ErrNotFound: no ticket has this external_ref.
+	ErrNotFound = errors.New("ticket_not_found")
 	// ErrJTIReused: the approval's jti already authorised a different proposal.
 	ErrJTIReused = errors.New("approval_jti_reused")
 	// ErrPortUnavailable: the configured port cannot open tickets.
@@ -29,12 +32,28 @@ type OpenRequest struct {
 }
 
 // Port opens tickets (the TicketPort of the design). Open is idempotent by the proposal's
-// dedupe_key: the same approved proposal, re-delivered or approved again, returns the same
-// ticket-ref.v1 and opens nothing new; a different proposal with that dedupe key is ErrConflict.
-// A jti authorises one proposal only: replaying it with that proposal is a re-delivery, with any
-// other it is ErrJTIReused. The jti is recorded atomically with the ticket.
+// dedupe_key and compares content only (ContentSHA256), as legacy-to-ai does: the same content,
+// re-delivered, approved again or proposed by another action, returns the same ticket-ref.v1 and
+// opens nothing new; other content under that dedupe key is ErrConflict. One jti binds one
+// payload: re-presenting it with that payload returns the first result, with another payload it
+// is ErrJTIReused. The jti is recorded atomically with the ticket. Get recovers a ticket-ref by
+// its external_ref (the dedupe key) or returns ErrNotFound.
 type Port interface {
 	Open(ctx context.Context, req OpenRequest) (contracts.TicketRef, error)
+	Get(ctx context.Context, externalRef string) (contracts.TicketRef, error)
+}
+
+// ContentSHA256 is the JCS SHA-256 of what a ticket says (incident_id, category, priority, title,
+// description, affected_lines), without the ids of the proposal and of the action behind it.
+func ContentSHA256(p contracts.TicketProposal) (string, error) {
+	doc, err := json.Marshal(map[string]any{
+		"incident_id": p.IncidentID, "category": p.Category, "priority": p.Priority, "title": p.Title,
+		"description": p.Description, "affected_lines": p.AffectedLines,
+	})
+	if err != nil {
+		return "", err
+	}
+	return contracts.CanonicalSHA256(doc)
 }
 
 // PortInternal is the port name of the agent's own ticket store, in memory or in Postgres.
@@ -45,8 +64,8 @@ func newTicketID() string { return "tkt-" + rand.Text() }
 // openedAt is second-precision UTC, so a ticket read back from Postgres equals the one first returned.
 func openedAt(now func() time.Time) time.Time { return now().UTC().Truncate(time.Second) }
 
-func ticketRef(id, externalRef string, opened time.Time) contracts.TicketRef {
-	return contracts.TicketRef{TicketID: id, ExternalRef: externalRef, Port: PortInternal, Status: "open",
+func ticketRef(id, externalRef, status string, opened time.Time) contracts.TicketRef {
+	return contracts.TicketRef{TicketID: id, ExternalRef: externalRef, Port: PortInternal, Status: status,
 		OpenedAt: opened.UTC().Format(time.RFC3339)}
 }
 
@@ -61,7 +80,7 @@ type Memory struct {
 
 type memoryTicket struct {
 	ref           contracts.TicketRef
-	payloadSHA256 string
+	contentSHA256 string
 	proposal      contracts.TicketProposal
 }
 
@@ -79,18 +98,22 @@ func (m *Memory) Len() int {
 
 // Open implements Port.
 func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, error) {
+	content, err := ContentSHA256(req.Proposal)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := req.Proposal.DedupeKey
 	existing, found := m.tickets[key]
-	if found && existing.payloadSHA256 != req.PayloadSHA256 {
+	if found && existing.contentSHA256 != content {
 		return contracts.TicketRef{}, ErrConflict
 	}
 	if bound, used := m.jtis[req.JTI]; used && bound != req.PayloadSHA256 {
 		return contracts.TicketRef{}, ErrJTIReused
 	}
 	if !found {
-		existing = memoryTicket{ref: ticketRef(newTicketID(), key, openedAt(m.now)), payloadSHA256: req.PayloadSHA256,
+		existing = memoryTicket{ref: ticketRef(newTicketID(), key, "open", openedAt(m.now)), contentSHA256: content,
 			proposal: req.Proposal}
 		m.tickets[key] = existing
 	}
@@ -98,11 +121,28 @@ func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, 
 	return existing.ref, nil
 }
 
+// Get implements Port.
+func (m *Memory) Get(_ context.Context, externalRef string) (contracts.TicketRef, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ticket, ok := m.tickets[externalRef]
+	if !ok {
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return ticket.ref, nil
+}
+
 // Legacy is the seam of the legacy-to-ai port (P2's POST /internal/v1/support-tickets with
 // Idempotency-Key = dedupe_key). The real adapter arrives in PR 11; until then it opens nothing.
+// legacy-to-ai keeps only an approval reference, so that adapter must keep used_jti locally.
 type Legacy struct{}
 
 // Open implements Port.
 func (Legacy) Open(context.Context, OpenRequest) (contracts.TicketRef, error) {
+	return contracts.TicketRef{}, ErrPortUnavailable
+}
+
+// Get implements Port.
+func (Legacy) Get(context.Context, string) (contracts.TicketRef, error) {
 	return contracts.TicketRef{}, ErrPortUnavailable
 }
