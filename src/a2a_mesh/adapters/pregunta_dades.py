@@ -15,9 +15,9 @@ Keycloak client credentials behind the same protocol.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, cast
 
 import httpx2
 from mcp import Client
@@ -45,6 +45,8 @@ P4_TOKEN_SOURCE_ENV: Final = "MESH_P4_TOKEN_SOURCE"  # noqa: S105 - a variable n
 P4_TOKEN_FILE_ENV: Final = "MESH_P4_TOKEN_FILE"  # noqa: S105 - a variable name
 SOURCE: Final = "pregunta-dades"
 _TIMEOUT_SECONDS: Final = 10.0
+# One P4 answer is a catalog page or at most 500 rows (its own limit): a few hundred KiB at most.
+MAX_ANSWER_BYTES: Final = 1024 * 1024
 _MAX_METRICS: Final = 25
 _MAX_ROWS: Final = 20
 _MAX_FIELDS: Final = 12
@@ -61,6 +63,49 @@ class P4Unavailable(Exception):  # noqa: N818 - named like the other adapters' e
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(f"pregunta-dades unavailable: {reason}")
+
+
+class _Capped(httpx2.AsyncByteStream):
+    def __init__(self, inner: httpx2.AsyncByteStream, guard: "_Guard") -> None:
+        self._inner = inner
+        self._guard = guard
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        read = 0
+        async for chunk in self._inner:
+            read += len(chunk)
+            if read > self._guard.limit:
+                self._guard.too_large = True
+                raise P4Unavailable("response_too_large")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
+class _Guard(httpx2.AsyncBaseTransport):
+    """Caps every answer's bytes and remembers a 401 or 403, so a refusal is named as such."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport, limit: int) -> None:
+        self._inner = inner
+        self.limit = limit
+        self.too_large = False
+        self.rejected = False
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self._inner.handle_async_request(request)
+        if response.status_code in {401, 403}:
+            self.rejected = True
+        stream = cast("httpx2.AsyncByteStream", response.stream)
+        return httpx2.Response(
+            response.status_code,
+            headers=response.headers,
+            stream=_Capped(stream, self),
+            extensions=response.extensions,
+        )
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
 
 
 class TokenSource(Protocol):
@@ -151,6 +196,7 @@ class PreguntaDades:
         *,
         timeout_seconds: float = _TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
+        max_answer_bytes: int = MAX_ANSWER_BYTES,
     ) -> None:
         parts = httpx2.URL(url)
         if parts.scheme not in {"http", "https"} or not parts.host or parts.query or parts.userinfo:
@@ -162,18 +208,20 @@ class PreguntaDades:
         self._tokens = tokens
         self._timeout = timeout_seconds
         self._transport = transport
+        self._max_answer_bytes = max_answer_bytes
 
     async def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """One tool call; the structured answer, or ``P4Unavailable``."""
         token = await self._tokens.token()
         headers = {"Authorization": f"Bearer {token}", "X-Tenant-Id": self._tenant}
+        guard = _Guard(self._transport or httpx2.AsyncHTTPTransport(), self._max_answer_bytes)
         try:
             async with (
                 httpx2.AsyncClient(
                     headers=headers,
                     timeout=self._timeout,
                     follow_redirects=False,
-                    transport=self._transport,
+                    transport=guard,
                 ) as http,
                 Client(
                     streamable_http_client(self._url, http_client=http),
@@ -186,7 +234,8 @@ class PreguntaDades:
                     name, dict(arguments), read_timeout_seconds=self._timeout
                 )
         except Exception as error:
-            raise P4Unavailable("unreachable") from error
+            reason = "token_rejected" if guard.rejected else "unreachable"
+            raise P4Unavailable("response_too_large" if guard.too_large else reason) from error
         if result.is_error or not isinstance(result.structured_content, dict):
             raise P4Unavailable("tool_error")
         return result.structured_content

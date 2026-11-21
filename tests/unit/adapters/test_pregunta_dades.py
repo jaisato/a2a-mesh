@@ -97,8 +97,8 @@ async def test_query_metric_drops_the_sql_and_bounds_rows(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("tenant", "token", "reason"),
     [
-        (TENANT, "wrong.token.value", "unreachable"),  # 401
-        ("other-tenant", TOKEN, "unreachable"),  # 403
+        (TENANT, "wrong.token.value", "token_rejected"),  # 401
+        ("other-tenant", TOKEN, "token_rejected"),  # 403
         (TENANT, "not a token", "token_unavailable"),
     ],
 )
@@ -113,6 +113,35 @@ async def test_refusals_are_typed_errors(
             await client.list_metrics(domain=None, search=None)
     assert raised.value.reason == reason
     assert TOKEN not in str(raised.value)
+
+
+@pytest.mark.anyio
+async def test_an_oversized_answer_is_cut_off(tmp_path: Path) -> None:
+    async with p4([], []) as transport:
+        small = PreguntaDades(
+            "http://p4.test:8080/mcp",
+            TENANT,
+            token_file(tmp_path),
+            transport=transport,
+            max_answer_bytes=4096,  # the 30 fake rows of query_metric are far bigger
+        )
+        with pytest.raises(P4Unavailable) as raised:
+            await small.query_metric(
+                metrics=["rodalies_punctuality_pct"],
+                dimensions=[],
+                granularity=None,
+                filters={},
+                limit=50,
+            )
+    assert raised.value.reason == "response_too_large"
+
+
+@pytest.mark.anyio
+async def test_an_absent_p4_is_unreachable(tmp_path: Path) -> None:
+    client = PreguntaDades("http://127.0.0.1:1/mcp", TENANT, token_file(tmp_path))
+    with pytest.raises(P4Unavailable) as raised:
+        await client.list_metrics(domain=None, search=None)
+    assert raised.value.reason == "unreachable"
 
 
 @pytest.mark.anyio
