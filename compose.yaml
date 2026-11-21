@@ -3,6 +3,7 @@
 #   docker compose --env-file docker/versions.env [--env-file .env.local] \
 #     -f compose.yaml -f compose.local.yaml ...
 # The services reach each other on the default network by service name (http://comms-agent:8080).
+# Images are tagged with the project name (COMPOSE_PROJECT_NAME, default a2a-mesh; make exports it).
 name: a2a-mesh
 
 # Hardening every service gets: merge it with `<<: *hardened`.
@@ -23,7 +24,7 @@ services:
       args:
         MAVEN_IMAGE: ${MAVEN_IMAGE:?pass --env-file docker/versions.env (use make)}
         JRE_IMAGE: ${JRE_IMAGE:?pass --env-file docker/versions.env (use make)}
-    image: a2a-mesh/comms-agent:local
+    image: a2a-mesh/comms-agent:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     mem_limit: 512m
     environment:
       # Unset means production, which refuses the fake LLM; compose.local.yaml sets local.
@@ -53,7 +54,7 @@ services:
       dockerfile: services/ops-agent/Dockerfile
       args:
         GO_IMAGE: ${GO_IMAGE:?pass --env-file docker/versions.env (use make)}
-    image: a2a-mesh/ops-agent:local
+    image: a2a-mesh/ops-agent:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     mem_limit: 64m
     environment:
       # Unset means production, which refuses the in-memory ticket store and the TCK scenarios.
@@ -85,7 +86,7 @@ services:
       args:
         UV_IMAGE: ${UV_IMAGE:?pass --env-file docker/versions.env (use make)}
         PYTHON_IMAGE: ${PYTHON_IMAGE:?pass --env-file docker/versions.env (use make)}
-    image: a2a-mesh/python:local
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     command: ["mesh-tools"]
     mem_limit: 128m  # about 56 MiB in use after the five scenarios
     environment:
@@ -103,7 +104,7 @@ services:
   diagnosis-agent:
     <<: *hardened
     build: *python-build
-    image: a2a-mesh/python:local
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     command: ["diagnosis-agent"]
     mem_limit: 256m  # about 117 MiB in use after the five scenarios
     depends_on:

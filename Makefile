@@ -8,6 +8,9 @@ GO_CONTRACTS := services/ops-agent/internal/contracts/schemas
 # the local file runs services as you so they can read the 0600 keys of `make keys`.
 COMPOSE := docker compose --env-file docker/versions.env $(if $(wildcard .env.local),--env-file .env.local) \
 	-f compose.yaml -f compose.local.yaml
+# One Compose project (and image tag) per stack, so parallel worktrees neither rebuild nor tear down
+# each other's stack: `make up COMPOSE_PROJECT_NAME=a2a-mesh-pr8`. Host ports are still shared.
+export COMPOSE_PROJECT_NAME ?= a2a-mesh
 export MESH_UID := $(shell id -u)
 export MESH_GID := $(shell id -g)
 # One ES256 card signing key per agent and the trust file that pins them, plus a TEST approver key
