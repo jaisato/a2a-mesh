@@ -163,7 +163,13 @@ def test_minter_signs_console_approvals_verified_by_shared_verifier(tmp_path: Pa
         notice,
         final_payload,
         subject="kc-approver-uuid",
-        roles=["incident-approver", "incident-viewer"],
+        roles=[
+            "default-roles-mesh",
+            "incident-approver",
+            "incident-viewer",
+            "offline_access",
+            "uma_authorization",
+        ],
         now=now,
     )
     claims = verify_approval(
@@ -175,6 +181,7 @@ def test_minter_signs_console_approvals_verified_by_shared_verifier(tmp_path: Pa
     )
     assert claims["iss"] == "mesh-console"
     assert claims["sub"] == "kc-approver-uuid"
+    assert claims["roles"] == ["incident-approver", "incident-viewer"]
     assert claims["exp"] - claims["iat"] == 600
     assert claims["act"]["payload_sha256"] == final_hash
 

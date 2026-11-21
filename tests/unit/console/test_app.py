@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 
-from a2a_mesh.console.app import CSP_POLICY, ConsoleDeps, build_app
+from a2a_mesh.console.app import ConsoleDeps, build_app, build_csp_policy
 from a2a_mesh.console.approvals import ApprovalMinter
 from a2a_mesh.console.audit import AuditStore
 from a2a_mesh.console.auth import OidcAuthenticator
@@ -349,13 +349,20 @@ def _extract_csrf(html: str) -> str:
     return match.group(1)
 
 
+EXPECTED_CSP = build_csp_policy("http://127.0.0.1:18089/realms/mesh/protocol/openid-connect/logout")
+
+
 def _assert_security_headers(response: httpx.Response) -> None:
-    assert response.headers["content-security-policy"] == CSP_POLICY
+    assert response.headers["content-security-policy"] == EXPECTED_CSP
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["x-content-type-options"] == "nosniff"
     assert "<script>" not in response.text
     assert "<style" not in response.text
     assert 'style="' not in response.text
+    if "<head>" in response.text:
+        assert '"includeIndicatorStyles":false' in response.text
+        assert '"allowEval":false' in response.text
+        assert '"allowScriptTags":false' in response.text
 
 
 @pytest.mark.anyio
@@ -630,10 +637,39 @@ async def test_rbac_deny_by_default_csrf_refusal_and_sse_stream(tmp_path: Path) 
             assert (await client.get(f"/auth/callback?code=x&state={st}")).status_code == 401
             kc.fail_token = False
 
-            # Unknown task returns 404
+            # Unknown task returns 404; panel logs review_shown with via="panel"
             assert (await client.get("/incidents/no-such-task")).status_code == 404
             assert (await client.get("/incidents/no-such-task/panel")).status_code == 404
+            before_panel = len(await deps.audit.list_all())
             assert (await client.get("/incidents/task-1/panel")).status_code == 200
+            after_panel = await deps.audit.list_all()
+            assert len(after_panel) == before_panel + 1
+            assert after_panel[-1].kind == "review_shown"
+            assert after_panel[-1].details["via"] == "panel"
+
+            # SSE stream stops when session is revoked mid-stream
+            revoked_cookie = client.cookies[SESSION_COOKIE]
+            diag.poll_steps = [
+                {
+                    "id": "task-sse-revoke",
+                    "contextId": "ctx",
+                    "status": {"state": "TASK_STATE_WORKING"},
+                    "metadata": {"mesh.seq": 1},
+                    "artifacts": [],
+                },
+            ]
+            orig_is_active = deps.sessions.is_session_active
+
+            async def _revoke_on_second_tick(raw_token: str | None) -> bool:
+                await deps.sessions.delete_session(revoked_cookie)
+                return await orig_is_active(raw_token)
+
+            deps.sessions.is_session_active = _revoke_on_second_tick  # type: ignore[method-assign]
+            sse_revoked = await client.get("/incidents/task-sse-revoke/events")
+            assert "event: done\ndata: session_expired" in sse_revoked.text
+            deps.sessions.is_session_active = orig_is_active  # type: ignore[method-assign]
+            # Re-login as approver after revocation test
+            await _login(client, kc, sub="kc-app", username="approver", roles=[ROLE_APPROVER])
 
             # Unknown scenario -> 400; closed review -> 409; unknown action -> 400
             a_csrf = _extract_csrf((await client.get("/incidents")).text)
@@ -716,6 +752,30 @@ async def test_rbac_deny_by_default_csrf_refusal_and_sse_stream(tmp_path: Path) 
             ).status_code == 404
 
             # Diagnosis backend failure surfaces 502 / SSE error / list error gracefully
+            # Submit failure after approval minting still logs decision_rejected with jti hash!
+            diag.fail_rpc = False
+            orig_submit = deps.diagnosis.submit_review
+
+            async def _fail_submit(*_a: Any, **_kw: Any) -> dict[str, Any]:
+                from a2a_mesh.console.clients import DiagnosisError
+
+                raise DiagnosisError("diagnosis unreachable")
+
+            deps.diagnosis.submit_review = _fail_submit  # type: ignore[method-assign]
+            before_502 = len(await deps.audit.list_all())
+            assert (
+                await client.post(
+                    "/incidents/task-1/review",
+                    data={"csrf_token": a_csrf, "action_id": "act-ticket-1", "decision": "approve"},
+                )
+            ).status_code == 502
+            after_502 = await deps.audit.list_all()
+            assert len(after_502) == before_502 + 1
+            assert after_502[-1].kind == "decision_rejected"
+            assert after_502[-1].result_ref == "diagnosis_unavailable"
+            assert after_502[-1].approval_jti_sha256 is not None
+            deps.diagnosis.submit_review = orig_submit  # type: ignore[method-assign]
+
             diag.fail_rpc = True
             assert (await client.get("/incidents")).status_code == 200
             assert (await client.get("/incidents/task-1")).status_code == 502
@@ -747,6 +807,7 @@ async def test_rbac_deny_by_default_csrf_refusal_and_sse_stream(tmp_path: Path) 
         ) as anon:
             assert (await anon.post("/incidents")).status_code == 401
             assert (await anon.post("/incidents/task-1/review")).status_code == 401
+            assert (await anon.get("/incidents/task-1/panel")).status_code == 401
             assert (await anon.get("/incidents/task-1/events")).status_code == 401
             anon_logout = await anon.post("/auth/logout")
             assert anon_logout.status_code == 303

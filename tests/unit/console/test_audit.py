@@ -96,6 +96,11 @@ async def test_database_triggers_refuse_update_and_delete(tmp_path: Path) -> Non
         ("UPDATE audit_events SET details_json = 'not-json' WHERE seq = 2", "column_mismatch"),
         ("UPDATE audit_events SET details_json = '[]' WHERE seq = 2", "column_mismatch"),
         (
+            "UPDATE audit_events SET details_json = '{\"fresh\": 1}' WHERE seq = 2",
+            "column_mismatch",
+        ),
+        ("UPDATE audit_events SET details_json = '{\"fresh\":1}' WHERE seq = 2", "column_mismatch"),
+        (
             "UPDATE audit_events SET event_hash = 'sha256:' || "
             "replace(hex(zeroblob(32)), '0', 'f') WHERE seq = 2",
             "hash_mismatch",
@@ -116,12 +121,14 @@ async def test_tampering_bypassing_triggers_is_detected_by_verifier(
     store, engine = await _sqlite_store(tmp_path)
     try:
         await store.append(kind="auth_login", actor_sub="sub-1")
-        await store.append(kind="review_shown", actor_sub="sub-1", incident_id="INC-1")
+        await store.append(
+            kind="review_shown", actor_sub="sub-1", incident_id="INC-1", details={"fresh": True}
+        )
         # Simulate an attacker with DDL privileges dropping triggers before tampering.
         async with engine.begin() as conn:
             await conn.execute(text("DROP TRIGGER audit_events_no_update"))
             await conn.execute(text("DROP TRIGGER audit_events_no_delete"))
-            await conn.execute(text(mutation))
+            await conn.exec_driver_sql(mutation)
         with pytest.raises(AuditIntegrityError) as exc_info:
             await store.verify_chain()
         assert exc_info.value.code == expected_code

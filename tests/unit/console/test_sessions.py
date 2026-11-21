@@ -87,14 +87,19 @@ async def test_session_hashing_rotation_timeouts_and_csrf(tmp_path: Path) -> Non
         assert store.verify_csrf(s2, "wrong") is False
         assert store.verify_csrf(s2, None) is False
 
-        # Activity refreshes last_seen_at up to absolute timeout
+        # Read-only active check does NOT extend idle timeout
+        assert await store.is_session_active(None) is False
+        assert await store.is_session_active("unknown") is False
+        assert await store.is_session_active(raw2) is True
         now[0] += timedelta(seconds=200)
+        assert await store.is_session_active(raw2) is True
         refreshed = await store.get_session(raw2)
         assert refreshed is not None
         assert refreshed.last_seen_at == now[0]
 
-        # Idle timeout expires session
+        # Idle timeout expires session (detected by read-only check too)
         now[0] += timedelta(seconds=301)
+        assert await store.is_session_active(raw2) is False
         assert await store.get_session(raw2) is None
 
         # Absolute timeout expires even an active session

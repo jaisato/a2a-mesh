@@ -354,11 +354,13 @@ class AuditStore:
                 raise AuditIntegrityError("noncanonical_record", seq=seq) from None
             if not isinstance(parsed, dict) or reencoded != raw_record:
                 raise AuditIntegrityError("noncanonical_record", seq=seq)
+            raw_details = str(row["details_json"])
             try:
-                details = loads_exact(str(row["details_json"]))
+                details = loads_exact(raw_details)
+                canonical_details = canonical_json(details).decode("utf-8")
             except CanonicalizationError:
                 raise AuditIntegrityError("column_mismatch", seq=seq) from None
-            if not isinstance(details, dict):
+            if not isinstance(details, dict) or canonical_details != raw_details:
                 raise AuditIntegrityError("column_mismatch", seq=seq)
             expected_body = _body_dict(
                 seq=seq,
@@ -375,7 +377,7 @@ class AuditStore:
                 details=details,
                 previous_hash=str(row["previous_hash"]),
             )
-            if parsed != expected_body:
+            if canonical_json(expected_body).decode("utf-8") != raw_record:
                 raise AuditIntegrityError("column_mismatch", seq=seq)
             computed = compute_event_hash(raw_record)
             if str(row["event_hash"]) != computed:

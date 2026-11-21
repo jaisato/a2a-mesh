@@ -149,18 +149,14 @@ class SessionStore:
                 (
                     await conn.execute(
                         text(
-                            "SELECT state, nonce, code_verifier, next_path, expires_at "
-                            "FROM console_oidc_flows WHERE flow_id_hash = :fid"
+                            "DELETE FROM console_oidc_flows WHERE flow_id_hash = :fid "
+                            "RETURNING state, nonce, code_verifier, next_path, expires_at"
                         ),
                         {"fid": flow_hash},
                     )
                 )
                 .mappings()
                 .first()
-            )
-            await conn.execute(
-                text("DELETE FROM console_oidc_flows WHERE flow_id_hash = :fid"),
-                {"fid": flow_hash},
             )
         if row is None:
             return None
@@ -282,6 +278,32 @@ class SessionStore:
             expires_at=expires_at,
         )
 
+    async def is_session_active(self, raw_token: str | None) -> bool:
+        """Read-only validity check that does not extend ``last_seen_at`` (used by SSE streams)."""
+        if not raw_token:
+            return False
+        now = self._clock().astimezone(UTC)
+        sid = _token_hash(raw_token)
+        async with self._engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT last_seen_at, expires_at "
+                            "FROM console_sessions WHERE session_id_hash = :sid"
+                        ),
+                        {"sid": sid},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return False
+        last_seen_at = _parse_iso(str(row["last_seen_at"]))
+        expires_at = _parse_iso(str(row["expires_at"]))
+        return now < expires_at and now - last_seen_at < self._idle
+
     async def delete_session(self, raw_token: str | None) -> ConsoleSession | None:
         if not raw_token:
             return None
@@ -291,19 +313,15 @@ class SessionStore:
                 (
                     await conn.execute(
                         text(
-                            "SELECT subject, username, roles_json, csrf_token, id_token_hint, "
-                            "created_at, last_seen_at, expires_at "
-                            "FROM console_sessions WHERE session_id_hash = :sid"
+                            "DELETE FROM console_sessions WHERE session_id_hash = :sid "
+                            "RETURNING subject, username, roles_json, csrf_token, id_token_hint, "
+                            "created_at, last_seen_at, expires_at"
                         ),
                         {"sid": sid},
                     )
                 )
                 .mappings()
                 .first()
-            )
-            await conn.execute(
-                text("DELETE FROM console_sessions WHERE session_id_hash = :sid"),
-                {"sid": sid},
             )
         if row is None:
             return None

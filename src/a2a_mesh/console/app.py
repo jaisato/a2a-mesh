@@ -17,11 +17,12 @@ Security properties enforced on every response and route:
 
 import asyncio
 import json
+import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -64,21 +65,30 @@ __all__ = [
     "TEMPLATES_DIR",
     "ConsoleDeps",
     "build_app",
+    "build_csp_policy",
 ]
 
 _PKG_DIR: Final = Path(__file__).resolve().parent
 STATIC_DIR: Final = _PKG_DIR / "static"
 TEMPLATES_DIR: Final = _PKG_DIR / "templates"
-CSP_POLICY: Final = (
-    "default-src 'self'; "
-    "script-src 'self'; "
-    "style-src 'self'; "
-    "img-src 'self'; "
-    "object-src 'none'; "
-    "base-uri 'none'; "
-    "form-action 'self'; "
-    "frame-ancestors 'none'"
-)
+
+
+def build_csp_policy(logout_endpoint: str | None = None) -> str:
+    """Build strict CSP; include the OIDC RP-initiated logout endpoint in ``form-action``."""
+    form_action = f"'self' {logout_endpoint}" if logout_endpoint else "'self'"
+    return (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self'; "
+        "img-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        f"form-action {form_action}; "
+        "frame-ancestors 'none'"
+    )
+
+
+CSP_POLICY: Final = build_csp_policy()
 
 
 @dataclass(slots=True)
@@ -132,12 +142,14 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
             message=message,
         )
 
+    csp_policy = build_csp_policy(deps.auth.logout_endpoint)
+
     @app.middleware("http")
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
-        response.headers["Content-Security-Policy"] = CSP_POLICY
+        response.headers["Content-Security-Policy"] = csp_policy
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         if not request.url.path.startswith("/static/"):
@@ -245,7 +257,7 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
         code = request.query_params.get("code") or ""
         state = request.query_params.get("state") or ""
         flow = await deps.sessions.consume_oidc_flow(request.cookies.get(OIDC_FLOW_COOKIE))
-        if flow is None or not state or flow.state != state:
+        if flow is None or not state or not secrets.compare_digest(flow.state, state):
             resp = error_page(
                 400, "Estado OIDC inválido", "La solicitud de acceso caducó o no coincide."
             )
@@ -382,7 +394,26 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
             result_ref=scenario_id,
             details={"scenario_id": scenario_id, "fresh": fresh},
         )
-        return RedirectResponse(url=f"/incidents/{task_id}", status_code=303)
+        return RedirectResponse(url=f"/incidents/{quote(task_id, safe='')}", status_code=303)
+
+    async def record_review_shown(
+        session: ConsoleSession, view: dict[str, Any], *, via: str
+    ) -> None:
+        review = view["review_request"]
+        if review is None:
+            return
+        await deps.audit.append(
+            kind="review_shown",
+            actor_sub=session.subject,
+            incident_id=str(review["incident_id"]),
+            task_id=view["id"],
+            result_ref=str(review["review_id"]),
+            details={
+                "stage": review["stage"],
+                "action_ids": [a["action_id"] for a in review["actions"]],
+                "via": via,
+            },
+        )
 
     @app.get("/incidents/{task_id}", response_class=HTMLResponse)
     async def incident_detail(task_id: str, request: Request) -> Response:
@@ -398,26 +429,21 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
                 404, "Incidencia no encontrada", "La tarea no existe.", session=session
             )
         view = extract_task_view(task)
-        if view["review_request"] is not None:
-            review = view["review_request"]
-            await deps.audit.append(
-                kind="review_shown",
-                actor_sub=session.subject,
-                incident_id=str(review["incident_id"]),
-                task_id=view["id"],
-                result_ref=str(review["review_id"]),
-                details={
-                    "stage": review["stage"],
-                    "action_ids": [a["action_id"] for a in review["actions"]],
-                },
-            )
+        await record_review_shown(session, view, via="detail")
         return render("incident_detail.html", session=session, task=view, error_code=None)
 
     @app.get("/incidents/{task_id}/panel", response_class=HTMLResponse)
     async def incident_panel(task_id: str, request: Request) -> Response:
-        session, err = await require_viewer(request)
-        if err is not None or session is None:
-            return err or error_page(401, "Sesión requerida", "Inicia sesión.")
+        session = await current_session(request)
+        if session is None:
+            return Response(status_code=401)
+        if not session.can_view:
+            return error_page(
+                403,
+                "Acceso denegado",
+                "Tu cuenta no tiene el rol incident-viewer ni incident-approver.",
+                session=session,
+            )
         try:
             task = await deps.diagnosis.get_task(task_id)
         except DiagnosisError as exc:
@@ -426,11 +452,14 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
             return error_page(
                 404, "Incidencia no encontrada", "La tarea no existe.", session=session
             )
-        return render("incident_panel.html", session=session, task=extract_task_view(task))
+        view = extract_task_view(task)
+        await record_review_shown(session, view, via="panel")
+        return render("incident_panel.html", session=session, task=view)
 
     @app.get("/incidents/{task_id}/events")
     async def incident_events(task_id: str, request: Request) -> Response:
-        session = await current_session(request)
+        raw_token = request.cookies.get(SESSION_COOKIE)
+        session = await deps.sessions.get_session(raw_token)
         if session is None:
             return Response(status_code=401)
         if not session.can_view:
@@ -438,8 +467,11 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
 
         async def stream() -> AsyncIterator[str]:
             last_signature: tuple[str, int, str] | None = None
-            for _ in range(deps.sse_max_ticks):
+            for tick in range(deps.sse_max_ticks):
                 if await request.is_disconnected():
+                    break
+                if tick > 0 and not await deps.sessions.is_session_active(raw_token):
+                    yield "event: done\ndata: session_expired\n\n"
                     break
                 try:
                     task = await deps.diagnosis.get_task(task_id)
@@ -565,6 +597,17 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
                 error_code=refused.code,
             )
         except DiagnosisError as exc:
+            await deps.audit.append(
+                kind="decision_rejected",
+                actor_sub=session.subject,
+                incident_id=str(review["incident_id"]),
+                task_id=view["id"],
+                action_id=action_id,
+                payload_sha256=final_sha256,
+                approval_jti_sha256=minted.jti_sha256 if minted is not None else None,
+                result_ref="diagnosis_unavailable",
+                details={"decision": decision, "review_id": review["review_id"]},
+            )
             return error_page(502, "Error de diagnóstico", str(exc), session=session)
 
         await deps.audit.append(
@@ -582,7 +625,7 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
                 "agent": action["agent"],
             },
         )
-        return RedirectResponse(url=f"/incidents/{task_id}", status_code=303)
+        return RedirectResponse(url=f"/incidents/{quote(view['id'], safe='')}", status_code=303)
 
     @app.get("/audit", response_class=HTMLResponse)
     async def audit_log(request: Request) -> Response:

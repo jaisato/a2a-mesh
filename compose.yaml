@@ -130,7 +130,7 @@ services:
     image: ${POSTGRES_IMAGE:?pass --env-file docker/versions.env (use make)}
     # The image's own postgres user (uid 999), so the entrypoint needs no root, chown or gosu.
     user: "999:999"
-    mem_limit: 256m  # about 126 MiB in use, idle, after both schemas
+    mem_limit: 320m  # about 222 MiB in use with 7 service databases (including keycloak and mesh_console)
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make bootstrap}
     tmpfs:
@@ -304,8 +304,7 @@ services:
     mem_limit: 768m
     tmpfs:
       - /tmp:size=64m,mode=1777
-      - /opt/keycloak/data/import:size=4m,uid=1000,gid=0,mode=0700
-      - /opt/keycloak/data/tmp:size=64m,uid=1000,gid=0,mode=0700
+      - /opt/keycloak/data:size=64m,uid=1000,gid=0,mode=0700
     depends_on:
       postgres-init:
         condition: service_completed_successfully
@@ -321,7 +320,6 @@ services:
       KC_PROXY_HEADERS: xforwarded
       KC_HOSTNAME: ${MESH_KEYCLOAK_PUBLIC_URL:-https://auth.mesh.jasato.com}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
-      KC_HOSTNAME_STRICT: "false"
       KC_HEALTH_ENABLED: "true"
       KEYCLOAK_CONSOLE_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_CLIENT_SECRET:?run make bootstrap}
       MESH_CONSOLE_PUBLIC_URL: ${MESH_CONSOLE_PUBLIC_URL:-https://mesh.jasato.com}

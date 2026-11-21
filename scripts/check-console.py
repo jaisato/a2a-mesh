@@ -35,7 +35,7 @@ import uuid
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -106,6 +106,18 @@ def _follow_redirects(
     raise SystemExit("too many redirects during OIDC login")
 
 
+def _allow_loopback_secure_cookies(client: httpx.Client) -> None:
+    """Mirror W3C Secure Contexts (RFC 6265bis) in Python's CookieJar for loopback HTTP only.
+
+    Browsers treat ``http://127.0.0.1`` and ``http://localhost`` as potentially trustworthy origins
+    and return Keycloak 26's ``Secure; SameSite=None`` auth-session cookies over loopback HTTP.
+    Python's stdlib ``http.cookiejar`` does not, so relax ``secure`` strictly for loopback hosts.
+    """
+    for cookie in client.cookies.jar:
+        if cookie.secure and cookie.domain in {"127.0.0.1", "localhost"}:
+            cookie.secure = False
+
+
 def oidc_login(console_url: str, username: str, password: str) -> httpx.Client:
     """Authenticate a fresh httpx.Client through the real Keycloak HTML login form."""
     client = httpx.Client(timeout=30.0, follow_redirects=False)
@@ -120,6 +132,9 @@ def oidc_login(console_url: str, username: str, password: str) -> httpx.Client:
     if kc_form is None or not kc_form["action"]:
         raise SystemExit("could not locate Keycloak login form action")
     post_url = urljoin(str(login_page.url), kc_form["action"])
+    parsed_post = urlparse(post_url)
+    if parsed_post.scheme == "http" and parsed_post.hostname in {"127.0.0.1", "localhost"}:
+        _allow_loopback_secure_cookies(client)
     submit = client.post(
         post_url,
         data={"username": username, "password": password, "credentialId": ""},
@@ -363,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # 10. Public /avisos (unauthenticated!) shows the edited title, AI disclosure, no links
         public_after = httpx.get(f"{console_url}/avisos", timeout=10.0)
-        if public_after.status_code != 200 or edited_title not in public_after.text:
+        if public_after.status_code != 200 or html.escape(edited_title) not in public_after.text:
             raise SystemExit("edited notice did not appear on public /avisos")
         if "Art. 50" not in public_after.text:
             raise SystemExit("AI disclosure missing on public /avisos")

@@ -20,6 +20,7 @@ from typing import Any, Final
 import jwt
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from a2a_mesh.console.sessions import ROLE_VIEWER
 from a2a_mesh.contracts import CanonicalizationError, ContractError, canonical_sha256, validate
 from a2a_mesh.security import ALGORITHM, load_private_key, public_jwk
 from a2a_mesh.security.approvals import APPROVER_ROLE
@@ -35,6 +36,7 @@ __all__ = [
     "rebuild_payload",
 ]
 
+_ALLOWED_APPROVAL_ROLES: Final = frozenset({APPROVER_ROLE, ROLE_VIEWER})
 NOTICE_EDITABLE_FIELDS: Final = frozenset({"title", "body"})
 TICKET_EDITABLE_FIELDS: Final = frozenset({"priority", "title", "description"})
 _SKILL_CONTRACTS: Final = {
@@ -152,7 +154,7 @@ class ApprovalMinter:
         roles: Sequence[str],
         now: float | None = None,
     ) -> MintedApproval:
-        clean_roles = sorted(set(roles))
+        clean_roles = sorted({r for r in roles if r in _ALLOWED_APPROVAL_ROLES})
         if APPROVER_ROLE not in clean_roles:
             raise PermissionError(f"{APPROVER_ROLE} role is required to mint approvals")
         payload_sha256 = canonical_sha256(final_payload)

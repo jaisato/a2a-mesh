@@ -170,7 +170,14 @@ async def test_exchange_code_verifies_tokens_over_backchannel_and_extracts_roles
     kc = FakeKeycloak()
     flow = _flow()
     kc.next_token_response = kc.make_tokens(
-        nonce=flow.nonce, roles=["incident-approver", "incident-viewer"]
+        nonce=flow.nonce,
+        roles=[
+            "default-roles-mesh",
+            "incident-approver",
+            "incident-viewer",
+            "offline_access",
+            "uma_authorization",
+        ],
     )
     auth = OidcAuthenticator(_settings(), transport=kc.transport())
     try:
@@ -295,6 +302,45 @@ async def test_exchange_code_rejects_bad_tokens_and_claims() -> None:
         kc.fail_jwks = True
         kc.next_token_response = {"id_token": unknown_kid, "access_token": unknown_kid}
         with pytest.raises(OidcError, match="oidc_jwks_unavailable"):
+            await auth.exchange_code("c", flow)
+        kc.fail_jwks = False
+
+        # JWK with wrong use ("enc") or mismatched alg ("PS256") is refused
+        bad_use_jwk = kc.jwks()["keys"][0]
+        bad_use_jwk["use"] = "enc"
+        bad_use_jwk["kid"] = "enc-kid"
+        bad_alg_jwk = kc.jwks()["keys"][0]
+        bad_alg_jwk["alg"] = "PS256"
+        bad_alg_jwk["kid"] = "ps-kid"
+        kc.jwks = lambda: {"keys": [bad_use_jwk, bad_alg_jwk]}  # type: ignore[method-assign]
+        now = int(time.time())
+        enc_tok = kc.sign(
+            {
+                "iss": kc.issuer,
+                "sub": "u",
+                "aud": "console",
+                "iat": now,
+                "exp": now + 60,
+                "nonce": flow.nonce,
+            },
+            kid="enc-kid",
+        )
+        kc.next_token_response = {"id_token": enc_tok, "access_token": enc_tok}
+        with pytest.raises(OidcError, match="oidc_invalid_jwk_use"):
+            await auth.exchange_code("c", flow)
+        ps_tok = kc.sign(
+            {
+                "iss": kc.issuer,
+                "sub": "u",
+                "aud": "console",
+                "iat": now,
+                "exp": now + 60,
+                "nonce": flow.nonce,
+            },
+            kid="ps-kid",
+        )
+        kc.next_token_response = {"id_token": ps_tok, "access_token": ps_tok}
+        with pytest.raises(OidcError, match="oidc_jwk_alg_mismatch"):
             await auth.exchange_code("c", flow)
     finally:
         await auth.aclose()

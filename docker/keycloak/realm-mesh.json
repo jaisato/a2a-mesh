@@ -59,7 +59,7 @@
         "post.logout.redirect.uris": "${MESH_CONSOLE_PUBLIC_URL}/*",
         "id.token.signed.response.alg": "RS256",
         "access.token.signed.response.alg": "RS256",
-        "use.refresh.tokens": "true"
+        "use.refresh.tokens": "false"
       },
       "protocolMappers": [
         {

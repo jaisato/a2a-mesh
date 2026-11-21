@@ -19,18 +19,21 @@ from urllib.parse import urlencode
 import httpx2
 import jwt
 from authlib.integrations.httpx_client import AsyncOAuth2Client
+from authlib.oauth2.client import OAuth2Client
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from jwt import PyJWK, PyJWKSet
 
-from a2a_mesh.console.sessions import OidcFlow
+from a2a_mesh.console.sessions import ROLE_APPROVER, ROLE_VIEWER, OidcFlow
 from a2a_mesh.console.settings import ConsoleSettings
 
 __all__ = [
+    "KNOWN_MESH_ROLES",
     "AuthenticatedUser",
     "OidcAuthenticator",
     "OidcError",
 ]
 
+KNOWN_MESH_ROLES: Final = frozenset({ROLE_VIEWER, ROLE_APPROVER})
 _JWKS_TTL_SECONDS: Final = 300.0
 _CLOCK_LEEWAY_SECONDS: Final = 30
 
@@ -98,7 +101,8 @@ class OidcAuthenticator:
 
     def authorization_url(self, flow: OidcFlow) -> str:
         """Build the Keycloak authorization URL with PKCE S256, state and nonce."""
-        client = AsyncOAuth2Client(
+        client = OAuth2Client(
+            session=None,
             client_id=self._settings.oidc_client_id,
             redirect_uri=self.redirect_uri,
             scope="openid profile email",
@@ -206,6 +210,10 @@ class OidcAuthenticator:
         if not isinstance(kid, str) or not kid:
             raise OidcError("oidc_missing_kid")
         jwk = await self._get_jwk(kid)
+        if jwk.public_key_use not in (None, "sig"):
+            raise OidcError("oidc_invalid_jwk_use")
+        if jwk.algorithm_name not in (None, alg):
+            raise OidcError("oidc_jwk_alg_mismatch")
         try:
             claims: dict[str, Any] = jwt.decode(
                 token,
@@ -257,7 +265,9 @@ def _extract_realm_roles(access_claims: dict[str, Any]) -> tuple[str, ...]:
     raw_roles = realm_access.get("roles")
     if not isinstance(raw_roles, list):
         return ()
-    return tuple(sorted({role for role in raw_roles if isinstance(role, str) and role}))
+    return tuple(
+        sorted({role for role in raw_roles if isinstance(role, str) and role in KNOWN_MESH_ROLES})
+    )
 
 
 def _nonempty_str(value: Any) -> str | None:

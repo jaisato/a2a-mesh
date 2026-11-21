@@ -47,11 +47,11 @@ CONSOLE_URL="http://127.0.0.1:${MESH_CONSOLE_PORT:-18087}"
 
 read -r -a COMPOSE_CMD <<< "${MESH_COMPOSE:-docker compose --env-file docker/versions.env --env-file .env.local -f compose.yaml -f compose.local.yaml}"
 
-# Pass secrets over stdin (never argv or logs) to the container's kcadm.sh session.
-printf '%s\n%s\n%s\n%s\n%s\n' \
-  "$ADMIN_PW" "$CLIENT_SECRET" "$APPROVER_PW" "$VIEWER_PW" "$CONSOLE_URL" \
-| "${COMPOSE_CMD[@]}" exec -T keycloak bash -s <<'REMOTE'
+# Pass secrets over stdin (never host argv or logs) to the container's kcadm.sh session.
+# Use `bash -c` (not `bash -s <<EOF`) so stdin stays attached to the pipe instead of a heredoc.
+REMOTE_SCRIPT='
 set -euo pipefail
+umask 077
 IFS= read -r ADMIN_PW
 IFS= read -r CLIENT_SECRET
 IFS= read -r APPROVER_PW
@@ -59,15 +59,20 @@ IFS= read -r VIEWER_PW
 IFS= read -r CONSOLE_URL
 
 KCADM=/opt/keycloak/bin/kcadm.sh
-CFG="/tmp/kcadm-$$.config"
-trap 'rm -f "$CFG"' EXIT
+CFG=$(mktemp /tmp/kcadm.XXXXXX)
+trap "rm -f \"\$CFG\"" EXIT
 
 "$KCADM" config credentials --config "$CFG" \
   --server http://127.0.0.1:8080 --realm master --user admin --password "$ADMIN_PW" >/dev/null
 
+# Local-only: requests from host localhost cross the Docker bridge gateway IP, which Keycloak treats
+# as external under the production default (sslRequired=external), setting Secure cookies over HTTP.
+# Production keeps sslRequired=external in realm-mesh.json and never runs this script.
+"$KCADM" update realms/mesh --config "$CFG" -s sslRequired=none >/dev/null
+
 # Sync console client secret & redirect URIs so MESH_CONSOLE_PORT overrides work on reused volumes.
-CLIENT_UUID=$("$KCADM" get clients --config "$CFG" -r mesh -q clientId=console --fields id --format csv --noquotes | tr -d '\r' | head -n 1)
-[[ -n "$CLIENT_UUID" ]] || { echo "client 'console' not found in realm 'mesh'" >&2; exit 1; }
+CLIENT_UUID=$("$KCADM" get clients --config "$CFG" -r mesh -q clientId=console --fields id --format csv --noquotes | tr -d "\r" | head -n 1)
+[[ -n "$CLIENT_UUID" ]] || { echo "client console not found in realm mesh" >&2; exit 1; }
 "$KCADM" update "clients/${CLIENT_UUID}" --config "$CFG" -r mesh \
   -s "secret=${CLIENT_SECRET}" \
   -s "redirectUris=[\"${CONSOLE_URL}/auth/callback\"]" \
@@ -77,7 +82,7 @@ CLIENT_UUID=$("$KCADM" get clients --config "$CFG" -r mesh -q clientId=console -
 upsert_user() {
   local username="$1" password="$2" first="$3" last="$4" email="$5"
   local uid
-  uid=$("$KCADM" get users --config "$CFG" -r mesh -q "username=${username}" -q exact=true --fields id --format csv --noquotes | tr -d '\r' | head -n 1)
+  uid=$("$KCADM" get users --config "$CFG" -r mesh -q "username=${username}" -q exact=true --fields id --format csv --noquotes | tr -d "\r" | head -n 1)
   if [[ -z "$uid" ]]; then
     "$KCADM" create users --config "$CFG" -r mesh \
       -s "username=${username}" -s enabled=true -s emailVerified=true \
@@ -100,6 +105,10 @@ upsert_user viewer "$VIEWER_PW" "Observador" "Rodalies" "viewer@mesh.local"
   --rolename incident-viewer >/dev/null
 "$KCADM" remove-roles --config "$CFG" -r mesh --uusername viewer \
   --rolename incident-approver >/dev/null 2>&1 || true
-REMOTE
+'
+
+printf '%s\n%s\n%s\n%s\n%s\n' \
+  "$ADMIN_PW" "$CLIENT_SECRET" "$APPROVER_PW" "$VIEWER_PW" "$CONSOLE_URL" \
+| "${COMPOSE_CMD[@]}" exec -T keycloak bash -c "$REMOTE_SCRIPT"
 
 echo 'keycloak users ready: approver (incident-approver, incident-viewer) and viewer (incident-viewer); passwords in .env.local'

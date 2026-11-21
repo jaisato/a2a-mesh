@@ -28,5 +28,6 @@ content="${content//\$\{MESH_CONSOLE_PUBLIC_URL\}/$url}"
 umask 077
 mkdir -p "$import_dir"
 printf '%s\n' "$content" > "$import_dir/realm-mesh.json"
+unset KEYCLOAK_CONSOLE_CLIENT_SECRET
 
 exec "$kc_bin" "$@"
