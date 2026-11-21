@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,7 +48,7 @@ const (
 
 type config struct {
 	addr, publicURL, signingKey, approvalJWKS, databaseURL string
-	conformance                                            bool
+	conformance, testEnv                                   bool
 	maxTasks                                               int
 	taskTTL, shutdownTimeout                               time.Duration
 }
@@ -116,7 +118,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("%s must be true or false", conformanceEnv)
 	}
-	if !testEnvironment(getenv) {
+	cfg.testEnv = testEnvironment(getenv)
+	if !cfg.testEnv {
 		if cfg.conformance {
 			return config{}, fmt.Errorf("%s needs %s=local or test", conformanceEnv, envEnv)
 		}
@@ -163,6 +166,10 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("approval %w", err)
 	}
+	if !cfg.testEnv && (testOnlyPath.MatchString(filepath.Base(cfg.approvalJWKS)) || jose.TestOnly(jwks)) {
+		return nil, nil, fmt.Errorf("%s is marked test-only (a test token in its file name or a key with mesh_test_only): "+
+			"allowed only with %s=local or test", approvalEnv, envEnv)
+	}
 	validator, err := contracts.New()
 	if err != nil {
 		return nil, nil, err
@@ -195,6 +202,9 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 		"conformance_scenarios", cfg.conformance)
 	return server.New(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger), closeStore, nil
 }
+
+// testOnlyPath matches a file name carrying the token "test" (approver-test.jwks.json).
+var testOnlyPath = regexp.MustCompile(`(^|[-_.])test([-_.]|$)`)
 
 func newServer(handler http.Handler) *http.Server {
 	return &http.Server{

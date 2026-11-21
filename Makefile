@@ -103,7 +103,7 @@ $(TRUST_FILE): $(AGENT_KEYS)
 		$(foreach key,$(AGENT_KEYS),--key $(basename $(notdir $(key)))=$(key))
 
 $(APPROVER_JWKS): .local/keys/approver-test.pem
-	@$(UV) python scripts/write-jwks.py --key $< --out $@
+	@$(UV) python scripts/write-jwks.py --key $< --out $@ --test-only
 
 .local/keys/%.pem:
 	@mkdir -p -m 700 .local/keys

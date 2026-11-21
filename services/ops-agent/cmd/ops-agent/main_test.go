@@ -176,6 +176,46 @@ func TestRunFailsClosedOnBadFiles(t *testing.T) {
 	}
 }
 
+func TestTestOnlyApproverKeysNeedATestEnvironment(t *testing.T) {
+	base := files(t)
+	production := with(with(base, envEnv, "\x00"), databaseEnv, "postgres://ops:secret@127.0.0.1:1/ops?connect_timeout=1")
+	data, _ := os.ReadFile(base[approvalEnv])
+	var set jose.JWKS
+	_ = json.Unmarshal(data, &set)
+	set.Keys[0].TestOnly = true
+	marked, _ := json.Marshal(set)
+	markedPath := filepath.Join(t.TempDir(), "console.jwks.json")
+	_ = os.WriteFile(markedPath, marked, 0o600)
+	namedPath := filepath.Join(t.TempDir(), "approver-test.jwks.json")
+	_ = os.WriteFile(namedPath, data, 0o600)
+	for name, path := range map[string]string{"key marked test-only": markedPath, "file named test": namedPath} {
+		t.Run(name, func(t *testing.T) {
+			err := run(t.Context(), env(with(production, approvalEnv, path)), slog.New(slog.DiscardHandler))
+			if err == nil || !strings.Contains(err.Error(), "test-only") {
+				t.Fatalf("production err = %v", err)
+			}
+			if _, _, err := build(t.Context(), mustConfig(t, with(base, approvalEnv, path)), slog.New(slog.DiscardHandler)); err != nil {
+				t.Fatalf("MESH_ENV=test must accept it: %v", err)
+			}
+		})
+	}
+	// "contest" or "latest" are not the test token.
+	for _, name := range []string{"latest.jwks.json", "contest-approver.json", "console-approver.jwks.json"} {
+		if testOnlyPath.MatchString(name) {
+			t.Errorf("%s must not count as test-only", name)
+		}
+	}
+}
+
+func mustConfig(t *testing.T, values map[string]string) config {
+	t.Helper()
+	cfg, err := loadConfig(env(values))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
 func TestServeStopsWhenCancelled(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

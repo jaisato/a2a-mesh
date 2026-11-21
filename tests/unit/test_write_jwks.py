@@ -25,9 +25,20 @@ def test_writes_only_the_public_key_pinned_by_thumbprint(tmp_path: Path) -> None
     assert result.returncode == 0, result.stderr
     expected = public_jwk(private_key_from_pem(pem))
     assert json.loads(out.read_text(encoding="utf-8")) == {"keys": [expected]}
+    assert "mesh_test_only" not in expected
     assert "d" not in expected
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert expected["kid"] in result.stdout
+
+
+def test_test_only_marks_the_key(tmp_path: Path) -> None:
+    (tmp_path / "approver.pem").write_bytes(generate_private_key_pem())
+    out = tmp_path / "approver-test.jwks.json"
+
+    result = _run("--key", str(tmp_path / "approver.pem"), "--out", str(out), "--test-only")
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(out.read_text(encoding="utf-8"))["keys"][0]["mesh_test_only"] is True
 
 
 def test_refuses_a_file_that_is_not_a_private_key(tmp_path: Path) -> None:

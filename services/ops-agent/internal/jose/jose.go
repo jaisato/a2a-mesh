@@ -26,6 +26,9 @@ type JWK struct {
 	X   string `json:"x"`
 	Y   string `json:"y"`
 	Alg string `json:"alg,omitempty"`
+	// TestOnly marks a throwaway key (`make keys` writes it for the test approver): the agent refuses
+	// a JWKS holding one unless MESH_ENV is local or test.
+	TestOnly bool `json:"mesh_test_only,omitempty"`
 }
 
 // JWKS is a JSON Web Key Set.
@@ -71,6 +74,19 @@ func LoadPrivateKey(path string) (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("signing key: not an EC P-256 key")
 	}
 	return ec, nil
+}
+
+// TestOnly reports whether a JWKS document marks any key test-only. Unreadable documents are
+// ParseJWKS's business; they never reach this check.
+func TestOnly(data []byte) bool {
+	var set JWKS
+	_ = json.Unmarshal(data, &set)
+	for _, key := range set.Keys {
+		if key.TestOnly {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseJWKS reads a pinned JWKS of ES256 keys. Every key must be EC P-256 on the curve, and its kid

@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +113,25 @@ func TestParseJWKSRefusesKeysItCannotPin(t *testing.T) {
 	}
 	if len(good.Kid) != 43 {
 		t.Fatalf("a SHA-256 thumbprint is 43 base64url characters, got %q", good.Kid)
+	}
+}
+
+func TestTestOnlyMarker(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	plain := PublicJWK(&key.PublicKey)
+	marked := plain
+	marked.TestOnly = true
+	for want, set := range map[bool]JWKS{false: {Keys: []JWK{plain}}, true: {Keys: []JWK{plain, marked}}} {
+		data, _ := json.Marshal(set)
+		if got := TestOnly(data); got != want {
+			t.Errorf("TestOnly(%s) = %v, want %v", data, got, want)
+		}
+	}
+	data, _ := json.Marshal(JWKS{Keys: []JWK{marked}})
+	if keys, err := ParseJWKS(data); err != nil || len(keys) != 1 {
+		t.Fatalf("a marked key still parses: %v", err)
+	}
+	if _, err := ParseJWKS([]byte(strings.Replace(string(data), "true", `"yes"`, 1))); err == nil {
+		t.Fatal("a marker that is not a boolean must not parse")
 	}
 }

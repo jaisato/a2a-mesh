@@ -138,10 +138,10 @@ secrets:
     file: .local/keys/diagnosis-agent.pem
   ops_agent_signing_key:
     file: .local/keys/ops-agent.pem
-  # Public JWKS of the TEST approver key of `make keys` (scripts/write-jwks.py); PR 7 replaces it
-  # with the console's signing key.
+  # Public JWKS of the console's approval key (PR 7). Absent, the stack does not start: it never
+  # falls back to a test key. compose.local.yaml points it at the test approver of `make keys`.
   ops_approval_jwks:
-    file: .local/keys/approver-test.jwks.json
+    file: .local/keys/console-approver.jwks.json
   # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).
   mesh_trust:
     file: .local/keys/trust.json
