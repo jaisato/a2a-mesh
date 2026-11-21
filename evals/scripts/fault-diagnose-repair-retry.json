@@ -1,0 +1,83 @@
+{
+  "incident_id": "flt-diag-repair-r2",
+  "description": "First diagnose turn fails schema validation (confidence 2.5, no evidence); repair turn succeeds.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1520,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-diag-repair-r2",
+          "summary": "Bad draft",
+          "probable_cause": "MAINTENANCE",
+          "confidence": 2.5
+        },
+        "usage": {
+          "input_tokens": 1950,
+          "output_tokens": 60
+        }
+      },
+      {
+        "json": {
+          "incident_id": "flt-diag-repair-r2",
+          "summary": "Planned switch maintenance at Granollers Centre changes the R2 departure platform with minor delays.",
+          "probable_cause": "MAINTENANCE",
+          "cause_detail": "Scheduled points maintenance on R2 at Granollers Centre.",
+          "confidence": 0.81,
+          "affected_lines": [
+            "R2"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 5,
+            "service_level": "normal"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R2",
+              "summary": "R2 degraded, 70.0% punctuality"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-diag-repair-r2",
+              "summary": "Scheduled switch maintenance"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2280,
+          "output_tokens": 225
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Notify R2 riders of the Granollers platform change."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {},
+              "rationale": "Track planned maintenance platform reassignment."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1920,
+          "output_tokens": 105
+        }
+      }
+    ]
+  }
+}

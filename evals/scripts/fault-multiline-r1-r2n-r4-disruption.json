@@ -1,0 +1,113 @@
+{
+  "incident_id": "flt-multiline-trunk",
+  "description": "Multi-line R1+R2N+R4 peak WARNING disruption: ca/es/en notices and P1 infrastructure ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R1",
+              "hours": 3
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R4",
+              "hours": 3
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 2150,
+          "output_tokens": 68
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2880,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-multiline-trunk",
+          "summary": "Urban tunnel signalling fault in central Barcelona cascades 20-minute morning-peak delays across R1, R2N and R4.",
+          "probable_cause": "TECHNICAL_PROBLEM",
+          "cause_detail": "Shared signalling interlocking degradation affects the Plaça Catalunya and Passeig de Gràcia tunnels.",
+          "confidence": 0.87,
+          "affected_lines": [
+            "R1",
+            "R2N",
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 20,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1,R2N,R4",
+              "summary": "R1 degraded, R4 disrupted, R2N normal"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R1/3h",
+              "summary": "R1 punctuality 66-83%"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R4/3h",
+              "summary": "R4 punctuality 44-50%"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-multiline-trunk",
+              "summary": "Barcelona urban tunnel signalling fault"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 3350,
+          "output_tokens": 270
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Alert riders on R1, R2N and R4 in ca/es/en about urban tunnel delays."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure"
+              },
+              "rationale": "Escalate multi-line Barcelona tunnel interlocking fault as P1."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2480,
+          "output_tokens": 130
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "id": "renfe-r8-martorell-police",
+  "title": "Actuación policial en acceso de Martorell Central (R8, nivel INFO)",
+  "incident": {
+    "incident_id": "rp-20261114-1100-r8",
+    "source": "rodalies-pulse",
+    "detected_at": "2026-11-14T11:00:00Z",
+    "lines": [
+      "R8"
+    ],
+    "cause": "POLICE_ACTIVITY",
+    "effect": "STOP_MOVED",
+    "severity": "INFO",
+    "description": {
+      "ca": "Per actuació policial a l'accés nord de Martorell Central, l'accés als trens de l'R8 es realitza per l'entrada sud sense demores rellevants.",
+      "es": "Por actuación policial en el acceso norte de Martorell Central, el acceso a los trenes de la R8 se realiza por la entrada sur sin demoras relevantes."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R8",
+          "known": true,
+          "name": "Martorell Central - Granollers Centre",
+          "status": "normal",
+          "window_hours": 3,
+          "punctuality_pct": 88.5,
+          "avg_delay_minutes": 2.1,
+          "severe_events": 0,
+          "stop_events": 26,
+          "active_alerts": 2
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R8",
+      "known": true,
+      "baseline_pct": 60.9,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 0.0,
+          "avg_delay_minutes": 9.7,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 0.0,
+          "avg_delay_minutes": 7.6,
+          "severe_events": 0,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 0.0,
+          "avg_delay_minutes": 7.7,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 88.9,
+          "avg_delay_minutes": 2.3,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 100.0,
+          "avg_delay_minutes": 1.7,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 75.0,
+          "avg_delay_minutes": 2.3,
+          "severe_events": 0,
+          "stop_events": 8
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0367",
+          "name": "Vic / Vallès Interior",
+          "lines": [
+            "R8"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 21.9,
+          "temp_c": 18.2,
+          "max_gust_kmh_3h": 21.9,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice",
+      "propose_ticket"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed",
+    "ticket": {
+      "category": "third_party",
+      "priority": "P4"
+    }
+  }
+}

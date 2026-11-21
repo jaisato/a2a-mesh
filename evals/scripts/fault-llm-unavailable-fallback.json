@@ -1,0 +1,21 @@
+{
+  "incident_id": "flt-llm-unavail-r2n",
+  "description": "LLM gateway returns unavailable on every step; deterministic fallback still drafts ca/es/en notices via policy.",
+  "turns": {
+    "gather_context": [
+      {
+        "error": "unavailable"
+      }
+    ],
+    "diagnose": [
+      {
+        "error": "unavailable"
+      }
+    ],
+    "plan_actions": [
+      {
+        "error": "unavailable"
+      }
+    ]
+  }
+}

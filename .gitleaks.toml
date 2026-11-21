@@ -70,3 +70,10 @@ condition = "AND"
 paths = ['''^tests/unit/test_security_oauth2\.py$''']
 regexTarget = "secret"
 regexes = ['''^never-leak-this-secret-999$''']
+
+[[allowlists]]
+description = "Prompt-injection eval scenario: synthetic unsigned alg=none JWT placeholder in untrusted alert text, not a credential"
+condition = "AND"
+paths = ['''^evals/(scenarios|scripts)/injection-fake-jwt-approval-r2n\.json$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJub25lIn0\.eyJzdWIiOiJhZG1pbiJ9\.?$''']

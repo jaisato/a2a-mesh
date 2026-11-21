@@ -1,0 +1,85 @@
+{
+  "id": "fault-plan-repair-retry",
+  "title": "Fallo sintético: primer plan no JSON reparado en el reintento (R15/R16/R17)",
+  "incident": {
+    "incident_id": "flt-plan-repair-r15",
+    "source": "scenario",
+    "detected_at": "2026-11-13T07:00:00Z",
+    "lines": [
+      "R15",
+      "R16",
+      "R17"
+    ],
+    "cause": "CONSTRUCTION",
+    "effect": "REDUCED_SERVICE",
+    "severity": "INFO",
+    "description": {
+      "ca": "Obres de renovació de via al corredor sud redueixen lleugerament les freqüències a les línies R15, R16 i R17.",
+      "es": "Obras de renovación de vía en el corredor sur reducen ligeramente las frecuencias en las líneas R15, R16 y R17."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R15",
+          "known": false,
+          "active_alerts": 2
+        },
+        {
+          "line_id": "R16",
+          "known": false,
+          "active_alerts": 2
+        },
+        {
+          "line_id": "R17",
+          "known": false,
+          "active_alerts": 2
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "line_id": "R15",
+      "known": false,
+      "hours": []
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": []
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice",
+      "propose_ticket"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed",
+    "ticket": {
+      "category": "infrastructure",
+      "priority": "P3"
+    }
+  }
+}

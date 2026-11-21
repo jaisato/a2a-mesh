@@ -1,0 +1,72 @@
+{
+  "incident_id": "flt-holiday-rl3-rl4",
+  "description": "Holiday informational notice on RL3/RL4: drafts ca/es notice only, forbids propose_ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1480,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-holiday-rl3-rl4",
+          "summary": "Local holiday timetable applies on RL3 and RL4 with Saturday frequencies between Lleida Pirineus, Cervera and Manresa.",
+          "probable_cause": "HOLIDAY",
+          "cause_detail": "Planned holiday schedule modification; no maintenance issue.",
+          "confidence": 0.95,
+          "affected_lines": [
+            "RL3",
+            "RL4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 0,
+            "service_level": "normal"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "RL3,RL4",
+              "summary": "RL3 and RL4 regional alert count"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-holiday-rl3-rl4",
+              "summary": "Holiday timetable notice"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1980,
+          "output_tokens": 205
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app"
+                ]
+              },
+              "rationale": "Remind RL3 and RL4 travellers of holiday timetables; no ops ticket needed."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1720,
+          "output_tokens": 85
+        }
+      }
+    ]
+  }
+}

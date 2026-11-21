@@ -1,0 +1,80 @@
+{
+  "incident_id": "flt-plan-repair-r15",
+  "description": "First plan_actions turn emits plain prose instead of JSON; repair turn emits valid plan (3 lines + INFO + peak = P3).",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1600,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-plan-repair-r15",
+          "summary": "Track renewal works on the southern regional corridor slightly reduce frequencies on R15, R16 and R17.",
+          "probable_cause": "CONSTRUCTION",
+          "cause_detail": "Scheduled Adif track renewal affecting southern regional services during morning peak.",
+          "confidence": 0.84,
+          "affected_lines": [
+            "R15",
+            "R16",
+            "R17"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 8,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R15,R16,R17",
+              "summary": "Southern regional lines alerts"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-plan-repair-r15",
+              "summary": "Track renewal on R15/R16/R17"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2150,
+          "output_tokens": 230
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "content": "We should inform passengers and log a maintenance ticket.",
+        "usage": {
+          "input_tokens": 1850,
+          "output_tokens": 18
+        }
+      },
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Notify R15, R16 and R17 riders about reduced frequencies."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {},
+              "rationale": "Track southern corridor construction impact."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2120,
+          "output_tokens": 110
+        }
+      }
+    ]
+  }
+}

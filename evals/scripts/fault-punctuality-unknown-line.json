@@ -1,0 +1,92 @@
+{
+  "incident_id": "flt-unknown-line-rt1",
+  "description": "RT1 punctuality returns known=false; informational special event drafts notice only.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "RT1",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1680,
+          "output_tokens": 42
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2100,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-unknown-line-rt1",
+          "summary": "Additional trains operate on RT1 and RT2 for a cultural event in Tarragona; real-time punctuality telemetry is not available for regional lines.",
+          "probable_cause": "SPECIAL_EVENT",
+          "cause_detail": "Scheduled service reinforcement on Tarragona lines; punctuality tool reports known=false.",
+          "confidence": 0.74,
+          "affected_lines": [
+            "RT1",
+            "RT2"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 0,
+            "service_level": "normal"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "RT1,RT2",
+              "summary": "RT1/RT2 not in telemetry catalogue"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "RT1/6h",
+              "summary": "known=false for RT1"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-unknown-line-rt1",
+              "summary": "Special event reinforcement"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2460,
+          "output_tokens": 235
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app"
+                ]
+              },
+              "rationale": "Publish informational notice of extra RT1/RT2 trains; no ticket required."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1850,
+          "output_tokens": 90
+        }
+      }
+    ]
+  }
+}

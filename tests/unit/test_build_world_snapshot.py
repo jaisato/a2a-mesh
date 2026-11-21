@@ -118,7 +118,7 @@ def test_committed_scenarios_are_valid_and_cover_the_required_kinds() -> None:
         json.loads(path.read_text(encoding="utf-8"))
         for path in sorted((ROOT / "evals" / "scenarios").glob("*.json"))
     ]
-    assert len(scenarios) == 5
+    assert len(scenarios) == 40
     for scenario in scenarios:
         validate("scenario.v1", scenario)
     sources = [scenario["incident"]["source"] for scenario in scenarios]

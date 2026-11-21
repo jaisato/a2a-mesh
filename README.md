@@ -5,16 +5,17 @@ diagnóstico en Python/LangGraph orquestado con Temporal, uno de comunicación a
 operaciones en Go y una consola HITL con login OIDC (Keycloak), aprobación humana firmada de todo efecto lateral,
 auditoría encadenada en Postgres y tablón público de avisos.
 
-**Estado: fases 0–3 y observabilidad implementadas (PR 1–12).** En Compose funcionan `keycloak` (OIDC + OAuth2
-`client_credentials` en modo producción), `console` (FastAPI + Jinja2 + HTMX, firma ES256 de aprobaciones, auditoría
-encadenada y tablón público `/avisos`), `diagnosis-agent` y `diagnosis-worker` (Temporal + Postgres con payloads cifrados
-en AES-256-GCM), `mesh-tools` (MCP solo lectura), `comms-agent` (Java, borradores y publicación de avisos), `ops-agent`
-(Go, propuesta y apertura de tickets), autenticación OAuth2 RS256 por skill en los tres agentes y observabilidad
-OpenTelemetry en los tres lenguajes. Lo pendiente (evals de trayectoria, caos y despliegue en producción) está en el plan.
+**Estado: fases 0–3, observabilidad y evaluaciones de trayectoria implementadas (PR 1–13).** En Compose funcionan
+`keycloak` (OIDC + OAuth2 `client_credentials` en modo producción), `console` (FastAPI + Jinja2 + HTMX, firma ES256 de
+aprobaciones, auditoría encadenada y tablón público `/avisos`), `diagnosis-agent` y `diagnosis-worker` (Temporal +
+Postgres con payloads cifrados en AES-256-GCM), `mesh-tools` (MCP solo lectura), `comms-agent` (Java, borradores y
+publicación de avisos), `ops-agent` (Go, propuesta y apertura de tickets), autenticación OAuth2 RS256 por skill en los
+tres agentes, observabilidad OpenTelemetry en los tres lenguajes y 40 escenarios de evaluación de trayectoria (`make
+eval` en CI). Lo pendiente (caos/conformidad ampliada y despliegue en producción) está en el plan.
 
 - Plan aprobado: [`docs/plan.md`](docs/plan.md) · progreso con evidencia: [`docs/progress.md`](docs/progress.md)
 - Diseño: [`docs/design/2026-11-20-a2a-mesh-design.md`](docs/design/2026-11-20-a2a-mesh-design.md)
-- Arquitectura actual: [`docs/architecture.md`](docs/architecture.md) · modelo de seguridad: [`SECURITY.md`](SECURITY.md)
+- Arquitectura actual: [`docs/architecture.md`](docs/architecture.md) · seguridad: [`SECURITY.md`](SECURITY.md) · observabilidad: [`docs/observability.md`](docs/observability.md) · evals: [`docs/evals.md`](docs/evals.md)
 - Decisiones: [ADR-0001 — A2A, MCP y Temporal](docs/adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md),
   [ADR-0003 — servidor A2A de `comms`](docs/adr/0003-servidor-a2a-java.md),
   [ADR-0004 — agente de diagnóstico y registro](docs/adr/0004-agente-de-diagnostico-y-registro.md),
@@ -92,7 +93,9 @@ grep -E '^MESH_(APPROVER|VIEWER)_PASSWORD=' .env.local
 - Rotar la clave de un agente o de la consola: borra `.local/keys/<nombre>.pem` y ejecuta `make keys down up`.
 
 ```bash
-make ci          # lint, tests de Python, Java y Go y repo-checks (gitleaks + pre-commit), lo mismo que la CI
+make ci          # lint, tests de Python, Java y Go, evals deterministas (40 escenarios) y repo-checks
+make eval        # 40 escenarios deterministas con puertas de calidad y métricas (docs/evals.md)
+make eval-live   # evaluación contra LLM real tras MESH_LLM_BASE_URL (inferagate / Gemini)
 make audit       # pip-audit sobre uv.lock y govulncheck
 ```
 

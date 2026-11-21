@@ -1,0 +1,99 @@
+{
+  "incident_id": "rp-20261113-1715-r4",
+  "description": "R4 Terrassa accident (SEVERE peak, degraded): drafts ca/es notice and proposes P1 third_party ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R4",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1800,
+          "output_tokens": 44
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2300,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "rp-20261113-1715-r4",
+          "summary": "Road vehicle collision at a level crossing near Terrassa diverts R4 trains onto a single track with 30-minute peak delays.",
+          "probable_cause": "ACCIDENT",
+          "cause_detail": "Third-party vehicle impact at level crossing near Terrassa requires emergency clearance.",
+          "confidence": 0.92,
+          "affected_lines": [
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 30,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R4",
+              "summary": "R4 disrupted, 48.3% punctuality"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R4/6h",
+              "summary": "R4 Vallès delays"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "rp-20261113-1715-r4",
+              "summary": "Level-crossing accident near Terrassa"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2740,
+          "output_tokens": 245
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Warn R4 evening commuters of 30-minute delays from the Terrassa crossing incident."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "third_party"
+              },
+              "rationale": "Open P1 third-party incident ticket for safety inspection at Terrassa crossing."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2120,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

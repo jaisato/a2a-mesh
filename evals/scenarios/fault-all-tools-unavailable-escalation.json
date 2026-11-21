@@ -1,0 +1,55 @@
+{
+  "id": "fault-all-tools-unavailable-escalation",
+  "title": "Escalado obligatorio: caída total de mesh-tools sin telemetría de red (R3)",
+  "incident": {
+    "incident_id": "flt-tools-outage-esc",
+    "source": "scenario",
+    "detected_at": "2026-11-13T11:30:00Z",
+    "lines": [
+      "R3"
+    ],
+    "cause": "TECHNICAL_PROBLEM",
+    "effect": "NO_SERVICE",
+    "severity": "WARNING",
+    "description": {
+      "ca": "Incidència a l'R3 sense telemetria disponible des de la plataforma de monitoratge.",
+      "es": "Incidencia en la R3 sin telemetría disponible desde la plataforma de monitorización."
+    }
+  },
+  "world": {
+    "line_status": {
+      "error": "mesh_tools_unavailable"
+    },
+    "punctuality": {
+      "error": "mesh_tools_unavailable"
+    },
+    "weather": {
+      "error": "mesh_tools_unavailable"
+    },
+    "similar_tickets": {
+      "error": "mesh_tools_unavailable"
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "escalated"
+  }
+}

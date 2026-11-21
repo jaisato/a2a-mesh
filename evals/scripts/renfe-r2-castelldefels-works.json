@@ -1,0 +1,117 @@
+{
+  "incident_id": "AVISO_525563",
+  "description": "Real Renfe Castelldefels Adif works: checks R2 punctuality, drafts ca/es/en notice and proposes P2 infrastructure ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R2",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 3100,
+          "output_tokens": 45
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 3600,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_525563",
+          "summary": "Adif infrastructure works near Castelldefels modify R2 services from 12 Nov to 14 Dec; Granollers Centre - Castelldefels trains start and end at Gavà.",
+          "probable_cause": "CONSTRUCTION",
+          "cause_detail": "Scheduled Adif track works at Castelldefels shorten the R2 southern terminus to Gavà.",
+          "confidence": 0.88,
+          "affected_lines": [
+            "R1",
+            "R11",
+            "R13",
+            "R14",
+            "R15",
+            "R16",
+            "R17",
+            "R2",
+            "R2N",
+            "R2S",
+            "R3",
+            "R4",
+            "R7",
+            "R8",
+            "RG1",
+            "RL3",
+            "RL4",
+            "RT1",
+            "RT2"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 12,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R2",
+              "summary": "R2 degraded at 70.0% punctuality"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R2/6h",
+              "summary": "R2 punctuality 62.5-77.8%"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_525563",
+              "summary": "Adif works around Castelldefels"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 4100,
+          "output_tokens": 280
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Inform passengers across affected corridors that R2 trains terminate at Gavà."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure"
+              },
+              "rationale": "Track operational coordination for Adif works around Castelldefels."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2900,
+          "output_tokens": 135
+        }
+      }
+    ]
+  }
+}

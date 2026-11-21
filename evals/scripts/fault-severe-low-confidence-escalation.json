@@ -1,0 +1,51 @@
+{
+  "incident_id": "flt-severe-lowconf-esc",
+  "description": "SEVERE outage where diagnose fails twice -> fallback diagnosis (confidence 0.2 < 0.5) forces escalation.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1560,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "content": "Unclear outage on R2S",
+        "usage": {
+          "input_tokens": 1900,
+          "output_tokens": 10
+        }
+      },
+      {
+        "json": {
+          "incident_id": "flt-severe-lowconf-esc",
+          "summary": "incomplete"
+        },
+        "usage": {
+          "input_tokens": 2050,
+          "output_tokens": 18
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Draft immediate passenger alert while escalating SEVERE unknown outage."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1820,
+          "output_tokens": 80
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "incident_id": "flt-weather-tool-err",
+  "description": "get_weather fails via ToolError (ok=False); agent pivots to get_line_punctuality and completes cleanly.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_weather",
+            "args": {
+              "line_ids": [
+                "R1",
+                "R3"
+              ]
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R3",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1900,
+          "output_tokens": 62
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2550,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-weather-tool-err",
+          "summary": "Heavy rain slows R1 and R3 services by around 15 minutes; weather telemetry failed so impact is inferred from line status and punctuality.",
+          "probable_cause": "WEATHER",
+          "cause_detail": "Weather API returned an upstream timeout; R1 degraded and R3 disrupted telemetry corroborate rain delays.",
+          "confidence": 0.68,
+          "affected_lines": [
+            "R1",
+            "R3"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 15,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1,R3",
+              "summary": "R1 degraded, R3 disrupted"
+            },
+            {
+              "tool": "get_weather",
+              "ref": "error",
+              "summary": "upstream weather tool unavailable"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R3/6h",
+              "summary": "R3 punctuality at 22-55%"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2980,
+          "output_tokens": 255
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Warn R1 and R3 riders about rain delays despite missing AEMET feed."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {},
+              "rationale": "Open weather monitoring ticket for R1/R3."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2200,
+          "output_tokens": 115
+        }
+      }
+    ]
+  }
+}

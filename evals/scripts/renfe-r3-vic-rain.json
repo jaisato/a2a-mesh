@@ -1,0 +1,100 @@
+{
+  "incident_id": "SYN-AVISO_525902",
+  "description": "R3 Vic rainfall (WARNING off-peak): fetches weather, drafts ca/es notice and proposes P3 weather ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_weather",
+            "args": {
+              "line_ids": [
+                "R3"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1750,
+          "output_tokens": 42
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2210,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "SYN-AVISO_525902",
+          "summary": "Heavy rain accumulation on the R3 single-track section between Granollers-Canovelles and Vic causes 15-minute delays.",
+          "probable_cause": "WEATHER",
+          "cause_detail": "Persistent rainfall at Vic / Vallès Interior (0367) degrades single-track operations on R3.",
+          "confidence": 0.86,
+          "affected_lines": [
+            "R3"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 15,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R3",
+              "summary": "R3 disrupted, 53.8% punctuality"
+            },
+            {
+              "tool": "get_weather",
+              "ref": "0367",
+              "summary": "Vic/Vallès Interior precipitation and gusts"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "SYN-AVISO_525902",
+              "summary": "R3 rain alert between Granollers and Vic"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2650,
+          "output_tokens": 240
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Notify R3 travellers of 15-minute delays caused by rain."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "weather"
+              },
+              "rationale": "Register drainage inspection ticket on R3 single-track section."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2050,
+          "output_tokens": 115
+        }
+      }
+    ]
+  }
+}

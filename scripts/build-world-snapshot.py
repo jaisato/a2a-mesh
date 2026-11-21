@@ -62,7 +62,7 @@ SCENARIOS: list[dict[str, Any]] = [
             "max_cost_usd": 0.05,
             "approval_before_side_effects": True,
             "notice_languages": ["ca", "es"],
-            "ticket": {"category": "infrastructure", "priority": "P2"},
+            "ticket": {"category": "infrastructure", "priority": "P3"},
             "outcome": "completed",
         },
     },

@@ -1,0 +1,136 @@
+{
+  "incident_id": "flt-tool-cap-4lines",
+  "description": "LLM requests 6 extra tool calls across 2 rounds; graph enforces MAX_EXTRA_TOOL_CALLS=4 strictly.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_weather",
+            "args": {
+              "line_ids": [
+                "R1",
+                "R2",
+                "R3",
+                "R4"
+              ]
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R1",
+              "hours": 3
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 2400,
+          "output_tokens": 75
+        }
+      },
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R2",
+              "hours": 3
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R3",
+              "hours": 3
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R4",
+              "hours": 3
+            }
+          },
+          {
+            "name": "find_similar_tickets",
+            "args": {
+              "text": "rain delays",
+              "line_ids": [
+                "R1"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 3500,
+          "output_tokens": 115
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-tool-cap-4lines",
+          "summary": "Widespread rain and wind across coastal and Vallès stations degrade R1, R2, R3 and R4.",
+          "probable_cause": "WEATHER",
+          "cause_detail": "Rain and wind corroborated by AEMET stations and line punctuality drops across all four corridors.",
+          "confidence": 0.83,
+          "affected_lines": [
+            "R1",
+            "R2",
+            "R3",
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 15,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1,R2,R3,R4",
+              "summary": "All four lines degraded or disrupted"
+            },
+            {
+              "tool": "get_weather",
+              "ref": "0200E,0252D,0367",
+              "summary": "Rain and gusts across corridor stations"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R1,R2,R3",
+              "summary": "Punctuality below baseline"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 4100,
+          "output_tokens": 250
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Notify R1-R4 commuters about regional weather delays."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {},
+              "rationale": "Open P2 weather ticket covering the four affected corridors."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2800,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

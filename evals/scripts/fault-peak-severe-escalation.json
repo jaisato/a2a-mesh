@@ -1,0 +1,81 @@
+{
+  "incident_id": "flt-peak-severe-esc",
+  "description": "Peak-hour SEVERE NO_SERVICE interruption triggers urgent escalation while preparing ca/es/en notices and P1 ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2020,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-peak-severe-esc",
+          "summary": "Service is completely interrupted at Barcelona-Sants during morning peak across R1, R2N and R4 due to a track accident.",
+          "probable_cause": "ACCIDENT",
+          "cause_detail": "Emergency services suspended traction power at Barcelona-Sants; requires urgent human escalation.",
+          "confidence": 0.94,
+          "affected_lines": [
+            "R1",
+            "R2N",
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 60,
+            "service_level": "interrupted"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1,R2N,R4",
+              "summary": "R1 degraded, R4 disrupted"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-peak-severe-esc",
+              "summary": "SEVERE NO_SERVICE at Barcelona-Sants"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2610,
+          "output_tokens": 250
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Prepare urgent ca/es/en suspension notices for R1, R2N and R4."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "third_party"
+              },
+              "rationale": "Open P1 third-party emergency ticket for Barcelona-Sants shutdown."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2180,
+          "output_tokens": 125
+        }
+      }
+    ]
+  }
+}

@@ -29,7 +29,7 @@ from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from tests.support.fake_comms import FakeComms
 from tests.support.fake_ops import FakeOps
-from tests.support.graph import SCENARIOS, make_deps
+from tests.support.graph import make_deps
 from tests.support.temporal import (
     counting_model,
     finish_review,
@@ -40,7 +40,13 @@ from tests.support.temporal import (
     wait_for,
 )
 
-NAMES = sorted(path.stem for path in SCENARIOS.glob("*.json"))
+NAMES = (
+    "injection-r2n-airport",
+    "renfe-network-rain",
+    "renfe-r1-infrastructure",
+    "renfe-r3-road-service",
+    "renfe-r7-low-information",
+)
 CONTEXT = ServerCallContext()
 
 

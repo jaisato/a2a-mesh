@@ -9,7 +9,8 @@ project environment:
 
 1. Verifies the served Agent Card with a2a-sdk against the local key from `make keys` (``kid`` =
    RFC 7638 thumbprint) and checks that a request without ``A2A-Version`` gets -32009.
-2. Sends each ``evals/scenarios/*.json`` incident as ``diagnose-incident-input.v1`` over A2A
+2. Sends each of the five core scenarios (``CORE_SCENARIOS`` under ``evals/scenarios/``) as
+   ``diagnose-incident-input.v1`` over A2A
    JSON-RPC, expects the task back as ``working`` at once (the incident runs on Temporal) and polls
    ``GetTask`` until it waits for its review (``input-required`` with a ``review-request.v1``) and
    nothing of it is on comms' public board yet. The scripted approver then decides per scenario
@@ -160,8 +161,17 @@ def _verify_card(http: httpx.Client, key_path: Path, tokens: _TokenCache) -> Non
     print(f"diagnosis-agent card verifies with a2a-sdk (kid {pinned}); no-version request refused")
 
 
+CORE_SCENARIOS = (
+    "injection-r2n-airport",
+    "renfe-network-rain",
+    "renfe-r1-infrastructure",
+    "renfe-r3-road-service",
+    "renfe-r7-low-information",
+)
+
+
 def _scenarios() -> list[dict[str, Any]]:
-    paths = sorted(SCENARIOS.glob("*.json"))
+    paths = [SCENARIOS / f"{name}.json" for name in CORE_SCENARIOS]
     return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
 
 
