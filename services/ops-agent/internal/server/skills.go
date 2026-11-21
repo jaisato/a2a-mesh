@@ -129,7 +129,9 @@ func (s *Skills) open(ctx context.Context, data []byte) outcome {
 	if err := tickets.CheckDedupeKey(in.Proposal); err != nil {
 		return rejected(err.Error())
 	}
-	ref, err := s.Port.Open(ctx, tickets.OpenRequest{Proposal: in.Proposal, PayloadSHA256: payload, JTI: claims.JTI})
+	token := sha256.Sum256([]byte(in.Approval)) // legacy-to-ai keeps this, never the token
+	ref, err := s.Port.Open(ctx, tickets.OpenRequest{Proposal: in.Proposal, PayloadSHA256: payload, JTI: claims.JTI,
+		Approver: claims.Subject, ApprovalSHA256: hex.EncodeToString(token[:])})
 	switch {
 	case errors.Is(err, tickets.ErrConflict), errors.Is(err, tickets.ErrJTIReused):
 		return rejected(err.Error())

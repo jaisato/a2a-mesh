@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS used_jti (
 	external_ref   text NOT NULL REFERENCES tickets (external_ref),
 	payload_sha256 text NOT NULL,
 	used_at        timestamptz NOT NULL
+);
+-- The jti rule for the legacy-to-ai port, which keeps its tickets in legacy-to-ai.
+CREATE TABLE IF NOT EXISTS legacy_used_jti (
+	jti            text PRIMARY KEY,
+	external_ref   text NOT NULL,
+	payload_sha256 text NOT NULL,
+	used_at        timestamptz NOT NULL
 );`
 
 // Postgres is the durable internal store.
@@ -98,6 +105,24 @@ func (p *Postgres) Open(ctx context.Context, req OpenRequest) (contracts.TicketR
 		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
 	}
 	return ticketRef(id, key, status, opened), nil
+}
+
+// BindJTI records that jti authorised payloadSHA256 (for externalRef), or returns ErrJTIReused
+// when it already authorised another payload. Two statements, so the SELECT (a new READ COMMITTED
+// snapshot) sees the row of a concurrent bind that the INSERT waited for.
+func (p *Postgres) BindJTI(ctx context.Context, jti, externalRef, payloadSHA256 string) error {
+	if _, err := p.pool.Exec(ctx, `INSERT INTO legacy_used_jti (jti, external_ref, payload_sha256, used_at)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (jti) DO NOTHING`, jti, externalRef, payloadSHA256, p.now().UTC()); err != nil {
+		return fmt.Errorf("ticket store: %w", err)
+	}
+	var bound string
+	if err := p.pool.QueryRow(ctx, `SELECT payload_sha256 FROM legacy_used_jti WHERE jti = $1`, jti).Scan(&bound); err != nil {
+		return fmt.Errorf("ticket store: %w", err)
+	}
+	if bound != payloadSHA256 {
+		return ErrJTIReused
+	}
+	return nil
 }
 
 // Get implements Port.

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -547,10 +549,37 @@ func (b brokenPort) Get(context.Context, string) (contracts.TicketRef, error) {
 	return contracts.TicketRef{}, b.err
 }
 
+// recordingPort shows what open_ticket hands the port.
+type recordingPort struct {
+	tickets.Port
+	got chan tickets.OpenRequest
+}
+
+func (r recordingPort) Open(ctx context.Context, req tickets.OpenRequest) (contracts.TicketRef, error) {
+	r.got <- req
+	return r.Port.Open(ctx, req)
+}
+
+// legacy-to-ai stores the approver and the token's SHA-256 (approved_by, approval_ref), never the token.
+func TestOpenTicketHandsThePortTheApproverAndTheTokenHash(t *testing.T) {
+	port := recordingPort{Port: tickets.NewMemory(time.Now), got: make(chan tickets.OpenRequest, 1)}
+	a := start(t, port, false)
+	proposal := proposalFixture(t, "r2n-infrastructure-p2")
+	token := a.approve(t, proposal, func(claims map[string]any) { claims["sub"] = "approver-7" })
+	task := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), token))
+	if state(task) != "TASK_STATE_COMPLETED" {
+		t.Fatalf("state %s reason %q", state(task), reason(task))
+	}
+	req, sum := <-port.got, sha256.Sum256([]byte(token))
+	if req.Approver != "approver-7" || req.ApprovalSHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("approver %q, approval %q", req.Approver, req.ApprovalSHA256)
+	}
+}
+
 func TestStoreFailuresFailTheTask(t *testing.T) {
 	for want, port := range map[string]tickets.Port{
 		"ticket_store_unavailable": brokenPort{errors.New("connection refused")},
-		"ticket_port_unavailable":  tickets.Legacy{},
+		"ticket_port_unavailable":  brokenPort{tickets.ErrPortUnavailable},
 	} {
 		t.Run(want, func(t *testing.T) {
 			a := start(t, port, false)
