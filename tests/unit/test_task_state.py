@@ -142,11 +142,19 @@ def postgres() -> Iterator[str]:
 
 @pytest.mark.anyio
 async def test_concurrent_writes_on_postgres_keep_the_highest_sequence(postgres: str) -> None:
+    from a2a.types import ListTasksRequest
+
     store = TaskStateStore(create_async_engine(postgres))
     try:
         await store.initialize()
         await _concurrent_writes(store, rounds=60)
         await _late_sdk_save(store)
+        await publish_update(store, _update(task_ref("list-pg"), 1, state="input-required"))
+        page = await store.list(
+            ListTasksRequest(status=TaskState.TASK_STATE_INPUT_REQUIRED, page_size=10), CONTEXT
+        )
+        assert [t.id for t in page.tasks] == ["list-pg"]
+        assert page.total_size == 1
     finally:
         await store.engine.dispose()
 

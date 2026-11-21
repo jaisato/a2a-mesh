@@ -346,3 +346,93 @@ async def test_a_review_of_a_finished_task_is_refused_and_never_answered_as_done
         answer = (await http.post("/", json=_reply({"review_id": "rev-1-1"}))).json()
     assert (answer["error"]["code"], answer["error"]["message"]) == (-32602, "review_closed")
     assert starter.reviews == []
+
+
+@pytest.mark.anyio
+async def test_list_tasks_supports_status_filter_and_pagination(tmp_path: Path) -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from a2a_mesh.diagnosis.task_state import TaskStateStore, publish_update
+
+    store = TaskStateStore(create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/list.db"))
+    try:
+        await store.initialize()
+        await publish_update(
+            store,
+            {
+                "tasks": [{"task_id": "t-1", "context_id": "c-1", "owner": ""}],
+                "seq": 1,
+                "state": "working",
+                "text": "diagnose finished",
+                "at": "2026-11-21T10:00:00+00:00",
+                "workflow_id": "incident-1",
+            },
+        )
+        await publish_update(
+            store,
+            {
+                "tasks": [{"task_id": "t-2", "context_id": "c-2", "owner": ""}],
+                "seq": 2,
+                "state": "input-required",
+                "text": "awaiting human review",
+                "at": "2026-11-21T10:01:00+00:00",
+                "workflow_id": "incident-2",
+            },
+        )
+        await publish_update(
+            store,
+            {
+                "tasks": [{"task_id": "t-3", "context_id": "c-3", "owner": ""}],
+                "seq": 3,
+                "state": "completed",
+                "text": None,
+                "at": "2026-11-21T10:02:00+00:00",
+                "workflow_id": "incident-3",
+            },
+        )
+        key = TestKey()
+        card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+        app = build_app(card, {"keys": [key.jwk]}, ReviewingStarter(), store)
+        async with _client(app) as http:
+            page1 = (
+                await http.post(
+                    "/",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "l1",
+                        "method": "ListTasks",
+                        "params": {"pageSize": 2, "includeArtifacts": True},
+                    },
+                )
+            ).json()["result"]
+            page2 = (
+                await http.post(
+                    "/",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "l2",
+                        "method": "ListTasks",
+                        "params": {"pageSize": 2, "pageToken": page1["nextPageToken"]},
+                    },
+                )
+            ).json()["result"]
+            waiting = (
+                await http.post(
+                    "/",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": "l3",
+                        "method": "ListTasks",
+                        "params": {"status": "TASK_STATE_INPUT_REQUIRED"},
+                    },
+                )
+            ).json()["result"]
+        assert page1["totalSize"] == 3
+        assert [t["id"] for t in page1["tasks"]] == ["t-3", "t-2"]
+        assert page1["nextPageToken"]
+        assert [t["id"] for t in page2["tasks"]] == ["t-1"]
+        assert not page2["nextPageToken"]
+        assert waiting["totalSize"] == 1
+        assert [t["id"] for t in waiting["tasks"]] == ["t-2"]
+    finally:
+        await store.engine.dispose()
