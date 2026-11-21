@@ -29,13 +29,21 @@ def test_compose_prod_invariants() -> None:
     prod = _load_yaml(ROOT / "compose.prod.yaml")
     services = prod["services"]
 
-    # Zero published host ports in base or production overlay, and no temporal-ui.
+    # Zero published host ports in base OR production overlay (checked separately, no shadowing),
+    # and no temporal-ui.
     assert "temporal-ui" not in base["services"]
     assert "temporal-ui" not in services
-    for name, cfg in {**base["services"], **services}.items():
-        assert "ports" not in cfg, f"{name} must never publish host ports in production"
+    for label, mapping in (("compose.yaml", base["services"]), ("compose.prod.yaml", services)):
+        for name, cfg in mapping.items():
+            assert "ports" not in cfg, f"{label}:{name} must never publish host ports in production"
 
-    # App services must pin MESH_ENV=production, GHCR image by release tag, and bounded memory.
+    # Every service in compose.prod.yaml sets bounded memory+swap, pids_limit and log rotation.
+    for name, svc in services.items():
+        assert svc["mem_limit"] == svc["memswap_limit"], f"{name} must set memswap_limit==mem_limit"
+        assert int(svc["pids_limit"]) > 0, f"{name} must set positive pids_limit"
+        assert svc["logging"]["driver"] == "json-file", f"{name} must configure log rotation"
+
+    # App services must pin MESH_ENV=production and GHCR image by release tag.
     app_services = (
         "comms-agent",
         "ops-agent",
@@ -53,9 +61,6 @@ def test_compose_prod_invariants() -> None:
         assert "MESH_AUTH_DISABLED" not in env
         assert "MESH_A2A_CONFORMANCE_SCENARIOS" not in env
         assert "MESH_FAULT_POINT" not in env
-        assert svc["mem_limit"] == svc["memswap_limit"]
-        assert int(svc["pids_limit"]) > 0
-        assert svc["logging"]["driver"] == "json-file"
 
     # LLM services must use openai (never fake), and mesh-tools must use rodalies-pulse.
     for llm_svc in ("comms-agent", "diagnosis-worker"):
@@ -99,12 +104,12 @@ def test_versions_env_pins_every_image_by_digest() -> None:
         assert _DIGEST_REF.search(ref), f"{key} is not pinned by @sha256 digest: {ref}"
 
 
-def test_release_workflow_hardening_and_sha_pinning() -> None:
+def test_release_workflow_hardening_single_build_and_sha_pinning() -> None:
     wf = _load_yaml(ROOT / ".github/workflows/release.yml")
-    # PyYAML parses unquoted `on:` as boolean True.
     triggers = wf.get("on", wf.get(True))
     assert isinstance(triggers, dict)
     assert triggers["push"]["tags"] == ["v*.*.*"]
+    assert triggers["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     assert "schedule" not in triggers
     assert wf["permissions"] == {}
 
@@ -118,22 +123,43 @@ def test_release_workflow_hardening_and_sha_pinning() -> None:
     matrix_names = {entry["name"] for entry in job["strategy"]["matrix"]["include"]}
     assert matrix_names == {"python", "comms-agent", "ops-agent", "keycloak"}
 
-    step_names = [s.get("name", "") for s in job["steps"]]
-    trivy_idx = next(i for i, n in enumerate(step_names) if "Trivy" in n)
-    push_idx = next(i for i, n in enumerate(step_names) if "Push" in n)
-    sbom_idx = next(i for i, n in enumerate(step_names) if "SBOM" in n)
-    assert trivy_idx < push_idx, "Trivy vulnerability gate must run BEFORE pushing to GHCR"
-    assert sbom_idx < push_idx or sbom_idx > push_idx
-
-    uses_refs = [s["uses"] for s in job["steps"] if "uses" in s]
+    steps = job["steps"]
+    uses_refs = [s["uses"] for s in steps if "uses" in s]
     assert uses_refs
     for ref in uses_refs:
         assert _SHA_REF.match(ref), f"action in release.yml is not pinned by 40-char SHA: {ref}"
+        assert not ref.startswith("actions/attest-sbom@"), "use actions/attest, not deprecated"
 
-    trivy_step = job["steps"][trivy_idx]
+    # Single build-push-action step (loaded locally) prevents scan-then-rebuild TOCTOU.
+    build_steps = [s for s in steps if s.get("uses", "").startswith("docker/build-push-action@")]
+    assert len(build_steps) == 1
+    assert build_steps[0]["with"]["load"] is True
+    assert build_steps[0]["with"]["push"] is False
+
+    # Metadata generates v-prefixed tags matching compose.prod.yaml and disables :latest.
+    meta_step = next(s for s in steps if s.get("uses", "").startswith("docker/metadata-action@"))
+    assert "latest=false" in meta_step["with"]["flavor"]
+    assert "pattern=v{{version}}" in meta_step["with"]["tags"]
+    assert "pattern=v{{major}}.{{minor}}" in meta_step["with"]["tags"]
+
+    # Ordering: Build -> Trivy CRITICAL/HIGH gate -> SPDX SBOM -> Push scanned image -> Attest.
+    step_names = [s.get("name", "") for s in steps]
+    build_idx = next(i for i, n in enumerate(step_names) if "Build image once" in n)
+    trivy_idx = next(i for i, n in enumerate(step_names) if "Trivy" in n)
+    sbom_idx = next(i for i, n in enumerate(step_names) if "Generate SPDX SBOM" in n)
+    push_idx = next(i for i, n in enumerate(step_names) if "Push exact scanned image" in n)
+    prov_idx = next(i for i, n in enumerate(step_names) if "Attest SLSA" in n)
+    attest_sbom_idx = next(i for i, n in enumerate(step_names) if "Attest SPDX SBOM" in n)
+    assert build_idx < trivy_idx < sbom_idx < push_idx < prov_idx < attest_sbom_idx
+
+    trivy_step = steps[trivy_idx]
     assert trivy_step["with"]["exit-code"] == "1"
     assert "CRITICAL" in trivy_step["with"]["severity"]
     assert "HIGH" in trivy_step["with"]["severity"]
+
+    # Push tags and pushes the exact locally scanned image without rebuilding.
+    assert "docker push" in steps[push_idx]["run"]
+    assert "docker inspect" in steps[push_idx]["run"]
 
 
 def test_terraform_cloudflare_config_invariants() -> None:
@@ -153,8 +179,11 @@ def test_terraform_cloudflare_config_invariants() -> None:
     assert 'service  = "http://keycloak:8080"' in main_tf
     assert 'service = "http_status:404"' in main_tf
 
-    # Cloudflare Access protects console and explicitly bypasses /avisos, /static and jwks.json.
+    # Cloudflare Access protects BOTH console and Keycloak (/admin, /realms/master), sets
+    # SameSite=Lax, and explicitly bypasses /avisos, /static and jwks.json.
     assert "domain                     = local.console_hostname" in main_tf
+    assert "domain                     = local.auth_hostname" in main_tf
+    assert main_tf.count('same_site_cookie_attribute = "lax"') == 2
     assert 'domain               = "${local.console_hostname}/avisos"' in main_tf
     assert 'domain               = "${local.console_hostname}/static"' in main_tf
     assert 'domain               = "${local.console_hostname}/.well-known/jwks.json"' in main_tf

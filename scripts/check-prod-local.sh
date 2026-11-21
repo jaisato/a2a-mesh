@@ -103,7 +103,7 @@ echo "[prod-smoke] booting standalone production stack (no compose.local.yaml, n
   keycloak mesh-tools comms-agent ops-agent diagnosis-agent diagnosis-worker console
 
 echo "[prod-smoke] verifying zero published host ports..."
-PUBLISHED="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}" --format '{{.Names}} {{.Ports}}' | grep -E '0\.0\.0\.0:|127\.0\.0\.1:|\[::\]' || true)"
+PUBLISHED="$(docker ps --filter "label=com.docker.compose.project=${PROJECT}" --format '{{.Names}} {{.Ports}}' | grep '->' || true)"
 if [[ -n "$PUBLISHED" ]]; then
   echo "[prod-smoke] ERROR: production stack published host ports: $PUBLISHED" >&2
   exit 1
@@ -144,7 +144,7 @@ for url in (
 PY
 
 echo "[prod-smoke] verifying runtime container memory footprint..."
-docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}" \
-  $(docker ps --filter "label=com.docker.compose.project=${PROJECT}" -q)
+mapfile -t cids < <(docker ps --filter "label=com.docker.compose.project=${PROJECT}" -q)
+docker stats --no-stream --format "table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}" "${cids[@]}"
 
 echo "[prod-smoke] PASS: standalone production stack verified cleanly."

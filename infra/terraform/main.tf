@@ -93,7 +93,29 @@ resource "cloudflare_zero_trust_access_application" "console" {
   session_duration           = var.access_session_duration
   http_only_cookie_attribute = true
   enable_binding_cookie      = true
+  same_site_cookie_attribute = "lax"
   app_launcher_visible       = true
+  policies = [
+    {
+      id         = cloudflare_zero_trust_access_policy.operators_allow.id
+      precedence = 1
+    },
+  ]
+}
+
+# Protects Keycloak (/admin, /realms/master and browser OIDC login) behind the same operator Access
+# policy: service-to-service OAuth2/JWKS uses http://keycloak:8080 on the private Docker network,
+# and /avisos requires no login, so no unauthenticated public user needs direct edge access here.
+resource "cloudflare_zero_trust_access_application" "auth" {
+  account_id                 = var.cloudflare_account_id
+  name                       = "a2a-mesh Keycloak OIDC & Admin"
+  domain                     = local.auth_hostname
+  type                       = "self_hosted"
+  session_duration           = var.access_session_duration
+  http_only_cookie_attribute = true
+  enable_binding_cookie      = true
+  same_site_cookie_attribute = "lax"
+  app_launcher_visible       = false
   policies = [
     {
       id         = cloudflare_zero_trust_access_policy.operators_allow.id

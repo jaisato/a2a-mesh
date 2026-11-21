@@ -8,7 +8,7 @@ Guía operativa para desplegar, actualizar, rotar claves, respaldar y diagnostic
 
 ## 1. Presupuesto de memoria y requisitos del VPS
 
-Cifras medidas tras la suite de caos en vivo de 350 incidencias (PR 14) y topes endurecidos configurados en `compose.prod.yaml` (`memswap_limit == mem_limit`, `read_only: true`, `cap_drop: [ALL]`, rotación de logs `json-file` 3 × 10 MiB):
+Cifras medidas tras la suite de caos en vivo de 350 incidencias (PR 14) y topes endurecidos configurados en `compose.prod.yaml` (`memswap_limit == mem_limit` en todos los servicios, `read_only: true`, `cap_drop: [ALL]`, rotación de logs `json-file` 3 × 10 MiB):
 
 | Servicio | `mem_limit` | RSS medido (350 inc.) | `pids_limit` | Puerto expuesto al host |
 |---|---:|---:|---:|---|
@@ -25,7 +25,7 @@ Cifras medidas tras la suite de caos en vivo de 350 incidencias (PR 14) y topes 
 | **Total** | **3 136 MiB (~3,06 GiB)** | **~2,00 GiB** | — | **0 puertos abiertos** |
 
 Requisitos en el VPS:
-- Linux x86_64 con Docker Engine + Docker Compose v2, `openssl` y `uv` (solo para ejecutar `scripts/prepare-prod-secrets.sh` una vez).
+- Linux x86_64 con Docker Engine + Docker Compose v2, `openssl` y un entorno Python (`uv sync --frozen` como usuario no-root antes de ejecutar `scripts/prepare-prod-secrets.sh`, o `docker run` con la imagen `python` publicada).
 - Cortafuegos del VPS (Hetzner Firewall / `ufw`): **ningún puerto entrante** salvo SSH restringido (todo tráfico web llega por el túnel saliente de `cloudflared`).
 
 ---
@@ -34,7 +34,7 @@ Requisitos en el VPS:
 
 ### 2.1 Publicar las imágenes de release en GHCR (propietario)
 
-El workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) construye las 4 imágenes (`python`, `comms-agent`, `ops-agent`, `keycloak`), exige paso limpio de **Trivy (`CRITICAL,HIGH`, `exit-code: 1`) antes de subir**, genera el SBOM SPDX y firma atestaciones SLSA + SBOM en GHCR:
+El workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) construye **una sola vez** cada una de las 4 imágenes (`python`, `comms-agent`, `ops-agent`, `keycloak`), exige paso limpio de **Trivy (`CRITICAL,HIGH`, `exit-code: 1`) antes de subir**, genera el SBOM SPDX sobre esa misma imagen, sube exactamente la imagen escaneada con tags con prefijo `v` (`v0.1.0`, `v0.1`, `sha-...`, sin `:latest`) y firma atestaciones SLSA + SBOM en GHCR (las atestaciones de GitHub se activan automáticamente cuando el repositorio es público o en GitHub Enterprise Cloud):
 
 ```bash
 git checkout main && git pull --ff-only
@@ -42,7 +42,7 @@ git tag -s v0.1.0 -m "release v0.1.0"
 git push origin v0.1.0
 ```
 
-Para comprobar el pipeline sin publicar nada, lanza `workflow_dispatch` en GitHub Actions con `dry_run=true`.
+Para comprobar el pipeline sin publicar nada ni tocar la caché de release, lanza `workflow_dispatch` en GitHub Actions con `dry_run=true`.
 
 ### 2.2 Aprovisionar Cloudflare Tunnel, DNS y Access (propietario)
 
@@ -53,13 +53,14 @@ export CLOUDFLARE_API_TOKEN="..."              # Tunnel Write, DNS Write, Access
 terraform init
 terraform plan
 terraform apply
+chmod 600 terraform.tfstate                    # contiene el secreto del túnel; mejor usar backend remoto cifrado
 terraform output -raw tunnel_token             # guarda en CLOUDFLARE_TUNNEL_TOKEN de .env.prod
 ```
 
 Esto expone:
-- `https://mesh.jasato.com` (protegido por Cloudflare Access + OIDC Keycloak) → `console:8080`.
+- `https://mesh.jasato.com` (protegido por Cloudflare Access con `SameSite=Lax` + OIDC Keycloak) → `console:8080`.
 - `https://mesh.jasato.com/avisos`, `/static` y `/.well-known/jwks.json` (política `bypass`, públicos sin login).
-- `https://auth.mesh.jasato.com` → `keycloak:8080`.
+- `https://auth.mesh.jasato.com` (protegido por la misma política Cloudflare Access de operadores, cubriendo `/admin`, `/realms/master` y el login OIDC en navegador; el tráfico interno servicio-a-servicio usa `http://keycloak:8080`) → `keycloak:8080`.
 
 ### 2.3 Preparar secretos y `.env.prod` en el VPS
 
@@ -71,14 +72,17 @@ sudo chmod 600 /etc/a2a-mesh/.env.prod
 # MESH_IMAGE_TAG=v0.1.0, CLOUDFLARE_TUNNEL_TOKEN, MESH_LLM_* y MESH_RODALIES_URL.
 sudo $EDITOR /etc/a2a-mesh/.env.prod
 
-# Genera claves ES256, trust.json y console-approver.jwks.json con propietario 10001:10001 (0600 privadas):
+# Prepara el venv una vez como usuario sin privilegios y genera claves ES256, trust.json y
+# console-approver.jwks.json con propietario 10001:10001 (0600 privadas, 0644 públicas):
+uv sync --frozen
 sudo bash scripts/prepare-prod-secrets.sh /etc/a2a-mesh/secrets
 ```
 
 Verifica los permisos antes de arrancar:
+- `/etc/a2a-mesh/secrets` (directorio): propietario `10001:10001`, modo `0750`.
 - `/etc/a2a-mesh/secrets/*.pem`: propietario `10001:10001`, modo `0600`.
 - `/etc/a2a-mesh/secrets/trust.json` y `console-approver.jwks.json`: propietario `10001:10001`, modo `0644`.
-- **Nunca** debe existir `approver-test.pem` ni `approver-local.jwks.json` en `/etc/a2a-mesh/secrets`.
+- **Nunca** debe existir `approver-test.pem` ni `approver-local.jwks.json` en `/etc/a2a-mesh/secrets` (`prepare-prod-secrets.sh` falla cerrado si encuentra alguno).
 
 ### 2.4 Arrancar la pila de producción
 
@@ -95,7 +99,7 @@ $PROD_COMPOSE ps
 
 ### 2.5 Alta de operadores reales en Keycloak
 
-No ejecutes `scripts/keycloak-users.sh` en producción (crea cuentas de demostración locales). Crea los usuarios nominales de operación desde la consola de administración de Keycloak (`https://auth.mesh.jasato.com/admin`, realm `mesh`) con MFA obligatorio y asigna exactamente uno de los dos roles de realm:
+No ejecutes `scripts/keycloak-users.sh` en producción (crea cuentas de demostración locales). Crea los usuarios nominales de operación desde la consola de administración de Keycloak (`https://auth.mesh.jasato.com/admin`, protegida por Cloudflare Access, realm `mesh`) con MFA obligatorio y asigna exactamente uno de los dos roles de realm:
 - `incident-approver` (y `incident-viewer`): operadores autorizados a lanzar diagnósticos y aprobar/editar/rechazar efectos laterales.
 - `incident-viewer`: acceso de solo lectura a incidencias, revisiones y auditoría.
 
@@ -119,6 +123,8 @@ $PROD_COMPOSE exec -T diagnosis-agent mesh-reconcile --dry-run --json
 
 ## 4. Rotación de claves y secretos
 
+> **Importante sobre bind mounts de ficheros en Docker Compose**: cuando se reemplaza un fichero montado individualmente (`secrets: file:`) con `mv` o escritura atómica cambia su inodo en el host; un simple `docker compose restart` conserva el **inodo antiguo**. Recrea siempre los contenedores afectados con `up --no-build --detach --no-deps --force-recreate --wait`.
+
 ### 4.1 Clave de cifrado de Temporal (AES-256-GCM, sin caída)
 
 1. Genera una clave nueva de 32 bytes: `NEW_KEY=$(openssl rand -hex 32)`.
@@ -138,20 +144,62 @@ $PROD_COMPOSE exec -T diagnosis-agent mesh-reconcile --dry-run --json
 
 Las aprobaciones caducan en 10 minutos (`MESH_APPROVAL_TTL_SECONDS=600`), pero las revisiones abiertas fijan su JWKS al abrirse (ADR-0007). Para rotar sin rechazar revisiones en curso:
 
-1. Genera la clave nueva `/etc/a2a-mesh/secrets/console-approver-next.pem` (`0600`, `10001:10001`).
-2. Combina ambas claves públicas (antigua + nueva) en `/etc/a2a-mesh/secrets/console-approver.jwks.json` (sin marcar ninguna como `mesh_test_only`) y reinicia `comms-agent`, `ops-agent` y `diagnosis-worker`.
-3. Sustituye `console-approver.pem` por `console-approver-next.pem` y reinicia `console` (empieza a firmar con el nuevo `kid`).
-4. Cuando cierren todas las revisiones abiertas antes del cambio (máximo 8 h en incidencias `INFO`), deja solo la clave nueva en `console-approver.jwks.json` y reinicia `comms-agent`, `ops-agent` y `diagnosis-worker`.
+1. Genera la nueva clave privada y fija permisos `0600` + `10001:10001`:
+   ```bash
+   sudo openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 \
+     -out /etc/a2a-mesh/secrets/console-approver-next.pem
+   sudo chmod 600 /etc/a2a-mesh/secrets/console-approver-next.pem
+   sudo chown 10001:10001 /etc/a2a-mesh/secrets/console-approver-next.pem
+   ```
+2. Publica ambas claves públicas (antigua + nueva, ninguna marcada `mesh_test_only`) en `console-approver.jwks.json` y recrea los verificadores con `--force-recreate`:
+   ```bash
+   sudo .venv/bin/python scripts/write-jwks.py \
+     --key /etc/a2a-mesh/secrets/console-approver.pem \
+     --key /etc/a2a-mesh/secrets/console-approver-next.pem \
+     --out /etc/a2a-mesh/secrets/console-approver.jwks.json
+   sudo chmod 644 /etc/a2a-mesh/secrets/console-approver.jwks.json
+   sudo chown 10001:10001 /etc/a2a-mesh/secrets/console-approver.jwks.json
+   $PROD_COMPOSE up --no-build --detach --no-deps --force-recreate --wait \
+     comms-agent ops-agent diagnosis-worker
+   ```
+3. Sustituye `console-approver.pem` por `console-approver-next.pem` y recrea `console` con `--force-recreate` (empieza a firmar con el nuevo `kid`):
+   ```bash
+   sudo mv /etc/a2a-mesh/secrets/console-approver-next.pem /etc/a2a-mesh/secrets/console-approver.pem
+   $PROD_COMPOSE up --no-build --detach --no-deps --force-recreate --wait console
+   ```
+4. Cuando cierren todas las revisiones abiertas antes del cambio (máximo 8 h en incidencias `INFO`), regenera el JWKS con solo la clave nueva y recrea los verificadores:
+   ```bash
+   sudo bash scripts/prepare-prod-secrets.sh --force-jwks /etc/a2a-mesh/secrets
+   $PROD_COMPOSE up --no-build --detach --no-deps --force-recreate --wait \
+     comms-agent ops-agent diagnosis-worker
+   ```
 
 ### 4.3 Claves de firma de Agent Cards (`comms-agent`, `diagnosis-agent`, `ops-agent`)
 
-1. Sustituye `/etc/a2a-mesh/secrets/<agente>.pem` (`0600`, `10001:10001`) y regenera `trust.json` con `scripts/prepare-prod-secrets.sh`.
-2. Recrea el agente rotado y `diagnosis-worker` (`$PROD_COMPOSE up --no-build --detach --no-deps --wait <agente> diagnosis-worker`).
+1. Borra o sustituye `/etc/a2a-mesh/secrets/<agente>.pem` (`0600`, `10001:10001`) y regenera solo `trust.json` (sin tocar un posible solapamiento en `console-approver.jwks.json`):
+   ```bash
+   sudo bash scripts/prepare-prod-secrets.sh --trust-only /etc/a2a-mesh/secrets
+   ```
+2. Recrea el agente rotado y `diagnosis-worker` con `--force-recreate` para montar el nuevo inodo:
+   ```bash
+   $PROD_COMPOSE up --no-build --detach --no-deps --force-recreate --wait <agente> diagnosis-worker
+   ```
 
 ### 4.4 Contraseñas de Postgres y secretos de clientes OAuth2 en Keycloak
 
-- **Postgres**: actualiza las variables `*_DB_PASSWORD` en `/etc/a2a-mesh/.env.prod` y ejecuta `$PROD_COMPOSE up --no-build --detach --wait` (`postgres-init` actualiza los roles idempotentemente en cada arranque).
-- **Keycloak**: rota el secreto en la consola de administración de Keycloak (o en el realm) y actualiza la variable `KEYCLOAK_*_CLIENT_SECRET` correspondiente en `/etc/a2a-mesh/.env.prod`, reiniciando el cliente afectado (`console`, `diagnosis-worker`, `mesh-tools`).
+- **Contraseñas de roles de servicio en Postgres (`*_DB_PASSWORD`)**: actualiza las variables en `/etc/a2a-mesh/.env.prod` y ejecuta `$PROD_COMPOSE up --no-build --detach --wait` (`postgres-init` actualiza todos los roles de servicio idempotentemente y Compose recrea los servicios con sus nuevas variables).
+- **Contraseña del superusuario `POSTGRES_PASSWORD`**: como `postgres-init` se conecta *como* `postgres`, cambia primero la contraseña dentro de Postgres antes de actualizar `.env.prod`:
+  ```bash
+  NEW_PG_PASS="$(openssl rand -hex 24)"
+  printf "ALTER USER postgres WITH PASSWORD :'pw';\n" \
+    | $PROD_COMPOSE exec -T postgres psql -U postgres -v ON_ERROR_STOP=1 -v pw="$NEW_PG_PASS"
+  # Actualiza POSTGRES_PASSWORD en /etc/a2a-mesh/.env.prod y verifica:
+  $PROD_COMPOSE up --no-build --detach --wait postgres-init
+  ```
+- **Secretos de clientes OAuth2 en Keycloak (`KEYCLOAK_*_CLIENT_SECRET`)**: rota el secreto en la consola de administración de Keycloak, actualiza `/etc/a2a-mesh/.env.prod` y **recrea** (no `restart`, que no recarga variables de entorno) el cliente afectado:
+  ```bash
+  $PROD_COMPOSE up --no-build --detach --no-deps --wait console diagnosis-worker mesh-tools
+  ```
 
 ---
 
@@ -196,7 +244,7 @@ $PROD_COMPOSE exec -T diagnosis-agent mesh-reconcile --json
 | Comprobar estado del túnel Cloudflare | `$PROD_COMPOSE exec -T cloudflared cloudflared tunnel --metrics 127.0.0.1:2000 ready` y `$PROD_COMPOSE logs --tail 50 cloudflared` |
 | `comms-agent` o `ops-agent` devuelven `401` tras reinicio de Keycloak | Verificar que `MESH_AUTH_ISSUER` coincide con `KC_HOSTNAME` (`https://auth.mesh.jasato.com/realms/mesh`) y que `keycloak` está `healthy`; los agentes refrescan el JWKS con rate-limit de 5 s |
 | `mesh-tools` falla al arrancar con `ProductionGuardError` | En producción `MESH_WORLD=rodalies-pulse` y `MESH_RODALIES_URL` son obligatorios; el mundo sintético grabado está prohibido |
-| Activar trazas hacia Observatory (P3) | Definir `OTEL_EXPORTER_OTLP_ENDPOINT` en `/etc/a2a-mesh/.env.prod` y recrear los 6 servicios de aplicación |
+| Activar trazas hacia Observatory (P3) | Definir `OTEL_EXPORTER_OTLP_ENDPOINT` en `/etc/a2a-mesh/.env.prod`; si Observatory corre en el mismo host, añadir `-f compose.observatory.yaml` (o unir ambos stacks por una red Docker compartida para resolver `otel-collector`) y recrear los 6 servicios de aplicación |
 
 ---
 

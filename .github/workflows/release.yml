@@ -1,8 +1,9 @@
 name: release
 
-# Builds, scans (Trivy CRITICAL/HIGH gate), SBOM-attests and publishes the four production images
-# to GHCR on version tags (`v*.*.*`). Manual `workflow_dispatch` defaults to `dry_run=true`
-# (build + Trivy scan + SBOM generation without pushing). Never pushes a tag automatically.
+# Builds once, Trivy-scans (CRITICAL/HIGH gate), generates an SPDX SBOM, and pushes that exact
+# scanned image to GHCR on version tags (`v*.*.*`). Manual `workflow_dispatch` defaults to
+# `dry_run=true` (build + Trivy scan + SBOM without mutating release cache or pushing) and only
+# permits pushing from `main`. Never pushes a tag automatically.
 on:
   push:
     tags:
@@ -42,16 +43,22 @@ jobs:
           - name: keycloak
             dockerfile: docker/keycloak/Dockerfile
     env:
-      IMAGE_NAME: ghcr.io/${{ github.repository }}/${{ matrix.name }}
-      SHOULD_PUSH: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+      SHOULD_PUSH: >-
+        ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+            || (github.event_name == 'workflow_dispatch'
+                && inputs.dry_run == false
+                && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Load digest-pinned base images from docker/versions.env
+      - name: Load digest-pinned base images and normalized image name
         id: versions
         shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          IMAGE_SLUG: ${{ matrix.name }}
         run: |
           set -euo pipefail
           for var in UV_IMAGE PYTHON_IMAGE MAVEN_IMAGE JRE_IMAGE GO_IMAGE KEYCLOAK_IMAGE; do
@@ -62,22 +69,27 @@ jobs:
             fi
             echo "${var}=${val}" >> "$GITHUB_OUTPUT"
           done
+          repo_lc="$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          echo "image_name=ghcr.io/${repo_lc}/${IMAGE_SLUG}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Generate OCI metadata and tags
+      - name: Generate OCI metadata and v-prefixed tags (no :latest)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          images: ${{ env.IMAGE_NAME }}
+          images: ${{ steps.versions.outputs.image_name }}
+          flavor: |
+            latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern=v{{version}}
+            type=semver,pattern=v{{major}}.{{minor}}
             type=sha,prefix=sha-
 
-      # Build locally first so Trivy gates every image BEFORE anything is pushed to GHCR.
-      - name: Build image for vulnerability scan
+      # Single build: loaded into local Docker so Trivy, Syft SBOM and GHCR push all operate on the
+      # exact same artifact (no second build, no cache-eviction TOCTOU, no digest divergence).
+      - name: Build image once for scan, SBOM and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -85,7 +97,9 @@ jobs:
           platforms: linux/amd64
           load: true
           push: false
-          tags: ${{ env.IMAGE_NAME }}:scan
+          provenance: false
+          sbom: false
+          tags: ${{ steps.versions.outputs.image_name }}:scan
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             UV_IMAGE=${{ steps.versions.outputs.UV_IMAGE }}
@@ -95,22 +109,22 @@ jobs:
             GO_IMAGE=${{ steps.versions.outputs.GO_IMAGE }}
             KEYCLOAK_IMAGE=${{ steps.versions.outputs.KEYCLOAK_IMAGE }}
           cache-from: type=gha,scope=release-${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.name }}
+          cache-to: ${{ env.SHOULD_PUSH == 'true' && format('type=gha,mode=max,scope=release-{0}', matrix.name) || '' }}
 
       - name: Scan image with Trivy (fail on CRITICAL/HIGH)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ${{ env.IMAGE_NAME }}:scan
+          image-ref: ${{ steps.versions.outputs.image_name }}:scan
           format: table
           exit-code: "1"
           ignore-unfixed: false
           vuln-type: os,library
           severity: CRITICAL,HIGH
 
-      - name: Generate SPDX SBOM
+      - name: Generate SPDX SBOM from scanned image
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
-          image: ${{ env.IMAGE_NAME }}:scan
+          image: ${{ steps.versions.outputs.image_name }}:scan
           format: spdx-json
           output-file: sbom-${{ matrix.name }}.spdx.json
           upload-artifact: false
@@ -123,39 +137,50 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push scanned image to GHCR
+      - name: Push exact scanned image to GHCR
         id: push
         if: env.SHOULD_PUSH == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: ${{ matrix.dockerfile }}
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            UV_IMAGE=${{ steps.versions.outputs.UV_IMAGE }}
-            PYTHON_IMAGE=${{ steps.versions.outputs.PYTHON_IMAGE }}
-            MAVEN_IMAGE=${{ steps.versions.outputs.MAVEN_IMAGE }}
-            JRE_IMAGE=${{ steps.versions.outputs.JRE_IMAGE }}
-            GO_IMAGE=${{ steps.versions.outputs.GO_IMAGE }}
-            KEYCLOAK_IMAGE=${{ steps.versions.outputs.KEYCLOAK_IMAGE }}
-          cache-from: type=gha,scope=release-${{ matrix.name }}
+        shell: bash
+        env:
+          SCAN_REF: ${{ steps.versions.outputs.image_name }}:scan
+          META_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          first_tag=""
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] && continue
+            docker tag "$SCAN_REF" "$tag"
+            docker push "$tag"
+            if [[ -z "$first_tag" ]]; then
+              first_tag="$tag"
+            fi
+          done <<< "$META_TAGS"
+          if [[ -z "$first_tag" ]]; then
+            echo "metadata-action produced no tags to push" >&2
+            exit 1
+          fi
+          repo_digest="$(docker inspect --format='{{index .RepoDigests 0}}' "$first_tag")"
+          digest="${repo_digest#*@}"
+          if [[ "$digest" != sha256:* ]]; then
+            echo "could not resolve pushed sha256 digest from ${repo_digest}" >&2
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
+      # GitHub Artifact Attestations require a public repository (or GitHub Enterprise Cloud).
       - name: Attest SLSA build provenance
-        if: env.SHOULD_PUSH == 'true'
+        if: env.SHOULD_PUSH == 'true' && github.event.repository.visibility == 'public'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE_NAME }}
+          subject-name: ${{ steps.versions.outputs.image_name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
       - name: Attest SPDX SBOM
-        if: env.SHOULD_PUSH == 'true'
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        if: env.SHOULD_PUSH == 'true' && github.event.repository.visibility == 'public'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ env.IMAGE_NAME }}
+          subject-name: ${{ steps.versions.outputs.image_name }}
           subject-digest: ${{ steps.push.outputs.digest }}
           sbom-path: sbom-${{ matrix.name }}.spdx.json
           push-to-registry: true
