@@ -22,7 +22,7 @@ APPROVER_JWKS := .local/keys/approver-test.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs check resume-check conformance
+	down logs check resume-check conformance up-siblings down-siblings siblings-check
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -100,6 +100,10 @@ lint-compose:
 	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
 		docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.conformance.yaml config --quiet
+	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
+		MESH_LEGACY_TENANT_ID=00000000-0000-4000-8000-000000000000 \
+		docker compose --env-file docker/versions.env --env-file .env.example \
+		-f compose.yaml -f compose.local.yaml -f compose.siblings.yaml config --quiet
 
 # Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten; then the trust
 # file pins each key's RFC 7638 thumbprint for the registry (no trust on first use), and the test
@@ -154,6 +158,22 @@ conformance:
 	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent ops-agent
 	status=0; scripts/conformance.sh comms-agent || status=$$?; scripts/conformance.sh ops-agent || status=$$?; \
 		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent ops-agent; exit $$status
+
+# The siblings profile (docs/integracion-hermanos.md): the stack of `make up` wired to
+# rodalies-pulse, legacy-to-ai and pregunta-dades running on this host. Needs .local/siblings/
+# and MESH_LEGACY_TENANT_ID in .env.local. Stop it with `make down-siblings`: `make down` does not
+# know the overlay's network.
+up-siblings: bootstrap keys
+	$(COMPOSE) -f compose.siblings.yaml up --build --detach --wait --wait-timeout 300
+
+down-siblings:
+	$(COMPOSE) -f compose.siblings.yaml down --remove-orphans
+
+# Against `make up-siblings`: probes the three siblings read-only and SKIPS (exit 0) when one is
+# down or unconfigured, then checks the live world, P4's tools through mesh-tools, one ticket
+# opened in legacy-to-ai (and read back) and the intake's workflows. Never part of `make ci`.
+siblings-check:
+	$(UV) python scripts/check-siblings.py
 
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.

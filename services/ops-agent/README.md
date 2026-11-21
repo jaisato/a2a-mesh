@@ -28,6 +28,10 @@ los errores.
 | `MESH_AGENT_SIGNING_KEY_PATH` | clave EC P-256 PKCS#8 que firma la tarjeta (`make keys`) |
 | `MESH_APPROVAL_JWKS_FILE` | JWKS fijado de los aprobadores; cada `kid` es la huella RFC 7638 de su clave; nunca se descarga nada. Si está marcado como de test (una clave con `"mesh_test_only": true` o el término `test` en el nombre del fichero), solo se acepta con `MESH_ENV=local` o `test` |
 | `MESH_TICKET_DATABASE_URL` | Postgres del almacén de tickets; vacío usa memoria (solo `local` y `test`) |
+| `MESH_TICKET_PORT` | `internal` (por defecto: el almacén propio) o `legacy-to-ai` (los tickets se abren en P2; el almacén solo guarda la regla del `jti`) |
+| `MESH_LEGACY_URL` | con `legacy-to-ai`: URL base de P2 (`http://host.docker.internal:18081` en el perfil `siblings`) |
+| `MESH_LEGACY_TENANT_ID` | con `legacy-to-ai`: UUID del tenant de P2 en el que se abren los tickets |
+| `MESH_LEGACY_TOKEN_FILE` | con `legacy-to-ai`: fichero con `SUPPORT_TICKETS_SERVICE_TOKEN` de P2 (32 caracteres o más); se lee al arrancar y nunca se registra |
 | `MESH_A2A_CONFORMANCE_SCENARIOS` | `true` añade los escenarios del TCK (solo `local` y `test`) |
 | `MESH_A2A_MAX_TASKS` | tope de tareas A2A guardadas (1000 por defecto); al crear una se descartan antes las terminales más antiguas |
 | `MESH_A2A_TASK_TTL` | vida de una tarea terminal (duración de Go, `1h` por defecto) |
@@ -73,7 +77,7 @@ con una clave solo de test; `internal/approval` la verifica con el reloj del vec
 |---|---|
 | `cmd/ops-agent` | configuración, arranque, parada ordenada y `-healthcheck` |
 | `internal/server` | puerta HTTP (versión, tope, problem+json, mensajes de error fijos), skills y escenarios del TCK |
-| `internal/tickets` | reglas de `propose_ticket` (`policy.json`) y `Port`: memoria, Postgres y el esqueleto de `legacy-to-ai` |
+| `internal/tickets` | reglas de `propose_ticket` (`policy.json`) y `Port`: memoria, Postgres y el adaptador de `legacy-to-ai` (`legacy.go`, con tests de contrato contra un doble de P2) |
 | `internal/approval` | verificación del token de aprobación |
 | `internal/card` | tarjeta y su firma con `a2acrypto` |
 | `internal/jose` | claves P-256, huellas RFC 7638 y JWKS fijados |

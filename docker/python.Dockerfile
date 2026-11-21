@@ -1,5 +1,6 @@
-# One image for the Python services: `diagnosis-agent` (A2A server) and `mesh-tools` (MCP server),
-# chosen by the Compose `command`. Build context: the repository root (see the root .dockerignore).
+# One image for the Python services: `diagnosis-agent` (A2A server), `diagnosis-worker`, `mesh-tools`
+# (MCP server) and, in compose.siblings.yaml, `mesh-intake` and the siblings relay, chosen by the
+# Compose `command`. Build context: the repository root (see the root .dockerignore).
 # Both base images are digest-pinned in docker/versions.env and passed as build args.
 ARG UV_IMAGE
 ARG PYTHON_IMAGE

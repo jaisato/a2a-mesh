@@ -7,6 +7,28 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Adaptadores a los proyectos hermanos (PR 11 del plan, ADR-0008), detrás de los puertos que ya existían y sin red por
+  defecto: `MESH_WORLD=rodalies-pulse` sirve `mesh-tools` desde la API de P1 (sin redirecciones, 5 s, 4 MiB, modelos
+  estrictos y errores con código fijo como `gold_not_ready`); `MESH_TICKET_PORT=legacy-to-ai` abre los tickets de `ops`
+  en P2 (`Idempotency-Key` = `dedupe_key`, aprobador y SHA-256 de la aprobación, 409 → `ticket_conflict`, 5xx →
+  reintentable, regla del `jti` en `legacy_used_jti`); con `MESH_P4_URL`, `mesh-tools` añade `list_metrics` y
+  `query_metric` de P4 por MCP 2026-07-28 con el token de un fichero (`TokenSource`, Keycloak en la PR 9) y
+  `X-Tenant-Id`, argumentos acotados y respuestas resumidas.
+- `mesh-intake`: sondea `/api/v1/incidents` de P1, convierte los avisos en `incident.v1` y entrega cada incidencia nueva
+  a `diagnosis-agent` por A2A (`A2AClient.submit`), con conjunto local acotado, backoff y, en producción, solo si P1
+  está en `ingestion_mode: live`.
+- Perfil `siblings` (`compose.siblings.yaml`, `make up-siblings`, `make siblings-check`, `make down-siblings`): la red
+  `siblings` (`10.217.61.0/29`) con direcciones fijas para `ops-agent`, `mesh-tools` y `mesh-intake`, y
+  `siblings-relay`, que escucha solo en su puerta de enlace y reenvía al `127.0.0.1` del equipo solo a los orígenes
+  permitidos para cada puerto (como mucho 32 conexiones y 120 s sin tráfico); secretos desde `.local/siblings/` y ningún
+  puerto publicado; pasos para el usuario en `docs/integracion-hermanos.md`.
+- `mesh-intake` y el mundo vivo comparten la ventana `MESH_RODALIES_MAX_AGE_MINUTES` (sin avisos fechados más de 5 min en
+  el futuro); `mesh-intake` envía como mucho `MESH_INTAKE_MAX_PER_HOUR` por hora; P4 corta respuestas de más de 1 MiB y
+  nombra un 401/403 como `token_rejected`.
+- Tests de contrato contra dobles derivados del código de cada hermano: el contrato compartido de `TicketPort` corre
+  también contra un P2 en `httptest` (incluidas dos aperturas en paralelo → un ticket), un P1 con filas reales de sus
+  marts y un P4 MCP en proceso.
+
 - Ejecución durable del diagnóstico (PR 6 del plan, ADR-0005): `IncidentResponseWorkflow` en Temporal (cola
   `diagnosis`) recorre la topología del grafo con cada nodo como actividad, la misma función de enrutado y el mismo bucle
   de delegación; workflow `incident-<sha256(incident_id)[:16]>` con `USE_EXISTING` (una incidencia repetida se adjunta por
@@ -136,6 +158,11 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   ruta exacta de la clave de test de los vectores de firma.
 
 ### Changed
+
+- `ticket-proposal.v1`: título y descripción no pueden tener solo caracteres hasta U+0020 (como el `@NotBlank` de P2),
+  con fixtures que fijan el límite igual en los tres lenguajes.
+- `find_similar_tickets` sigue vacío y explica por qué: P2 solo indexa productos y pedidos.
+- `httpx2` pasa de dependencia de desarrollo a dependencia de ejecución (misma versión fijada).
 
 - `make check` espera la tarea en `working` y sondea `GetTask` hasta que termina; `make up` ejecuta antes `make bootstrap`.
 - El LLM doble reproduce el guion de `<id>` para una incidencia `<id>:<sufijo>`, para repetir un escenario como incidencia

@@ -286,3 +286,55 @@ async def test_an_unknown_recorded_task_is_sent_again(payload: dict[str, Any]) -
 
     assert len(fake.requests) == 1
     assert result.task_id != "never-received"
+
+
+async def _submit(client: A2AClient, endpoint: AgentEndpoint, payload: dict[str, Any]) -> str:
+    return await client.submit(
+        endpoint,
+        "draft_notice",
+        payload,
+        input_contract="draft-notice-input.v1",
+        message_id=f"msg-{payload['action_id']}",
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("state", ["TASK_STATE_WORKING", "TASK_STATE_SUBMITTED"])
+async def test_submit_hands_off_without_waiting(payload: dict[str, Any], state: str) -> None:
+    sent: list[httpx.Request] = []
+    client = A2AClient(transport=_scripted([{"result": {"task": _task(state)}}], sent))
+    assert await _submit(client, _endpoint(), payload)
+    assert len(sent) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("result", "error", "match"),
+    [
+        (
+            {"message": {"messageId": "m", "role": "ROLE_AGENT"}},
+            InvalidAgentOutput,
+            "without a task",
+        ),
+        ({"task": _task("TASK_STATE_REJECTED")}, AgentRejected, "REJECTED"),
+        ({"task": _task("TASK_STATE_FAILED")}, AgentRejected, "FAILED"),
+    ],
+)
+async def test_submit_reports_an_immediate_refusal(
+    payload: dict[str, Any], result: dict[str, Any], error: type[Exception], match: str
+) -> None:
+    client = A2AClient(transport=_scripted([{"result": result}], []))
+    with pytest.raises(error, match=match):
+        await _submit(client, _endpoint(), payload)
+
+
+@pytest.mark.anyio
+async def test_submit_against_a_real_sdk_server(payload: dict[str, Any]) -> None:
+    fake = FakeComms()
+    transport = fake.transport()
+    client = A2AClient(transport=transport)
+    assert await _submit(client, await comms_endpoint(fake, transport), payload)
+    await client.aclose()
+    assert fake.requests == [payload]
+    with pytest.raises(ContractError):
+        await _submit(client, await comms_endpoint(fake, transport), {"action_id": "x"})
