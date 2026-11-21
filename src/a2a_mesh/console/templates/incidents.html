@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Incidencias · a2a-mesh{% endblock %}
+{% block content %}
+{% if error_message %}
+<div class="alert alert-error">{{ error_message }}</div>
+{% endif %}
+
+{% if session.can_approve and scenarios %}
+<section class="card">
+  <h2>Nueva incidencia (escenario de demostración)</h2>
+  <form method="post" action="/incidents">
+    <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+    <div class="field">
+      <label for="scenario_id">Escenario grabado</label>
+      <select id="scenario_id" name="scenario_id" required>
+        {% for scenario in scenarios %}
+        <option value="{{ scenario.id }}">{{ scenario.id }} — {{ scenario.title }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label>
+        <input type="checkbox" name="fresh" value="1" checked>
+        Crear como ejecución nueva (añadir sufijo único al identificador)
+      </label>
+    </div>
+    <button type="submit" class="btn btn-primary">Lanzar diagnóstico</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h1>Incidencias</h1>
+  <div class="filters">
+    <a class="btn {% if not current_status %}btn-active{% endif %}" href="/incidents">Todas</a>
+    <a class="btn {% if current_status == 'input-required' %}btn-active{% endif %}" href="/incidents?status=input-required">Esperando revisión</a>
+    <a class="btn {% if current_status == 'working' %}btn-active{% endif %}" href="/incidents?status=working">En curso</a>
+    <a class="btn {% if current_status == 'completed' %}btn-active{% endif %}" href="/incidents?status=completed">Completadas</a>
+    <a class="btn {% if current_status == 'failed' %}btn-active{% endif %}" href="/incidents?status=failed">Fallidas</a>
+  </div>
+  <div id="incidents-table">
+    {% include "incidents_table.html" %}
+  </div>
+</section>
+{% endblock %}

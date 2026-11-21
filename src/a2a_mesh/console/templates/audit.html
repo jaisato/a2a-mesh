@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Auditoría · a2a-mesh{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Registro de auditoría encadenado</h1>
+  {% if chain_error %}
+  <div class="alert alert-error">Integridad comprometida: <span class="mono">{{ chain_error }}</span></div>
+  {% else %}
+  <div class="alert alert-ok">
+    Cadena válida · Eventos: <strong>{{ report.count }}</strong> ·
+    Último seq: <strong>{{ report.head_seq }}</strong> ·
+    Hash cabeza: <span class="mono">{{ report.head_hash }}</span>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <table>
+    <thead>
+      <tr>
+        <th>Seq</th>
+        <th>Fecha (UTC)</th>
+        <th>Evento</th>
+        <th>Actor (sub)</th>
+        <th>Incidencia / Acción</th>
+        <th>Payload / JTI SHA-256</th>
+        <th>Resultado</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for event in events %}
+      <tr>
+        <td>{{ event.seq }}</td>
+        <td class="mono">{{ event.occurred_at }}</td>
+        <td>{{ event.kind }}</td>
+        <td class="mono">{{ event.actor_sub }}</td>
+        <td class="mono">{{ event.incident_id or "—" }} / {{ event.action_id or "—" }}</td>
+        <td class="mono">
+          {% if event.payload_sha256 %}{{ event.payload_sha256[:12] }}…{% else %}—{% endif %} /
+          {% if event.approval_jti_sha256 %}{{ event.approval_jti_sha256[:12] }}…{% else %}—{% endif %}
+        </td>
+        <td class="mono">{{ event.result_ref or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
