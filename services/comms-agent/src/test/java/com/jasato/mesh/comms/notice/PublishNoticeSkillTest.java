@@ -220,6 +220,24 @@ class PublishNoticeSkillTest {
   }
 
   @Test
+  void rejectsANoticeWithoutTheExactArt50DisclosureOfItsLanguage() throws Exception {
+    ObjectNode changed = notice();
+    ((ObjectNode) changed.path("ai_disclosure")).put("text", "Avís redactat amb IA.");
+    ObjectNode spanish = notice();
+    ((ObjectNode) spanish.path("ai_disclosure"))
+        .put("text", "Aviso redactado con IA y revisado por una persona antes de publicarlo.");
+
+    for (ObjectNode notice : List.of(changed, spanish)) {
+      JsonNode task = a2a.send(approved(notice), SKILL);
+
+      assertThat(state(task))
+          .as(notice.path("ai_disclosure").toString())
+          .isEqualTo("TASK_STATE_REJECTED");
+      assertThat(reason(task)).isEqualTo("notice_policy");
+    }
+  }
+
+  @Test
   void failsInputThatBreaksTheContractOrIsNotOneDataPart() throws Exception {
     ObjectNode noApproval = approved(notice());
     noApproval.remove("approval");

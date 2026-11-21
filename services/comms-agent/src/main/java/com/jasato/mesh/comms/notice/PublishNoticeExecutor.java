@@ -42,9 +42,10 @@ import tools.jackson.databind.json.JsonMapper;
  * strict-parsed; the token verifies against the pinned keys and names {@code publish_notice}, the
  * input's {@code action_id}, the notice's incident and the JCS SHA-256 of the notice as received;
  * the {@code action_id} is the notice's action followed by its language; {@link DraftPolicy} would
- * keep the notice exactly as it is; and the {@link NoticeStore} publishes it once per {@code
- * notice_id}. A token whose one failure is expiry gets, read-only, what its jti already published
- * for exactly this notice (a redelivery, ADR-0006), and {@code approval_expired} otherwise.
+ * keep the notice exactly as it is and its art. 50 disclosure is exactly the one draft_notice puts
+ * on its language; and the {@link NoticeStore} publishes it once per {@code notice_id}. A token
+ * whose one failure is expiry gets, read-only, what its jti already published for exactly this
+ * notice (a redelivery, ADR-0006), and {@code approval_expired} otherwise.
  *
  * <p>Every task carries {@code mesh.usage} (rules, zero tokens). An approval or policy failure is
  * {@code TASK_STATE_REJECTED} and a broken input or an unavailable store {@code TASK_STATE_FAILED},
@@ -68,6 +69,7 @@ final class PublishNoticeExecutor implements AgentExecutor {
   private final ContractValidator validator;
   private final ApprovalVerifier verifier;
   private final DraftPolicy policy;
+  private final Map<String, String> disclosures;
   private final NoticeStore store;
   private final Clock clock;
 
@@ -75,11 +77,13 @@ final class PublishNoticeExecutor implements AgentExecutor {
       ContractValidator validator,
       ApprovalVerifier verifier,
       DraftPolicy policy,
+      Map<String, String> disclosures,
       NoticeStore store,
       Clock clock) {
     this.validator = validator;
     this.verifier = verifier;
     this.policy = policy;
+    this.disclosures = Map.copyOf(disclosures);
     this.store = store;
     this.clock = clock;
   }
@@ -169,7 +173,7 @@ final class PublishNoticeExecutor implements AgentExecutor {
     if (!in.actionId().equals(notice.actionId() + "-" + notice.language())) {
       return Outcome.rejected("notice_action_mismatch");
     }
-    if (!policy.publishable(notice)) {
+    if (!policy.publishable(notice, disclosures.get(notice.language()))) {
       return Outcome.rejected("notice_policy");
     }
     NoticeStore.Published published;

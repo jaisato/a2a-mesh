@@ -8,6 +8,7 @@ import com.jasato.mesh.comms.contracts.ContractValidator;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
@@ -130,7 +131,16 @@ public class NoticeConfig {
         new SkillRouter(
             new DraftNoticeExecutor(validator, notices, repeatTimeout),
             new PublishNoticeExecutor(
-                validator, verifier, new DraftPolicy(notice.urlAllowlist()), store, clock));
+                validator,
+                verifier,
+                new DraftPolicy(notice.urlAllowlist()),
+                // The art. 50 texts draft_notice puts on its drafts: the same language packs.
+                LanguagePack.load(notice.disclosure()).values().stream()
+                    .collect(
+                        Collectors.toUnmodifiableMap(
+                            LanguagePack::language, LanguagePack::disclosure)),
+                store,
+                clock));
     if (!conformanceScenarios) {
       return skill;
     }

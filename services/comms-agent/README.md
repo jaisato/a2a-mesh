@@ -82,7 +82,8 @@ El único efecto lateral del agente: publica en el tablón un aviso **exactament
   (`approval_skill`, `approval_action`, `approval_incident`, `approval_payload`). Después, el `action_id` debe ser el del
   aviso más su idioma (`notice_action_mismatch`) y la política de borradores debe dejar el aviso **igual** y aceptarlo
   (`notice_policy`): no se sanea nada, se rechaza, así que lo publicado es lo que se firmó (también debe nombrar cada
-  línea por su id).
+  línea por su id). La etiqueta del art. 50 debe ser `generated: true` con **exactamente** el texto que `draft_notice`
+  pone en el idioma del aviso; otro texto, aunque sea el de otro idioma, es `notice_policy`.
 - **Una vez por `notice_id`**: el almacén publica en una sola transacción el aviso y el `jti`. El mismo `jti` con el
   mismo hash (una reentrega) o una segunda aprobación del mismo aviso reciben el primer `published-notice.v1`; el `jti`
   con otro payload es `approval_jti_reused` y otro payload con un `notice_id` ya publicado es `notice_conflict`.
