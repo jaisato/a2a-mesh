@@ -49,6 +49,9 @@ def test_exactly_the_expected_failures_pass(tmp_path: Path) -> None:
         ({"DM-SERIAL-001": "FAIL", "CORE-SEND-001": "FAIL"}, "new TCK failure CORE-SEND-001"),
         ({"DM-SERIAL-001": "PASS"}, "DM-SERIAL-001 is expected to fail but did not"),
         ({"DM-SERIAL-001": "NOT TESTED"}, "DM-SERIAL-001 is expected to fail but did not"),
+        ({"DM-SERIAL-001": "FAIL", "CORE-SEND-001": "ERROR"}, "new TCK failure CORE-SEND-001"),
+        ({"DM-SERIAL-001": "FAIL", "CORE-SEND-001": "XFAIL"}, "new TCK failure CORE-SEND-001"),
+        ({"DM-SERIAL-001": "FAIL", "CORE-SEND-001": "BOGUS"}, "new TCK failure CORE-SEND-001"),
     ],
 )
 def test_a_new_or_a_vanished_failure_fails(

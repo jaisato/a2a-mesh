@@ -4,10 +4,11 @@
     python3 scripts/check-tck-report.py --report .local/a2a-tck/reports/compatibility.json \
         --agent ops-agent [--expected config/tck-expected-failures.json] [--pytest-status N]
 
-The run passes only when the requirements with status FAIL are exactly the expected ones of the
-agent: a new failure fails, and so does an expected failure that no longer fails (it was fixed
-upstream and must leave the file). pytest exit codes other than 0 (all passed) and 1 (some tests
-failed) mean the run itself broke, which also fails. Standard library only.
+The run passes only when the failing requirements (any status other than PASS, SKIPPED or NOT
+TESTED) are exactly the expected ones of the agent: a new failure fails, and so does an expected
+failure that no longer fails (it was fixed upstream and must leave the file). pytest exit codes
+other than 0 (all passed) and 1 (some tests failed) mean the run itself broke, which also fails.
+Standard library only.
 """
 
 import argparse
@@ -16,13 +17,18 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+NOT_FAILING = frozenset({"PASS", "SKIPPED", "NOT TESTED"})
 
 
 def failed_requirements(report: dict[str, object]) -> set[str]:
     requirements = report.get("per_requirement")
     if not isinstance(requirements, dict):
         raise ValueError("the report has no per_requirement object")
-    return {name for name, result in requirements.items() if result.get("status") == "FAIL"}
+    # Fail closed: only the statuses the TCK uses for a met or deliberately unexercised requirement
+    # count as not failing; FAIL, ERROR, XFAIL or any status a future TCK adds counts as a failure.
+    return {
+        name for name, result in requirements.items() if result.get("status") not in NOT_FAILING
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
