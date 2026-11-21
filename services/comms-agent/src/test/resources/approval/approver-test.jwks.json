@@ -1,0 +1,14 @@
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "i4YORA_toBd9PnA2oYoJPyy6Dzf3yK5ZytT4CP7CZwU",
+      "y": "EnFZY1HUWTs1s6hl9AuFbLLRr1fCwNBKizyNL1P26UM",
+      "kid": "TOKmCzl0qMQ0JpE2DAFm6-t0MuVSPPJHIOGNZgi8sMM",
+      "alg": "ES256",
+      "use": "sig",
+      "mesh_test_only": true
+    }
+  ]
+}
