@@ -42,16 +42,16 @@ _STATES: Final = {
     "working": TaskState.TASK_STATE_WORKING,
     "completed": TaskState.TASK_STATE_COMPLETED,
     "failed": TaskState.TASK_STATE_FAILED,
+    "canceled": TaskState.TASK_STATE_CANCELED,
 }
 
 
 class TaskRef(TypedDict):
-    """One A2A task following a workflow (JSON, so it travels in workflow input and signals)."""
+    """One A2A task following a workflow: ids only, so workflow payloads stay small."""
 
     task_id: str
     context_id: str
     owner: str  # the SDK's owner scope of the request that created the task
-    message: dict[str, Any] | None  # the request message, kept as the task history
 
 
 def database_engine(url: str, password: str) -> AsyncEngine:
@@ -66,12 +66,25 @@ def _seq(metadata: Mapping[str, Any] | None) -> int:
     return int((metadata or {}).get(SEQ_METADATA_KEY, 0))
 
 
+def _task_seq(task: Task) -> int:
+    return _seq(json_format.MessageToDict(task.metadata))
+
+
 class TaskStateStore(DatabaseTaskStore):
     """``DatabaseTaskStore`` whose writes never lower a task's ``mesh.seq``."""
 
     async def save(self, task: Task, context: ServerCallContext) -> None:
-        sequence = _seq(json_format.MessageToDict(task.metadata))
-        await self._write(task.id, self.owner_resolver(context), sequence, lambda _stored: task)
+        sequence = _task_seq(task)
+
+        def build(stored: Task | None) -> Task | None:
+            if stored is None or _task_seq(stored) <= sequence:
+                return task
+            if stored.history or not task.history:
+                return None  # stale: the workflow already published a later state
+            stored.history.extend(task.history)  # a late SDK save still brings the request
+            return stored
+
+        await self._write(task.id, self.owner_resolver(context), build)
 
     async def publish(
         self,
@@ -84,10 +97,10 @@ class TaskStateStore(DatabaseTaskStore):
     ) -> bool:
         """Write ``status`` and ``artifacts`` at ``seq`` over the stored task; keep its history."""
 
-        def build(stored: Task | None) -> Task:
+        def build(stored: Task | None) -> Task | None:
+            if stored is not None and _task_seq(stored) > seq:
+                return None
             task = stored or Task(id=ref["task_id"], context_id=ref["context_id"])
-            if not task.history and ref["message"] is not None:
-                json_format.ParseDict(ref["message"], task.history.add())
             task.status.CopyFrom(status)
             if artifacts is not None:
                 del task.artifacts[:]
@@ -95,20 +108,21 @@ class TaskStateStore(DatabaseTaskStore):
             task.metadata.update({**(metadata or {}), SEQ_METADATA_KEY: seq})
             return task
 
-        return await self._write(ref["task_id"], ref["owner"], seq, build)
+        return await self._write(ref["task_id"], ref["owner"], build)
 
     async def _write(
-        self, task_id: str, owner: str, seq: int, build: Callable[[Task | None], Task]
+        self, task_id: str, owner: str, build: Callable[[Task | None], Task | None]
     ) -> bool:
+        """``build`` the new task from the stored one (None: drop the write), row locked."""
         await self._ensure_initialized()
         for attempt in range(2):  # a concurrent first insert of the same task loses once
             try:
                 async with self.async_session_maker.begin() as session:
                     row = await session.get(self.task_model, task_id, with_for_update=True)
-                    if row is not None and _seq(row.task_metadata) > seq:
+                    task = build(self._from_orm(row) if row is not None else None)
+                    if task is None:
                         return False
-                    stored = self._from_orm(row) if row is not None else None
-                    await session.merge(self._to_orm(build(stored), owner))
+                    await session.merge(self._to_orm(task, owner))
                     return True
             except IntegrityError:
                 if attempt:
@@ -146,7 +160,8 @@ def _artifact(name: str, contract: str, value: Mapping[str, Any]) -> Artifact:
 async def publish_update(store: TaskStateStore, update: Mapping[str, Any]) -> None:
     """Publish one workflow state change to every task following the workflow.
 
-    ``update``: ``tasks`` (``TaskRef`` list), ``seq``, ``state`` (working, completed, failed),
+    ``update``: ``tasks`` (``TaskRef`` list), ``seq``, ``state`` (working, completed, failed,
+    canceled),
     ``text`` (status message or None), ``at`` (ISO timestamp from ``workflow.now()``),
     ``workflow_id`` and, when completed, ``final`` (the final ``IncidentState``).
     """

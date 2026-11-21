@@ -34,7 +34,6 @@ from a2a.utils.errors import (
     UnsupportedOperationError,
     VersionNotSupportedError,
 )
-from google.protobuf import json_format
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -153,7 +152,6 @@ class DiagnosisExecutor(AgentExecutor):
             "task_id": task_id,
             "context_id": context_id,
             "owner": context.call_context.user.user_name,
-            "message": json_format.MessageToDict(message) if message is not None else None,
         }
         try:
             await self._runner.start(payload, ref)

@@ -110,9 +110,7 @@ async def test_an_incident_is_started_and_answered_as_working_at_once() -> None:
     assert stored["status"]["state"] == "TASK_STATE_WORKING"
     [(request, ref)] = starter.started
     assert request == _request()
-    assert (ref["task_id"], ref["context_id"]) == (task["id"], task["contextId"])
-    assert ref["message"] is not None
-    assert ref["message"]["messageId"] == "m-7"
+    assert ref == {"task_id": task["id"], "context_id": task["contextId"], "owner": ""}
 
 
 @pytest.mark.anyio

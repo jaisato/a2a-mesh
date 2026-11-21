@@ -19,6 +19,7 @@ from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from temporalio.client import Client
 from temporalio.testing import WorkflowEnvironment
@@ -61,14 +62,29 @@ async def start_environment() -> WorkflowEnvironment:
 
 
 async def sqlite_store(directory: Path) -> TaskStateStore:
-    store = TaskStateStore(create_async_engine(f"sqlite+aiosqlite:///{directory}/tasks.db"))
+    """A store on SQLite whose transactions take the write lock at BEGIN (``BEGIN IMMEDIATE``).
+
+    SQLite ignores ``FOR UPDATE`` and pysqlite only starts a transaction at the first write, so
+    without this two writers could both read a task before either wrote it.
+    """
+    engine = create_async_engine(f"sqlite+aiosqlite:///{directory}/tasks.db")
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _no_implicit_begin(connection: Any, _record: Any) -> None:
+        connection.isolation_level = None
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def _begin_immediate(connection: Any) -> None:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    store = TaskStateStore(engine)
     await store.initialize()
     return store
 
 
 def task_ref(task_id: str | None = None) -> TaskRef:
     task_id = task_id or f"task-{uuid.uuid4()}"
-    return {"task_id": task_id, "context_id": f"ctx-{task_id}", "owner": "", "message": None}
+    return {"task_id": task_id, "context_id": f"ctx-{task_id}", "owner": ""}
 
 
 @asynccontextmanager

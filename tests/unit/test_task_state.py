@@ -1,6 +1,7 @@
 """The task store never moves a task backwards, keeps its history and publishes final artifacts."""
 
 import asyncio
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,7 @@ import pytest
 from a2a.helpers.proto_helpers import new_task
 from a2a.server.context import ServerCallContext
 from a2a.types import Message, Part, Role, TaskState
-from google.protobuf import json_format
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from a2a_mesh.adapters.a2a_client import from_struct
 from a2a_mesh.diagnosis.runner import InProcessRunner
@@ -21,6 +22,7 @@ from a2a_mesh.diagnosis.task_state import (
 )
 from tests.support.fake_comms import FakeComms
 from tests.support.graph import make_deps
+from tests.support.postgres import postgres_url
 from tests.support.temporal import fresh_incident, request_for, sqlite_store, task_ref
 
 CONTEXT = ServerCallContext()
@@ -52,11 +54,18 @@ async def _text(store: TaskStateStore, task_id: str) -> str:
 @pytest.mark.anyio
 async def test_a_late_sdk_save_never_overwrites_a_published_state(tmp_path: Path) -> None:
     store = await sqlite_store(tmp_path)
-    ref: TaskRef = {**task_ref("t-1"), "message": json_format.MessageToDict(_message())}
+    await _late_sdk_save(store)
+
+
+async def _late_sdk_save(store: TaskStateStore) -> None:
+    ref = task_ref("t-1")
     await publish_update(store, _update(ref, 2))
-    sdk_task = new_task("t-1", ref["context_id"], TaskState.TASK_STATE_WORKING, history=[])
+    sdk_task = new_task(
+        "t-1", ref["context_id"], TaskState.TASK_STATE_WORKING, history=[_message()]
+    )
     sdk_task.metadata.update({"mesh.seq": 0})
     await store.save(sdk_task, CONTEXT)
+    await store.save(sdk_task, CONTEXT)  # once the history is there, a stale save changes nothing
 
     task = await store.get("t-1", CONTEXT)
     assert task is not None
@@ -104,12 +113,42 @@ async def test_the_final_state_carries_one_artifact_per_contract_and_the_usage(
     assert metadata["mesh.workflow_id"] == "incident-0123456789abcdef"
 
 
+async def _concurrent_writes(store: TaskStateStore, rounds: int) -> None:
+    """Writers racing on new tasks: the SDK's first save and four publishes, in any order."""
+    for round_ in range(rounds):
+        ref = task_ref(f"race-{round_}")
+        sdk = new_task(ref["task_id"], ref["context_id"], TaskState.TASK_STATE_WORKING)
+        sdk.metadata.update({"mesh.seq": 0})
+        writes = [
+            store.save(sdk, CONTEXT),
+            *(publish_update(store, _update(ref, n)) for n in (4, 1, 3, 2)),
+        ]
+        await asyncio.gather(*writes)
+        assert await _text(store, ref["task_id"]) == "step 4", round_
+
+
 @pytest.mark.anyio
-async def test_concurrent_first_writes_of_one_task_both_land_in_order(tmp_path: Path) -> None:
+async def test_concurrent_writes_on_sqlite_keep_the_highest_sequence(tmp_path: Path) -> None:
     store = await sqlite_store(tmp_path)
-    ref = task_ref("t-4")
-    await asyncio.gather(*(publish_update(store, _update(ref, seq)) for seq in (1, 2, 3, 4)))
-    assert await _text(store, "t-4") == "step 4"
+    await _concurrent_writes(store, rounds=20)
+    await store.engine.dispose()
+
+
+@pytest.fixture(scope="module")
+def postgres() -> Iterator[str]:
+    with postgres_url() as url:
+        yield url
+
+
+@pytest.mark.anyio
+async def test_concurrent_writes_on_postgres_keep_the_highest_sequence(postgres: str) -> None:
+    store = TaskStateStore(create_async_engine(postgres))
+    try:
+        await store.initialize()
+        await _concurrent_writes(store, rounds=30)
+        await _late_sdk_save(store)
+    finally:
+        await store.engine.dispose()
 
 
 def test_the_backends_need_a_database_password() -> None:
