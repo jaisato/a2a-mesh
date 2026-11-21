@@ -249,8 +249,7 @@ class BearerTokenVerifierTest {
         "token_not_yet_valid");
     assertAuthFailure(
         () ->
-            verifier.verifyToken(
-                signRsa(rsaK1, "rsa-k1", validClaims(now).subject("   ").build())),
+            verifier.verifyToken(signRsa(rsaK1, "rsa-k1", validClaims(now).subject("   ").build())),
         401,
         "missing_subject");
   }
@@ -329,15 +328,13 @@ class BearerTokenVerifierTest {
         .withMessageContaining("http(s) URL");
 
     assertThatIllegalArgumentException()
-        .isThrownBy(
-            () ->
-                new BearerAuthProperties(
-                    false, ISSUER, jwksUri.toString(), "", "", Duration.ZERO, null));
+        .isThrownBy(() ->
+            new BearerAuthProperties(
+                false, ISSUER, jwksUri.toString(), "", "", Duration.ZERO, null));
     assertThatIllegalArgumentException()
-        .isThrownBy(
-            () ->
-                new BearerAuthProperties(
-                    false, ISSUER, jwksUri.toString(), "", "", null, Duration.ofSeconds(-1)));
+        .isThrownBy(() ->
+            new BearerAuthProperties(
+                false, ISSUER, jwksUri.toString(), "", "", null, Duration.ofSeconds(-1)));
     assertThatIllegalArgumentException()
         .isThrownBy(() -> new AuthenticatedCaller(" ", "c", Set.of()));
 
@@ -437,12 +434,11 @@ class BearerTokenVerifierTest {
       org.assertj.core.api.ThrowableAssert.ThrowingCallable call, int status, String code) {
     assertThatThrownBy(call)
         .isInstanceOf(BearerAuthException.class)
-        .satisfies(
-            thrown -> {
-              BearerAuthException error = (BearerAuthException) thrown;
-              assertThat(error.status()).isEqualTo(status);
-              assertThat(error.code()).isEqualTo(code);
-            });
+        .satisfies(thrown -> {
+          BearerAuthException error = (BearerAuthException) thrown;
+          assertThat(error.status()).isEqualTo(status);
+          assertThat(error.code()).isEqualTo(code);
+        });
   }
 
   private static final class MutableClock extends Clock {

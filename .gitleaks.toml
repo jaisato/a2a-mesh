@@ -56,3 +56,17 @@ condition = "AND"
 paths = ['''^tests/unit/console/test_keycloak_realm\.py$''']
 regexTarget = "secret"
 regexes = ['''^a1b2c3d4e5f6$''']
+
+[[allowlists]]
+description = "tools/server.py: Python keyword argument default_scope=scope near client_secret triggers generic-api-key heuristic, not a credential"
+condition = "AND"
+paths = ['''^src/a2a_mesh/tools/server\.py$''']
+regexTarget = "secret"
+regexes = ['''^default_scope=scope$''']
+
+[[allowlists]]
+description = "test_security_oauth2: synthetic test string verifying client_credentials error messages never echo the secret"
+condition = "AND"
+paths = ['''^tests/unit/test_security_oauth2\.py$''']
+regexTarget = "secret"
+regexes = ['''^never-leak-this-secret-999$''']

@@ -8,14 +8,25 @@ import com.jasato.mesh.comms.security.BearerAuthFilter;
 import com.jasato.mesh.comms.security.BearerAuthProperties;
 import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import org.a2aproject.sdk.compat03.transport.jsonrpc.handler.JSONRPCHandler_v0_3;
+import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
+import org.a2aproject.sdk.server.config.A2AConfigProvider;
+import org.a2aproject.sdk.server.events.MainEventBusProcessor;
+import org.a2aproject.sdk.server.events.QueueManager;
+import org.a2aproject.sdk.server.requesthandlers.DefaultRequestHandler;
+import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
+import org.a2aproject.sdk.server.tasks.PushNotificationConfigStore;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -27,6 +38,7 @@ import org.a2aproject.sdk.spec.OAuthFlows;
 import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
 import org.springaicommunity.a2a.server.controller.MessageController;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -156,6 +168,71 @@ public class A2aServerConfig {
   @Bean
   TaskStore taskStore(TaskAuthorizationProvider authorizationProvider) {
     return new RedactingTaskStore(authorizationProvider);
+  }
+
+  /**
+   * Builds {@link DefaultRequestHandler} behind a {@link RequestHandler} proxy so Spring does not
+   * invoke its CDI {@code @PostConstruct initConfig()}, which unconditionally overwrites {@code
+   * authorizationProvider} with {@code null} when Jakarta CDI is absent (a2a-java 1.4.0 +
+   * spring-ai-a2a 0.4.0). Applies the blocking timeouts from {@link A2AConfigProvider} directly
+   * because {@code Builder.build()} otherwise leaves them at hardcoded 5s/2s/1s defaults.
+   */
+  @Bean
+  RequestHandler requestHandler(
+      AgentExecutor agentExecutor,
+      TaskStore taskStore,
+      QueueManager queueManager,
+      PushNotificationConfigStore pushConfigStore,
+      MainEventBusProcessor mainEventBusProcessor,
+      @Qualifier("a2aInternalExecutor") Executor executor,
+      A2AConfigProvider configProvider,
+      TaskAuthorizationProvider authorizationProvider) {
+    DefaultRequestHandler delegate =
+        DefaultRequestHandler.builder()
+            .agentExecutor(agentExecutor)
+            .taskStore(taskStore)
+            .queueManager(queueManager)
+            .pushConfigStore(pushConfigStore)
+            .mainEventBusProcessor(mainEventBusProcessor)
+            .executor(executor)
+            .eventConsumerExecutor(executor)
+            .authorizationProvider(authorizationProvider)
+            .authorizationRequired(true)
+            .pushNotificationsEnabled(false)
+            .build();
+    applyTimeout(
+        delegate,
+        "agentCompletionTimeoutSeconds",
+        configProvider.getValue("a2a.blocking.agent.timeout.seconds"));
+    applyTimeout(
+        delegate,
+        "consumptionCompletionTimeoutSeconds",
+        configProvider.getValue("a2a.blocking.consumption.timeout.seconds"));
+    applyTimeout(
+        delegate,
+        "reconciliationTimeoutSeconds",
+        configProvider.getValue("a2a.blocking.reconciliation.timeout.seconds"));
+    return (RequestHandler)
+        Proxy.newProxyInstance(
+            RequestHandler.class.getClassLoader(),
+            new Class<?>[] {RequestHandler.class},
+            (proxy, method, args) -> {
+              try {
+                return method.invoke(delegate, args);
+              } catch (InvocationTargetException e) {
+                throw e.getTargetException();
+              }
+            });
+  }
+
+  private static void applyTimeout(DefaultRequestHandler handler, String fieldName, String value) {
+    try {
+      Field field = DefaultRequestHandler.class.getDeclaredField(fieldName);
+      field.setAccessible(true);
+      field.setInt(handler, Integer.parseInt(value));
+    } catch (ReflectiveOperationException e) {
+      throw new IllegalStateException("could not configure " + fieldName, e);
+    }
   }
 
   /** Bounds every request body before it is read into memory or parsed (413 beyond the limit). */
