@@ -1,0 +1,112 @@
+{
+  "incident_id": "SYN-AVISO_525901",
+  "description": "R1 Maresme storm (SEVERE off-peak): fetches weather and punctuality, drafts ca/es notice and proposes P2 weather ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_weather",
+            "args": {
+              "line_ids": [
+                "R1"
+              ]
+            }
+          },
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R1",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1820,
+          "output_tokens": 65
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2480,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "SYN-AVISO_525901",
+          "summary": "Coastal storm and strong gusts along Maresme cause delays of up to 25 minutes on R1 between Badalona and Maçanet-Massanes.",
+          "probable_cause": "WEATHER",
+          "cause_detail": "Severe maritime storm on the coastal corridor: Cabrils recorded up to 39 mm/h rain and 78.6 km/h wind gusts.",
+          "confidence": 0.91,
+          "affected_lines": [
+            "R1"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 25,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R1",
+              "summary": "R1 degraded, 76.7% punctual"
+            },
+            {
+              "tool": "get_weather",
+              "ref": "0252D",
+              "summary": "Cabrils/Mataró Costa gusts and rain"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R1/6h",
+              "summary": "R1 punctuality dropped to 25% at 14:00Z"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "SYN-AVISO_525901",
+              "summary": "SEVERE weather alert on R1"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2900,
+          "output_tokens": 270
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Warn R1 commuters of 25-minute coastal storm delays."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "weather"
+              },
+              "rationale": "Log coastal storm weather impact for Maresme line inspection."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2100,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

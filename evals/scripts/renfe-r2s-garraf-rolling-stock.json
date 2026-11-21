@@ -1,0 +1,99 @@
+{
+  "incident_id": "rp-20261113-1120-r2s",
+  "description": "R2S Sitges rolling-stock pantograph fault (WARNING off-peak): drafts ca/es notice and proposes P3 infrastructure ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R2S",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1780,
+          "output_tokens": 44
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2250,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "rp-20261113-1120-r2s",
+          "summary": "A disabled train with a damaged pantograph at Sitges reduces frequency and adds 15-minute delays on R2 Sud.",
+          "probable_cause": "TECHNICAL_PROBLEM",
+          "cause_detail": "Rolling-stock pantograph breakdown occupying a platform track at Sitges.",
+          "confidence": 0.85,
+          "affected_lines": [
+            "R2S"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 15,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R2S",
+              "summary": "R2S degraded, 76.9% punctuality"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R2S/6h",
+              "summary": "R2S south coast punctuality"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "rp-20261113-1120-r2s",
+              "summary": "Rolling stock fault at Sitges"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2690,
+          "output_tokens": 230
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Inform R2S passengers about reduced frequencies due to train breakdown at Sitges."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure"
+              },
+              "rationale": "Coordinate recovery locomotive and workshop inspection for unit at Sitges."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2040,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

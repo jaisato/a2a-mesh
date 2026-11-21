@@ -1,0 +1,133 @@
+{
+  "id": "fault-all-tools-unavailable-escalation",
+  "title": "Escalado obligatorio: caída total de mesh-tools sin telemetría de red (R3)",
+  "incident": {
+    "incident_id": "flt-tools-outage-esc",
+    "source": "scenario",
+    "detected_at": "2026-11-13T11:30:00Z",
+    "lines": [
+      "R3"
+    ],
+    "cause": "TECHNICAL_PROBLEM",
+    "effect": "NO_SERVICE",
+    "severity": "WARNING",
+    "description": {
+      "ca": "Incidència a l'R3 sense telemetria disponible des de la plataforma de monitoratge.",
+      "es": "Incidencia en la R3 sin telemetría disponible desde la plataforma de monitorización."
+    }
+  },
+  "world": {
+    "line_status": {
+      "error": "mesh_tools_unavailable"
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R3",
+      "known": true,
+      "baseline_pct": 50.9,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 33.3,
+          "avg_delay_minutes": 5.3,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 22.2,
+          "avg_delay_minutes": 9.4,
+          "severe_events": 2,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 55.6,
+          "avg_delay_minutes": 5.7,
+          "severe_events": 1,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 62.5,
+          "avg_delay_minutes": 3.6,
+          "severe_events": 0,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 44.4,
+          "avg_delay_minutes": 4.8,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 55.6,
+          "avg_delay_minutes": 3.6,
+          "severe_events": 0,
+          "stop_events": 9
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0200E",
+          "name": "Barcelona-Observatori Fabra",
+          "lines": [
+            "R3"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 12.6,
+          "temp_c": 16.5,
+          "max_gust_kmh_3h": 21.3,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0367",
+          "name": "Vic / Vallès Interior",
+          "lines": [
+            "R3"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 21.9,
+          "temp_c": 18.2,
+          "max_gust_kmh_3h": 21.9,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "escalated"
+  }
+}

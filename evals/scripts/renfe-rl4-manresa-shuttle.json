@@ -1,0 +1,72 @@
+{
+  "incident_id": "AVISO_521807",
+  "description": "Real Renfe RL4 alert: no extra tools needed, notice-only plan in ca/es.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1450,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_521807",
+          "summary": "RL4 runs only between Lleida Pirineus and Manresa; passengers between Manresa and Terrassa Estació del Nord use R4 trains.",
+          "probable_cause": "CONSTRUCTION",
+          "cause_detail": "Planned timetable reorganization on the Manresa - Terrassa corridor served via R4.",
+          "confidence": 0.72,
+          "affected_lines": [
+            "RL4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 10,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "RL4",
+              "summary": "RL4 regional line, 3 active alerts"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_521807",
+              "summary": "Renfe alert for RL4 routing via R4"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1950,
+          "output_tokens": 210
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Inform RL4 passengers about the R4 transfer between Manresa and Terrassa."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1750,
+          "output_tokens": 85
+        }
+      }
+    ]
+  }
+}

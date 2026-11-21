@@ -1,0 +1,17 @@
+{
+  "incident_id": "flt-budget-floor-r4",
+  "description": "gather_context uses 58600/60000 tokens leaving 1400 < 2000 floor, so diagnose & plan_actions run 0 LLM calls and fall back deterministically.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 58500,
+          "output_tokens": 100
+        }
+      }
+    ],
+    "diagnose": [],
+    "plan_actions": []
+  }
+}

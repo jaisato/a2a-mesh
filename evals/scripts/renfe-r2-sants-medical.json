@@ -1,0 +1,81 @@
+{
+  "incident_id": "rp-20261113-1750-r2",
+  "description": "Barcelona-Sants medical emergency on R2/R2N/R2S (WARNING peak, 3 lines): drafts ca/es/en notice and proposes P1 third_party ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1950,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "rp-20261113-1750-r2",
+          "summary": "Medical assistance to a passenger at Barcelona-Sants holds a trunk platform and causes up to 20-minute delays on R2, R2N and R2S.",
+          "probable_cause": "MEDICAL_EMERGENCY",
+          "cause_detail": "Emergency medical intervention at Barcelona-Sants affects all three R2 branches during evening peak.",
+          "confidence": 0.93,
+          "affected_lines": [
+            "R2",
+            "R2N",
+            "R2S"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 20,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R2,R2N,R2S",
+              "summary": "R2 and R2S degraded; R2N normal"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "rp-20261113-1750-r2",
+              "summary": "Medical assistance at Sants"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2520,
+          "output_tokens": 240
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Inform R2, R2N (airport) and R2S passengers of Sants medical delays."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "third_party"
+              },
+              "rationale": "Record medical emergency delay incident across the R2 trunk at Sants."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2080,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

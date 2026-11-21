@@ -1,0 +1,99 @@
+{
+  "incident_id": "rp-20261113-0745-r2n",
+  "description": "R2N airport catenary fault (SEVERE peak, degraded): drafts ca/es/en notice and proposes P1 infrastructure ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R2N",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1920,
+          "output_tokens": 45
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2410,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "rp-20261113-0745-r2n",
+          "summary": "Overhead catenary fault between El Prat de Llobregat and Barcelona Airport forces single-track operations on R2N with 25-minute delays.",
+          "probable_cause": "TECHNICAL_PROBLEM",
+          "cause_detail": "Catenary tension fault requires single-track working on the airport branch during morning peak.",
+          "confidence": 0.9,
+          "affected_lines": [
+            "R2N"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 25,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R2N",
+              "summary": "R2N airport corridor telemetry"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R2N/6h",
+              "summary": "R2N baseline 81.8%"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "rp-20261113-0745-r2n",
+              "summary": "SEVERE catenary fault on R2N"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2880,
+          "output_tokens": 255
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Alert airport travellers on R2N in ca/es/en about 25-minute single-track delays."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure"
+              },
+              "rationale": "Open P1 catenary repair ticket for Adif electrification crew."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2250,
+          "output_tokens": 125
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "id": "renfe-rl4-manresa-shuttle",
+  "title": "Aviso real de Renfe: tramo RL4 Manresa - Terrassa operado por la R4",
+  "incident": {
+    "incident_id": "AVISO_521807",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-10-25T07:06:00Z",
+    "lines": [
+      "RL4"
+    ],
+    "cause": "UNKNOWN_CAUSE",
+    "effect": "UNKNOWN_EFFECT",
+    "severity": "UNKNOWN_SEVERITY",
+    "description": {
+      "es": "Circulación ferroviaria entre Lleida Pirineus y Manresa. El tramo entre Manresa y Terrassa Estació del Nord se realiza mediante los servicios de la línea R4.",
+      "ca": "Circulació ferroviària entre Lleida Pirineus i Manresa. El tram entre Manresa i Terrassa Estació del Nord es realitza mitjançant els serveis de la línia R4."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "RL4",
+          "known": false,
+          "active_alerts": 3
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "line_id": "RL4",
+      "known": false,
+      "hours": []
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": []
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 8,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed"
+  }
+}

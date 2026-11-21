@@ -1,0 +1,25 @@
+{
+  "incident_id": "flt-tools-outage-esc",
+  "description": "Both deterministic tools return ok=False (mesh_tools_unavailable); graph falls back and escalates for manual triage.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1400,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "error": "timeout"
+      }
+    ],
+    "plan_actions": [
+      {
+        "error": "timeout"
+      }
+    ]
+  }
+}

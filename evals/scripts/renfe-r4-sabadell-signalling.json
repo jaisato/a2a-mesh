@@ -1,0 +1,113 @@
+{
+  "incident_id": "SYN-AVISO_525910",
+  "description": "R4 Sabadell Nord signalling fault (WARNING peak): checks punctuality & tickets, drafts ca/es notice and proposes P2 infrastructure ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R4",
+              "hours": 6
+            }
+          },
+          {
+            "name": "find_similar_tickets",
+            "args": {
+              "text": "incidència senyalització Sabadell Nord",
+              "line_ids": [
+                "R4"
+              ]
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1860,
+          "output_tokens": 68
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2520,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "SYN-AVISO_525910",
+          "summary": "Signalling fault at Sabadell Nord causes 10-minute delays on R4 during evening peak service.",
+          "probable_cause": "TECHNICAL_PROBLEM",
+          "cause_detail": "Track-side signalling equipment fault at Sabadell Nord (stop 72209) impacting R4 punctuality (48.3%).",
+          "confidence": 0.84,
+          "affected_lines": [
+            "R4"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 10,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R4",
+              "summary": "R4 disrupted, 48.3% punctuality"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R4/6h",
+              "summary": "R4 below 50% punctuality in peak hours"
+            },
+            {
+              "tool": "find_similar_tickets",
+              "ref": "R4",
+              "summary": "no historical tickets returned"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "SYN-AVISO_525910",
+              "summary": "Sabadell Nord signalling fault"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2980,
+          "output_tokens": 260
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Alert R4 peak-hour passengers to 10-minute delays at Sabadell Nord."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "infrastructure"
+              },
+              "rationale": "Dispatch signalling maintenance team to Sabadell Nord."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2180,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

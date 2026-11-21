@@ -1,0 +1,92 @@
+{
+  "incident_id": "flt-weekend-severe-rg1",
+  "description": "Sunday 08:30 Madrid SEVERE incident verifies weekend is off-peak -> P2 other (not P1).",
+  "turns": {
+    "gather_context": [
+      {
+        "tool_calls": [
+          {
+            "name": "get_line_punctuality",
+            "args": {
+              "line_id": "R11",
+              "hours": 6
+            }
+          }
+        ],
+        "usage": {
+          "input_tokens": 1760,
+          "output_tokens": 44
+        }
+      },
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 2290,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "flt-weekend-severe-rg1",
+          "summary": "Operational capacity restriction between Maçanet and Girona reduces Sunday morning services on RG1 and R11.",
+          "probable_cause": "OTHER_CAUSE",
+          "cause_detail": "Severe Sunday morning operational constraint; weekend clock is off-peak in Madrid timezone.",
+          "confidence": 0.82,
+          "affected_lines": [
+            "RG1",
+            "R11"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 25,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "RG1,R11",
+              "summary": "R11 degraded 80.8%"
+            },
+            {
+              "tool": "get_line_punctuality",
+              "ref": "R11/6h",
+              "summary": "R11 punctuality history"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "flt-weekend-severe-rg1",
+              "summary": "Sunday SEVERE restriction on RG1/R11"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2720,
+          "output_tokens": 235
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {},
+              "rationale": "Inform weekend RG1/R11 riders of reduced Sunday morning trains."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {},
+              "rationale": "Open P2 off-peak operations ticket for Girona corridor capacity limit."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2060,
+          "output_tokens": 120
+        }
+      }
+    ]
+  }
+}

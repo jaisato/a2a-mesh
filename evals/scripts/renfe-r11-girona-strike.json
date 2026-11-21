@@ -1,0 +1,80 @@
+{
+  "incident_id": "rp-20261113-0615-r11",
+  "description": "R11/RG1 strike (WARNING peak): drafts ca/es notice and proposes P2 staff ticket.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1620,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "rp-20261113-0615-r11",
+          "summary": "Railway staff strike enforces 66% minimum service during morning peak on R11 and RG1 between Barcelona-Sants, Girona and Portbou.",
+          "probable_cause": "STRIKE",
+          "cause_detail": "Scheduled labour strike reducing crew availability on the Girona regional corridor.",
+          "confidence": 0.95,
+          "affected_lines": [
+            "R11",
+            "RG1"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 20,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R11,RG1",
+              "summary": "R11 degraded 80.8%; RG1 active alerts"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "rp-20261113-0615-r11",
+              "summary": "Strike minimum services on R11/RG1"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2180,
+          "output_tokens": 220
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Communicate 66% minimum strike timetables on R11 and RG1."
+            },
+            {
+              "skill": "propose_ticket",
+              "params": {
+                "category": "staff"
+              },
+              "rationale": "Track crew dispatch and minimum-service compliance for R11/RG1."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1880,
+          "output_tokens": 115
+        }
+      }
+    ]
+  }
+}

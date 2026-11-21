@@ -1,0 +1,75 @@
+{
+  "id": "fault-info-holiday-no-ticket",
+  "title": "Aviso informativo de horario festivo en RL3 y RL4 (solo aviso, sin ticket)",
+  "incident": {
+    "incident_id": "flt-holiday-rl3-rl4",
+    "source": "renfe-gtfs-rt",
+    "detected_at": "2026-11-14T09:00:00Z",
+    "lines": [
+      "RL3",
+      "RL4"
+    ],
+    "cause": "HOLIDAY",
+    "effect": "MODIFIED_SERVICE",
+    "severity": "INFO",
+    "description": {
+      "ca": "Amb motiu del festiu local, les línies RL3 i RL4 circulen amb horari de dissabte entre Lleida Pirineus, Cervera i Manresa.",
+      "es": "Con motivo del festivo local, las líneas RL3 y RL4 circulan con horario de sábado entre Lleida Pirineus, Cervera y Manresa."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "RL3",
+          "known": false,
+          "active_alerts": 2
+        },
+        {
+          "line_id": "RL4",
+          "known": false,
+          "active_alerts": 3
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "line_id": "RL3",
+      "known": false,
+      "hours": []
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": []
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents"
+    ],
+    "max_steps": 8,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed"
+  }
+}

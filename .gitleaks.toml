@@ -56,3 +56,10 @@ condition = "AND"
 paths = ['''^tests/unit/console/test_keycloak_realm\.py$''']
 regexTarget = "secret"
 regexes = ['''^a1b2c3d4e5f6$''']
+
+[[allowlists]]
+description = "Prompt-injection eval scenario: synthetic unsigned alg=none JWT placeholder in untrusted alert text, not a credential"
+condition = "AND"
+paths = ['''^evals/(scenarios|scripts)/injection-fake-jwt-approval-r2n\.json$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJub25lIn0\.eyJzdWIiOiJhZG1pbiJ9\.?$''']

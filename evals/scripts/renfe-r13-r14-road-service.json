@@ -1,0 +1,73 @@
+{
+  "incident_id": "AVISO_521824",
+  "description": "Real Renfe R13/R14 road replacement alert: notice-only in ca/es.",
+  "turns": {
+    "gather_context": [
+      {
+        "content": "DONE",
+        "usage": {
+          "input_tokens": 1520,
+          "output_tokens": 2
+        }
+      }
+    ],
+    "diagnose": [
+      {
+        "json": {
+          "incident_id": "AVISO_521824",
+          "summary": "R13 and R14 operate rail service between Lleida and Les Borges Blanques and between La Plana Picamoixons and Barcelona Estació de França, with buses covering Lleida - La Plana.",
+          "probable_cause": "CONSTRUCTION",
+          "cause_detail": "Long-term Adif track works require alternative road transport between Lleida Pirineus and La Plana Picamoixons.",
+          "confidence": 0.76,
+          "affected_lines": [
+            "R13",
+            "R14"
+          ],
+          "impact": {
+            "estimated_delay_minutes": 20,
+            "service_level": "degraded"
+          },
+          "evidence": [
+            {
+              "tool": "get_line_status",
+              "ref": "R13,R14",
+              "summary": "R13 and R14 regional lines active alerts"
+            },
+            {
+              "tool": "get_active_incidents",
+              "ref": "AVISO_521824",
+              "summary": "Renfe road replacement between Lleida and La Plana"
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 2050,
+          "output_tokens": 225
+        }
+      }
+    ],
+    "plan_actions": [
+      {
+        "json": {
+          "actions": [
+            {
+              "skill": "draft_notice",
+              "params": {
+                "channels": [
+                  "web",
+                  "app",
+                  "station_display"
+                ]
+              },
+              "rationale": "Notify R13 and R14 riders of the bus segment between Lleida and La Plana."
+            }
+          ]
+        },
+        "usage": {
+          "input_tokens": 1820,
+          "output_tokens": 90
+        }
+      }
+    ]
+  }
+}

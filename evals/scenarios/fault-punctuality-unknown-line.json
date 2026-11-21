@@ -1,0 +1,76 @@
+{
+  "id": "fault-punctuality-unknown-line",
+  "title": "Fallo sintético: puntualidad desconocida (known=false) en líneas RT1 y RT2 sin ticket",
+  "incident": {
+    "incident_id": "flt-unknown-line-rt1",
+    "source": "scenario",
+    "detected_at": "2026-11-15T10:00:00Z",
+    "lines": [
+      "RT1",
+      "RT2"
+    ],
+    "cause": "SPECIAL_EVENT",
+    "effect": "ADDITIONAL_SERVICE",
+    "severity": "INFO",
+    "description": {
+      "ca": "Reforç especial de serveis a les línies RT1 i RT2 amb motiu de l'esdeveniment cultural a Tarragona.",
+      "es": "Refuerzo especial de servicios en las líneas RT1 y RT2 con motivo del evento cultural en Tarragona."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "RT1",
+          "known": false,
+          "active_alerts": 2
+        },
+        {
+          "line_id": "RT2",
+          "known": false,
+          "active_alerts": 2
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "line_id": "RT1",
+      "known": false,
+      "hours": []
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": []
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket",
+      "propose_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents",
+      "get_line_punctuality"
+    ],
+    "max_steps": 10,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es"
+    ],
+    "outcome": "completed"
+  }
+}

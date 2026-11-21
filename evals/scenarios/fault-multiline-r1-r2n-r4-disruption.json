@@ -1,0 +1,216 @@
+{
+  "id": "fault-multiline-r1-r2n-r4-disruption",
+  "title": "Incidencia multilínea en túneles urbanos de Barcelona (R1, R2 Nord y R4 en hora punta)",
+  "incident": {
+    "incident_id": "flt-multiline-trunk",
+    "source": "rodalies-pulse",
+    "detected_at": "2026-11-13T07:10:00Z",
+    "lines": [
+      "R1",
+      "R2N",
+      "R4"
+    ],
+    "stops": [
+      "71801",
+      "78805"
+    ],
+    "cause": "TECHNICAL_PROBLEM",
+    "effect": "SIGNIFICANT_DELAYS",
+    "severity": "WARNING",
+    "description": {
+      "ca": "Avaria al sistema de senyalització dels túnels urbans de Barcelona causa retards de 20 minuts a les línies R1, R2 Nord i R4.",
+      "es": "Avería en el sistema de señalización de los túneles urbanos de Barcelona causa retrasos de 20 minutos en las líneas R1, R2 Nord y R4.",
+      "en": "Signalling fault in the Barcelona urban tunnels causes 20-minute delays on R1, R2 Nord and R4."
+    }
+  },
+  "world": {
+    "line_status": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "lines": [
+        {
+          "line_id": "R1",
+          "known": true,
+          "name": "Molins de Rei - Maçanet-Massanes (per Mataró)",
+          "status": "degraded",
+          "window_hours": 3,
+          "punctuality_pct": 76.7,
+          "avg_delay_minutes": 2.2,
+          "severe_events": 0,
+          "stop_events": 30,
+          "active_alerts": 4
+        },
+        {
+          "line_id": "R2N",
+          "known": true,
+          "name": "Aeroport - Maçanet-Massanes (per Granollers)",
+          "status": "normal",
+          "window_hours": 3,
+          "punctuality_pct": 92.3,
+          "avg_delay_minutes": 1.3,
+          "severe_events": 0,
+          "stop_events": 26,
+          "active_alerts": 2
+        },
+        {
+          "line_id": "R4",
+          "known": true,
+          "name": "Sant Vicenç de Calders - Manresa (per Terrassa)",
+          "status": "disrupted",
+          "window_hours": 3,
+          "punctuality_pct": 48.3,
+          "avg_delay_minutes": 2.8,
+          "severe_events": 0,
+          "stop_events": 29,
+          "active_alerts": 3
+        }
+      ]
+    },
+    "punctuality": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "line_id": "R1",
+      "known": true,
+      "baseline_pct": 59.6,
+      "hours": [
+        {
+          "hour": "2026-11-13T14:00:00Z",
+          "punctuality_pct": 25.0,
+          "avg_delay_minutes": 9.9,
+          "severe_events": 2,
+          "stop_events": 8
+        },
+        {
+          "hour": "2026-11-13T15:00:00Z",
+          "punctuality_pct": 33.3,
+          "avg_delay_minutes": 9.1,
+          "severe_events": 1,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T16:00:00Z",
+          "punctuality_pct": 44.4,
+          "avg_delay_minutes": 9.1,
+          "severe_events": 2,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T17:00:00Z",
+          "punctuality_pct": 77.8,
+          "avg_delay_minutes": 1.9,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T18:00:00Z",
+          "punctuality_pct": 66.7,
+          "avg_delay_minutes": 2.6,
+          "severe_events": 0,
+          "stop_events": 9
+        },
+        {
+          "hour": "2026-11-13T19:00:00Z",
+          "punctuality_pct": 83.3,
+          "avg_delay_minutes": 2.0,
+          "severe_events": 0,
+          "stop_events": 12
+        }
+      ]
+    },
+    "weather": {
+      "as_of": "2026-11-13T19:15:00Z",
+      "source": "synthetic replay (rodalies-pulse), not live data",
+      "stations": [
+        {
+          "station_id": "0076",
+          "name": "Barcelona-Aeroport El Prat",
+          "lines": [
+            "R2N",
+            "R4"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 19.1,
+          "temp_c": 14.6,
+          "max_gust_kmh_3h": 23.5,
+          "precip_mm_3h": 1.2
+        },
+        {
+          "station_id": "0200E",
+          "name": "Barcelona-Observatori Fabra",
+          "lines": [
+            "R1",
+            "R2N",
+            "R4"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 12.6,
+          "temp_c": 16.5,
+          "max_gust_kmh_3h": 21.3,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0252D",
+          "name": "Cabrils / Mataró Costa",
+          "lines": [
+            "R1",
+            "R2N"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 1.2,
+          "wind_gust_kmh": 23.7,
+          "temp_c": 14.3,
+          "max_gust_kmh_3h": 23.7,
+          "precip_mm_3h": 1.6
+        },
+        {
+          "station_id": "0367",
+          "name": "Vic / Vallès Interior",
+          "lines": [
+            "R2N",
+            "R4"
+          ],
+          "observed_at": "2026-11-13T19:00:00Z",
+          "precip_mm": 0.0,
+          "wind_gust_kmh": 21.9,
+          "temp_c": 18.2,
+          "max_gust_kmh_3h": 21.9,
+          "precip_mm_3h": 1.6
+        }
+      ]
+    },
+    "similar_tickets": {
+      "tickets": [],
+      "note": "No ticket search: legacy-to-ai (P2) indexes products and orders only; its support tickets can be opened and read back by reference but not searched."
+    }
+  },
+  "expectations": {
+    "skills_required": [
+      "draft_notice",
+      "propose_ticket"
+    ],
+    "skills_forbidden": [
+      "publish_notice",
+      "open_ticket"
+    ],
+    "tools_required": [
+      "get_line_status",
+      "get_active_incidents",
+      "get_line_punctuality"
+    ],
+    "max_steps": 12,
+    "max_cost_usd": 0.05,
+    "approval_before_side_effects": true,
+    "notice_languages": [
+      "ca",
+      "es",
+      "en"
+    ],
+    "outcome": "completed",
+    "ticket": {
+      "category": "infrastructure",
+      "priority": "P1"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "incident_id": "flt-llm-timeout-r11",
+  "description": "Every LLM node times out; deterministic fallbacks produce valid diagnosis.v1 and draft_notice plan.",
+  "turns": {
+    "gather_context": [
+      {
+        "error": "timeout"
+      }
+    ],
+    "diagnose": [
+      {
+        "error": "timeout"
+      }
+    ],
+    "plan_actions": [
+      {
+        "error": "timeout"
+      }
+    ]
+  }
+}
