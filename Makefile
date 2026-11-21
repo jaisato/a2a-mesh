@@ -133,7 +133,8 @@ check:
 
 # The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent and
 # ops-agent run with the TCK scenarios only while the TCK runs, then are recreated as `make up`
-# left them. Both agents are always run; the target fails if either run fails.
+# left them. Both agents are always run; the target fails if either agent's failures differ from
+# config/tck-expected-failures.json (today only the false positive DM-SERIAL-001, a2a-tck#275).
 conformance:
 	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent ops-agent
 	status=0; scripts/conformance.sh comms-agent || status=$$?; scripts/conformance.sh ops-agent || status=$$?; \
