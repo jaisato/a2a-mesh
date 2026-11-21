@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Tablón público de avisos · Rodalies{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Tablón público de avisos · Rodalies</h1>
+  <p class="meta">Avisos publicados tras revisión humana. Acceso público sin inicio de sesión.</p>
+</section>
+
+{% if board_error %}
+<div class="alert alert-error">No se pudo consultar el tablón de avisos en este momento.</div>
+{% elif not notices %}
+<div class="card">
+  <p class="meta">No hay avisos publicados todavía.</p>
+</div>
+{% else %}
+{% for notice in notices %}
+<article class="card">
+  <h2>{{ notice.title }}</h2>
+  <p class="meta">
+    Idioma: <strong>{{ notice.language }}</strong> ·
+    Líneas: {{ notice.lines | join(", ") }} ·
+    Canales: {{ notice.channels | join(", ") }} ·
+    Publicado: {{ notice.published_at }} ·
+    Incidencia: <span class="mono">{{ notice.incident_id }}</span>
+  </p>
+  <p class="notice-body">{{ notice.body }}</p>
+  {% if notice.ai_disclosure %}
+  <div class="ai-disclosure">
+    <strong>Transparencia IA (Art. 50 Reglamento UE):</strong> {{ notice.ai_disclosure.text }}
+  </div>
+  {% endif %}
+</article>
+{% endfor %}
+{% endif %}
+{% endblock %}

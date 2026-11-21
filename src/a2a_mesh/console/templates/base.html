@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'>
+  <title>{% block title %}Consola HITL · a2a-mesh{% endblock %}</title>
+  <link rel="stylesheet" href="/static/console.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/console.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="topbar-brand" href="/incidents">a2a-mesh · Consola HITL</a>
+    <nav class="topbar-nav">
+      {% if session %}
+      <a href="/incidents">Incidencias</a>
+      <a href="/audit">Auditoría</a>
+      {% endif %}
+      <a href="/avisos">Tablón público</a>
+    </nav>
+    <div class="user-bar">
+      {% if session %}
+      <span>{{ session.username }} ({{ session.roles | join(", ") }})</span>
+      <form class="inline-form" method="post" action="/auth/logout">
+        <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+        <button type="submit" class="btn btn-subtle">Salir</button>
+      </form>
+      {% else %}
+      <a class="btn btn-subtle" href="/auth/login">Iniciar sesión</a>
+      {% endif %}
+    </div>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

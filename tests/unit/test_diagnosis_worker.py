@@ -101,6 +101,26 @@ def test_a_test_approver_key_starts_only_in_local_and_test(
     assert approver_jwks({**env, "MESH_ENV": "test"})["keys"][0]["kid"] == APPROVER.jwk["kid"]
 
 
+def test_combined_local_jwks_is_refused_in_production_and_console_only_is_accepted(
+    tmp_path: Path,
+) -> None:
+    console_approver = TestApprover()
+    combined = tmp_path / "approver-local.jwks.json"
+    combined.write_text(
+        json.dumps({"keys": [console_approver.jwk, {**APPROVER.jwk, "mesh_test_only": True}]}),
+        "utf-8",
+    )
+    console_only = tmp_path / "console-approver.jwks.json"
+    console_only.write_text(json.dumps({"keys": [console_approver.jwk]}), "utf-8")
+
+    with pytest.raises(ProductionGuardError, match="test approver key"):
+        approver_jwks({"MESH_APPROVAL_JWKS_FILE": str(combined)})
+    loaded_local = approver_jwks({"MESH_APPROVAL_JWKS_FILE": str(combined), "MESH_ENV": "local"})
+    assert len(loaded_local["keys"]) == 2
+    loaded_prod = approver_jwks({"MESH_APPROVAL_JWKS_FILE": str(console_only)})
+    assert [k["kid"] for k in loaded_prod["keys"]] == [console_approver.jwk["kid"]]
+
+
 def test_review_timers_can_be_shortened_in_local_and_test_only() -> None:
     assert review_timers({}) is None
     assert review_timers({"MESH_ENV": "local", "MESH_REVIEW_TIMERS_SECONDS": "4,8,16"}) == (

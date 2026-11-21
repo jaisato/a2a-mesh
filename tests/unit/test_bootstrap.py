@@ -11,13 +11,16 @@ ROOT = Path(__file__).resolve().parents[2]
 SECRET_KEYS = (
     "POSTGRES_PASSWORD",
     "KEYCLOAK_ADMIN_PASSWORD",
+    "KEYCLOAK_DB_PASSWORD",
+    "KEYCLOAK_CONSOLE_CLIENT_SECRET",
     "TEMPORAL_DB_PASSWORD",
     "TEMPORAL_VISIBILITY_DB_PASSWORD",
     "MESH_DIAGNOSIS_DB_PASSWORD",
     "MESH_COMMS_DB_PASSWORD",
     "MESH_OPS_DB_PASSWORD",
+    "MESH_CONSOLE_DB_PASSWORD",
 )
-KEY_PATH = ".local/keys/approval-signing.pem"
+KEY_PATH = ".local/keys/console-approver.pem"
 
 
 @pytest.fixture
