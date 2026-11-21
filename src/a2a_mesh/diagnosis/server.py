@@ -8,7 +8,11 @@ reads a missing header as 0.3 and the 0.3 compat mode stays off. The executor va
 starts (or attaches to) the incident's Temporal workflow and returns the task as ``working`` at
 once; the workflow publishes every later state, ending with one artifact per contract (diagnosis,
 action plan, each notice draft, report), to the Postgres task store that ``GetTask`` reads, so a
-restart of this server loses no task (ADR-0005).
+restart of this server loses no task (ADR-0005). While the run waits for its human review the task
+is ``input-required`` with a ``review-request.v1`` artifact; a ``SendMessage`` to that task with a
+``review-submission.v1`` data part goes to the run's ``review`` Update (ADR-0007): accepted, the
+task goes on; refused, the call fails with ``InvalidParams`` and a fixed reason code, never with
+any part of the submission.
 """
 
 import asyncio
@@ -31,6 +35,7 @@ from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, 
 from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
 from a2a.utils.errors import (
     JSON_RPC_ERROR_CODE_MAP,
+    InvalidParamsError,
     UnsupportedOperationError,
     VersionNotSupportedError,
 )
@@ -50,7 +55,7 @@ from a2a_mesh.diagnosis.task_state import (
     TaskRef,
     TaskStateStore,
 )
-from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
+from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
@@ -119,9 +124,12 @@ def _first_data(context: RequestContext) -> Any:
 
 
 class IncidentStarter(Protocol):
-    """Starts (or attaches ``task`` to) the incident's run; ``TemporalRunner`` in production."""
+    """Starts (or attaches ``task`` to) the incident's run and hands it reviews; ``TemporalRunner``
+    in production. ``review`` raises ``ReviewRefused`` with a fixed code."""
 
     async def start(self, request: Mapping[str, Any], task: TaskRef) -> str: ...
+
+    async def review(self, wid: str, submission: Mapping[str, Any]) -> dict[str, Any]: ...
 
 
 class DiagnosisExecutor(AgentExecutor):
@@ -131,7 +139,8 @@ class DiagnosisExecutor(AgentExecutor):
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task_id, context_id = context.task_id or "", context.context_id or ""
         if context.current_task is not None:
-            return  # a follow-up message to a task that already follows its workflow
+            await self._follow_up(context)
+            return
         message = context.message
         history = [message] if message is not None else []
         updater = TaskUpdater(event_queue, task_id, context_id)
@@ -158,6 +167,23 @@ class DiagnosisExecutor(AgentExecutor):
         except Exception as error:  # noqa: BLE001 - report the failure on the task, never the data
             _log.error("incident start failed: %s", type(error).__name__)
             await updater.failed(updater.new_agent_message([Part(text="incident run failed")]))
+
+    async def _follow_up(self, context: RequestContext) -> None:
+        """A message to a task that already follows its workflow: a review, or nothing to do."""
+        task = context.current_task
+        assert task is not None  # noqa: S101 - the caller checked
+        if task.status.state != TaskState.TASK_STATE_INPUT_REQUIRED:
+            return
+        workflow = from_struct(task.metadata).get(WORKFLOW_METADATA_KEY)
+        submission = _first_data(context)
+        try:
+            if not isinstance(submission, dict):
+                raise ReviewRefused("submission_malformed")
+            if not isinstance(workflow, str):
+                raise ReviewRefused("review_closed")
+            await self._runner.review(workflow, submission)
+        except ReviewRefused as refused:
+            raise InvalidParamsError(message=refused.code) from None
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:  # noqa: ARG002
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")

@@ -6,6 +6,7 @@ import pytest
 from temporalio.client import WorkflowHistory
 from temporalio.worker import Replayer
 
+from a2a_mesh.diagnosis.worker import workflow_runner
 from a2a_mesh.diagnosis.workflow import IncidentResponseWorkflow
 from tests.workflow.record_histories import HISTORIES
 
@@ -25,5 +26,6 @@ def test_the_histories_cover_every_path_of_the_workflow() -> None:
 async def test_recorded_histories_replay_deterministically(name: str) -> None:
     document = DOCUMENTS[name]
     history = WorkflowHistory.from_json(document["workflow_id"], document["history"])
-    result = await Replayer(workflows=[IncidentResponseWorkflow]).replay_workflow(history)
+    replayer = Replayer(workflows=[IncidentResponseWorkflow], workflow_runner=workflow_runner())
+    result = await replayer.replay_workflow(history)
     assert result.replay_failure is None

@@ -2,7 +2,9 @@
 
 It answers ``draft_notice`` with one schema-valid ``notice-draft.v1`` per requested language and
 reports its usage in ``mesh.usage``, so the graph and the A2A client meet a real SDK server
-without Docker or Java. Behaviour switches let tests make it fail in specific ways.
+without Docker or Java. ``publish_notice`` records every call (approval included) and publishes
+once per ``notice_id``; it trusts the caller, so tests check the approvals it received.
+Behaviour switches let tests make it fail in specific ways.
 """
 
 from dataclasses import dataclass, field
@@ -39,7 +41,10 @@ class FakeComms:
 
     key: TestKey = field(default_factory=TestKey)
     mode: str = "ok"  # ok fail invalid no-artifacts bad-usage non-data one-language other-action
+    publish_mode: str = "ok"  # ok reject fail
     requests: list[dict[str, Any]] = field(default_factory=list)
+    publish_calls: list[dict[str, Any]] = field(default_factory=list)
+    board: dict[str, dict[str, Any]] = field(default_factory=dict)
     headers: list[dict[str, str]] = field(default_factory=list)
     skills: list[str] = field(default_factory=lambda: ["draft_notice", "publish_notice"])
 
@@ -88,6 +93,45 @@ def _drafts(request: dict[str, Any], mode: str) -> list[dict[str, Any]]:
     return drafts
 
 
+PUBLISHED_AT = "2026-11-20T08:00:00Z"
+
+
+async def _publish(
+    agent: FakeComms, request: dict[str, Any], context: RequestContext, event_queue: EventQueue
+) -> None:
+    assert context.task_id is not None
+    assert context.context_id is not None
+    agent.publish_calls.append(request)
+    if context.current_task is None:
+        await event_queue.enqueue_event(
+            new_task(context.task_id, context.context_id, TaskState.TASK_STATE_SUBMITTED)
+        )
+    updater = TaskUpdater(event_queue, context.task_id, context.context_id)
+    if agent.publish_mode != "ok":
+        state = (
+            TaskState.TASK_STATE_REJECTED
+            if agent.publish_mode == "reject"
+            else TaskState.TASK_STATE_FAILED
+        )
+        await updater.update_status(state, metadata={"mesh.reason": "approval_payload"})
+        return
+    notice = request["notice"]
+    published = agent.board.setdefault(
+        notice["notice_id"],
+        {
+            "notice_id": notice["notice_id"],
+            "incident_id": notice["incident_id"],
+            "language": notice["language"],
+            "published_at": PUBLISHED_AT,
+            "channels": notice["channels"],
+        },
+    )
+    await updater.add_artifact(
+        [Part(data=to_value(published), media_type="application/json")], name="published-notice"
+    )
+    await updater.update_status(TaskState.TASK_STATE_COMPLETED)
+
+
 class _Executor(AgentExecutor):
     def __init__(self, agent: FakeComms) -> None:
         self._agent = agent
@@ -98,6 +142,10 @@ class _Executor(AgentExecutor):
         assert context.context_id is not None
         self._agent.headers.append(dict(context.call_context.state.get("headers", {})))
         request = from_struct(context.message.parts[0].data)
+        skill = from_struct(context.message.metadata).get("mesh.skill")
+        if skill == "publish_notice":
+            await _publish(self._agent, request, context, event_queue)
+            return
         self._agent.requests.append(request)
         if context.current_task is None:
             await event_queue.enqueue_event(

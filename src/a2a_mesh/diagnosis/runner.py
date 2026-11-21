@@ -6,7 +6,7 @@ tested against (identical trajectories for every scenario) and what the graph te
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 from a2a_mesh.diagnosis.graph import (
@@ -17,7 +17,7 @@ from a2a_mesh.diagnosis.graph import (
     initial_state,
 )
 
-__all__ = ["InProcessRunner", "IncidentResult", "own_usage"]
+__all__ = ["InProcessRunner", "IncidentResult", "own_usage", "work_artifacts"]
 
 
 def own_usage(ledger: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
@@ -33,6 +33,21 @@ def own_usage(ledger: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     }
 
 
+def work_artifacts(
+    diagnosis: dict[str, Any],
+    plan: dict[str, Any],
+    drafts: list[dict[str, Any]],
+    proposals: list[dict[str, Any]],
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """``(name, contract, value)`` of what a reviewer reviews: diagnosis, plan, drafts, tickets."""
+    return [
+        ("diagnosis", "diagnosis.v1", diagnosis),
+        ("action-plan", "action-plan.v1", plan),
+        *((f"notice-draft-{d['language']}", "notice-draft.v1", d) for d in drafts),
+        *((f"ticket-proposal-{n}", "ticket-proposal.v1", p) for n, p in enumerate(proposals, 1)),
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class IncidentResult:
     diagnosis: dict[str, Any]
@@ -40,6 +55,11 @@ class IncidentResult:
     drafts: list[dict[str, Any]]
     report: dict[str, Any]
     usage: dict[str, Any] | None  # this agent's own LLM consumption, as usage.v1
+    # The review path of PR 7 (empty, and incident-report.v1, otherwise).
+    proposals: list[dict[str, Any]] = field(default_factory=list)
+    published: list[dict[str, Any]] = field(default_factory=list)
+    tickets: list[dict[str, Any]] = field(default_factory=list)
+    report_contract: str = "incident-report.v1"
 
     @classmethod
     def from_state(cls, state: IncidentState) -> "IncidentResult":
@@ -49,15 +69,23 @@ class IncidentResult:
             drafts=state.get("drafts", []),
             report=state["report"],
             usage=own_usage(state["usage"]),
+            proposals=state.get("proposals", []),
+            published=state.get("published", []),
+            tickets=state.get("tickets", []),
+            report_contract=state.get("report_contract", "incident-report.v1"),
         )
 
     def artifacts(self) -> list[tuple[str, str, dict[str, Any]]]:
-        """``(name, contract, value)`` per artifact: diagnosis, plan, each draft, report."""
+        """``(name, contract, value)`` per artifact: diagnosis, plan, drafts, proposals, what the
+        review published and opened, and the report."""
         return [
-            ("diagnosis", "diagnosis.v1", self.diagnosis),
-            ("action-plan", "action-plan.v1", self.plan),
-            *((f"notice-draft-{d['language']}", "notice-draft.v1", d) for d in self.drafts),
-            ("incident-report", "incident-report.v1", self.report),
+            *work_artifacts(self.diagnosis, self.plan, self.drafts, self.proposals),
+            *(
+                (f"published-notice-{p['language']}", "published-notice.v1", p)
+                for p in self.published
+            ),
+            *((f"ticket-ref-{n}", "ticket-ref.v1", t) for n, t in enumerate(self.tickets, 1)),
+            ("incident-report", self.report_contract, self.report),
         ]
 
 

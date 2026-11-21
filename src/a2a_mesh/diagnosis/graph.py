@@ -30,6 +30,7 @@ from a2a_mesh.adapters.a2a_client import (
     A2AClient,
     AgentRejected,
     AgentUnavailable,
+    Delegation,
     InvalidAgentOutput,
 )
 from a2a_mesh.adapters.llm import LlmSettings, is_estimated, usage_record
@@ -42,7 +43,7 @@ from a2a_mesh.contracts import (
 )
 from a2a_mesh.diagnosis import prompts
 from a2a_mesh.policies import PolicyEngine, scan, wrap_untrusted
-from a2a_mesh.registry import AgentRegistry, UntrustedAgentError
+from a2a_mesh.registry import AgentEndpoint, AgentRegistry, UntrustedAgentError
 
 __all__ = [
     "AGENT_NAME",
@@ -53,8 +54,10 @@ __all__ = [
     "Node",
     "action_id",
     "build_graph",
+    "call_agent",
     "delegate_all",
     "delegate_notice",
+    "delegate_proposal",
     "initial_state",
     "nodes",
     "remaining_tokens",
@@ -85,6 +88,12 @@ class IncidentState(TypedDict, total=False):
     policy_drops: list[dict[str, str]]
     actions: list[dict[str, Any]]
     drafts: list[dict[str, Any]]
+    # The human-review path of the workflow (PR 7, ADR-0007); absent in the in-process graph.
+    proposals: list[dict[str, Any]]  # ticket-proposal.v1 from ops-agent
+    review: dict[str, Any]  # the review as incident-report.v2 records it
+    published: list[dict[str, Any]]  # published-notice.v1 from comms-agent
+    tickets: list[dict[str, Any]]  # ticket-ref.v1 from ops-agent
+    report_contract: str  # incident-report.v1 (default) or incident-report.v2
     report: dict[str, Any]
     steps: Annotated[list[str], operator.add]
     usage: Annotated[list[dict[str, Any]], operator.add]
@@ -437,8 +446,13 @@ def build_graph(
     return graph.compile()
 
 
-async def delegate_all(state: IncidentState, delegate_one: DelegateOne) -> IncidentState:
+async def delegate_all(
+    state: IncidentState, delegate_one: DelegateOne, delegate_ticket: DelegateOne | None = None
+) -> IncidentState:
     """The ``delegate_drafts`` update: no I/O of its own, so the workflow runs it as is.
+
+    Without ``delegate_ticket`` (the in-process graph and runs started before PR 7) a
+    ``propose_ticket`` action stays ``pending_agent``; with it, ops-agent proposes the ticket.
 
     Workflow code: this function, ``route_after_plan``, ``_action`` and ``_PENDING_AGENT`` run
     inside ``IncidentResponseWorkflow``, so changing what they decide is a workflow change that
@@ -446,16 +460,57 @@ async def delegate_all(state: IncidentState, delegate_one: DelegateOne) -> Incid
     """
     actions: list[dict[str, Any]] = []
     drafts: list[dict[str, Any]] = []
+    proposals: list[dict[str, Any]] = []
     usage: list[dict[str, Any]] = []
     for action in state["plan"]["actions"]:
-        if action["skill"] != "draft_notice":
+        if action["skill"] == "draft_notice":
+            outcome = await delegate_one(action, usage)
+        elif delegate_ticket is not None:
+            outcome = await delegate_ticket(action, usage)
+        else:
             actions.append(_action(action, _PENDING_AGENT[action["skill"]], "pending_agent", []))
             continue
-        outcome = await delegate_one(action, usage)
         actions.append(outcome["action"])
-        drafts += outcome["drafts"]
+        drafts += outcome.get("drafts", [])
+        proposals += outcome.get("proposals", [])
         usage += outcome["usage"]
-    return {"actions": actions, "drafts": drafts, "steps": ["delegate_drafts"], "usage": usage}
+    update: IncidentState = {
+        "actions": actions,
+        "drafts": drafts,
+        "steps": ["delegate_drafts"],
+        "usage": usage,
+    }
+    if delegate_ticket is not None:
+        update["proposals"] = proposals
+    return update
+
+
+async def call_agent(
+    deps: GraphDeps,
+    skill: str,
+    request: Mapping[str, Any],
+    *,
+    input_contract: str,
+    output_contract: str,
+    message_id: str,
+    task_id: str | None = None,
+    on_task: Callable[[str], Awaitable[None]] | None = None,
+    approval: str | None = None,
+) -> tuple[AgentEndpoint, Delegation]:
+    """Every delegation of the mesh: the policy gate first, so no side effect leaves unapproved."""
+    deps.policy.authorize_delegation(skill, approval)
+    endpoint = await deps.registry.resolve(skill)
+    result = await deps.a2a.call(
+        endpoint,
+        skill,
+        request,
+        input_contract=input_contract,
+        output_contract=output_contract,
+        message_id=message_id,
+        task_id=task_id,
+        on_task=on_task,
+    )
+    return endpoint, result
 
 
 async def delegate_notice(
@@ -485,9 +540,8 @@ async def delegate_notice(
         "budget": {"remaining_tokens": remaining_tokens(state, usage)},
     }
     try:
-        endpoint = await deps.registry.resolve("draft_notice")
-        result = await deps.a2a.call(
-            endpoint,
+        endpoint, result = await call_agent(
+            deps,
             "draft_notice",
             request,
             input_contract="draft-notice-input.v1",
@@ -514,8 +568,73 @@ async def delegate_notice(
     }
 
 
+async def delegate_proposal(
+    deps: GraphDeps,
+    state: IncidentState,
+    action: Mapping[str, Any],
+    usage: Sequence[Mapping[str, Any]],
+    *,
+    message_id: str,
+    task_id: str | None = None,
+    on_task: Callable[[str], Awaitable[None]] | None = None,
+    raise_unavailable: bool = False,
+) -> dict[str, Any]:
+    """One ``propose_ticket`` delegation to ops; any failure becomes a failed action.
+
+    Same contract as ``delegate_notice``: the proposal must answer THIS action of THIS incident.
+    """
+    incident = _incident(state)
+    request = {
+        "action_id": action["action_id"],
+        "incident": incident,
+        "diagnosis": state["diagnosis"],
+        "budget": {"remaining_tokens": remaining_tokens(state, usage)},
+    }
+    agent = _PENDING_AGENT["propose_ticket"]
+    try:
+        endpoint, result = await call_agent(
+            deps,
+            "propose_ticket",
+            request,
+            input_contract="propose-ticket-input.v1",
+            output_contract="ticket-proposal.v1",
+            message_id=message_id,
+            task_id=task_id,
+            on_task=on_task,
+        )
+        if len(result.outputs) != 1:
+            raise InvalidAgentOutput("ops-agent must return exactly one proposal")
+        proposal = result.outputs[0]
+        if (proposal["incident_id"], proposal["action_id"]) != (
+            incident["incident_id"],
+            action["action_id"],
+        ):
+            raise InvalidAgentOutput("the proposal answers another incident or action")
+    except AgentUnavailable as error:
+        if raise_unavailable:
+            raise
+        return _unproposed(action, agent, f"{type(error).__name__}: {error}")
+    except (UntrustedAgentError, AgentRejected, InvalidAgentOutput, ContractError) as error:
+        return _unproposed(action, agent, f"{type(error).__name__}: {error}")
+    except Exception as error:  # noqa: BLE001 - keep diagnosis, plan and drafts; report partial
+        return _unproposed(action, agent, type(error).__name__)
+    entries = [{"step": "delegate_drafts", "agent": endpoint.name, "usage": result.usage}]
+    return {
+        "action": {
+            **_action(action, endpoint.name, "proposed", []),
+            "proposal_id": proposal["proposal_id"],
+        },
+        "proposals": [proposal],
+        "usage": entries if result.usage is not None else [],
+    }
+
+
 def _undelivered(action: Mapping[str, Any], languages: list[str], error: str) -> dict[str, Any]:
     return {"action": _failed(action, languages, error), "drafts": [], "usage": []}
+
+
+def _unproposed(action: Mapping[str, Any], agent: str, error: str) -> dict[str, Any]:
+    return {"action": _failed(action, [], error, agent), "proposals": [], "usage": []}
 
 
 def _result(
@@ -655,8 +774,10 @@ def _action(  # workflow code too (see delegate_all)
     }
 
 
-def _failed(action: Mapping[str, Any], languages: list[str], error: str) -> dict[str, Any]:
-    return {**_action(action, "comms-agent", "failed", languages), "error": error[:200]}
+def _failed(
+    action: Mapping[str, Any], languages: list[str], error: str, agent: str = "comms-agent"
+) -> dict[str, Any]:
+    return {**_action(action, agent, "failed", languages), "error": error[:200]}
 
 
 def _check_drafts(

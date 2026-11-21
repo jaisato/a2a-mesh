@@ -325,3 +325,11 @@ async def test_card_and_jwks_are_fetched_uncompressed(key: TestKey) -> None:
     with pytest.raises(UntrustedAgentError, match="content-encoded"):
         await registry.resolve("draft_notice")
     assert headers == ["identity"]
+
+
+def test_the_agent_of_a_skill_comes_from_the_configuration_alone() -> None:
+    registry, seen = _registry({}, {})
+    assert registry.agent_for("publish_notice") == "comms-agent"
+    with pytest.raises(UntrustedAgentError, match="no configured agent offers open_ticket"):
+        registry.agent_for("open_ticket")
+    assert seen == []
