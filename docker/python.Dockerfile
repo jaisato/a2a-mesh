@@ -29,11 +29,12 @@ COPY policies/policies.yaml /app/policies/policies.yaml
 COPY config/registry.yaml /app/config/registry.yaml
 COPY data/world/world.json /app/data/world/world.json
 COPY evals/scripts/ /app/evals/scripts/
+COPY evals/scenarios/ /app/evals/scenarios/
 # The package is installed into site-packages, so every data file is located by environment.
 ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8080 \
     MESH_CONTRACTS_DIR=/app/contracts MESH_POLICY_FILE=/app/policies/policies.yaml \
     MESH_REGISTRY_FILE=/app/config/registry.yaml MESH_WORLD_DIR=/app/data/world \
-    MESH_LLM_FAKE_SCRIPTS=/app/evals/scripts
+    MESH_LLM_FAKE_SCRIPTS=/app/evals/scripts MESH_SCENARIOS_DIR=/app/evals/scenarios
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \

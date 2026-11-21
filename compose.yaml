@@ -168,6 +168,8 @@ services:
       MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
       MESH_COMMS_DB_PASSWORD: ${MESH_COMMS_DB_PASSWORD:?run make bootstrap}
       MESH_OPS_DB_PASSWORD: ${MESH_OPS_DB_PASSWORD:?run make bootstrap}
+      KEYCLOAK_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?run make bootstrap}
+      MESH_CONSOLE_DB_PASSWORD: ${MESH_CONSOLE_DB_PASSWORD:?run make bootstrap}
     volumes:
       - ./docker/postgres/init.sh:/opt/mesh/init.sh:ro
 
@@ -289,6 +291,83 @@ services:
       - approval_jwks
     healthcheck: *python-health
 
+  # OIDC identity provider (production mode `start --optimized`, never `start-dev`), backed by its
+  # own Postgres database and importing the secret-free realm template rendered into tmpfs.
+  keycloak:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: docker/keycloak/Dockerfile
+      args:
+        KEYCLOAK_IMAGE: ${KEYCLOAK_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/keycloak:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    mem_limit: 768m
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /opt/keycloak/data/import:size=4m,uid=1000,gid=0,mode=0700
+      - /opt/keycloak/data/tmp:size=64m,uid=1000,gid=0,mode=0700
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+    environment:
+      JAVA_OPTS_APPEND: "-Xms128m -Xmx448m"
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?run make bootstrap}
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run make bootstrap}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${MESH_KEYCLOAK_PUBLIC_URL:-https://auth.mesh.jasato.com}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+      KEYCLOAK_CONSOLE_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_CLIENT_SECRET:?run make bootstrap}
+      MESH_CONSOLE_PUBLIC_URL: ${MESH_CONSOLE_PUBLIC_URL:-https://mesh.jasato.com}
+    healthcheck:
+      test: ["CMD", "/opt/keycloak/bin/mesh-healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 6
+
+  # Operator HITL console + public notice board (/avisos). The ONLY service holding the private
+  # console approval signing key (.local/keys/console-approver.pem).
+  console:
+    <<: *hardened
+    build: *python-build
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    command: ["mesh-console"]
+    mem_limit: 256m
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      diagnosis-agent:
+        condition: service_healthy
+      comms-agent:
+        condition: service_healthy
+    environment:
+      MESH_ENV: ${MESH_ENV:-production}
+      MESH_CONSOLE_PUBLIC_URL: ${MESH_CONSOLE_PUBLIC_URL:-https://mesh.jasato.com}
+      MESH_OIDC_ISSUER: ${MESH_OIDC_ISSUER:-https://auth.mesh.jasato.com/realms/mesh}
+      MESH_OIDC_INTERNAL_URL: http://keycloak:8080/realms/mesh
+      MESH_OIDC_CLIENT_ID: console
+      MESH_OIDC_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_CLIENT_SECRET:?run make bootstrap}
+      MESH_OIDC_ALLOWED_ALGS: RS256
+      MESH_APPROVAL_SIGNING_KEY_PATH: /run/secrets/console_approval_signing_key
+      MESH_APPROVAL_ISSUER: mesh-console
+      MESH_APPROVAL_TTL_SECONDS: "600"
+      MESH_CONSOLE_DB_URL: postgresql+asyncpg://mesh_console@postgres:5432/mesh_console
+      MESH_CONSOLE_DB_PASSWORD: ${MESH_CONSOLE_DB_PASSWORD:?run make bootstrap}
+      MESH_DIAGNOSIS_URL: http://diagnosis-agent:8080
+      MESH_COMMS_URL: http://comms-agent:8080
+    secrets:
+      - console_approval_signing_key
+    healthcheck: *python-health
+
 volumes:
   postgres-data:
 
@@ -300,9 +379,12 @@ secrets:
     file: .local/keys/diagnosis-agent.pem
   ops_agent_signing_key:
     file: .local/keys/ops-agent.pem
-  # Public JWKS of the console's approval key (PR 7b), pinned by ops, comms and the diagnosis
-  # worker. Absent, the stack does not start: it never falls back to a test key.
-  # compose.local.yaml points it at the test approver of `make keys`.
+  # Private ES256 approval signing key: mounted ONLY into the console container (ADR-0009).
+  console_approval_signing_key:
+    file: .local/keys/console-approver.pem
+  # Public JWKS of the console's approval key (no mesh_test_only), pinned by ops, comms and the
+  # diagnosis worker. Production never trusts a test key; compose.local.yaml overrides this to
+  # approver-local.jwks.json (console + test key marked mesh_test_only).
   approval_jwks:
     file: .local/keys/console-approver.jwks.json
   # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).

@@ -1,9 +1,9 @@
 name: integration
 
-# The Compose stack end to end: keys, images, ops-agent's ticket skills, the five diagnosis
-# scenarios through Temporal and the real Java comms-agent, then a worker killed mid-incident
-# (`make keys up check resume-check hitl-expiry-check down`). Pushes to main that touch the services and manual runs
-# only; it is not a required check (ci-ok is). Same hardening as ci.yml.
+# The Compose stack end to end: keys, images, Keycloak local users, ops-agent's ticket skills, the
+# five diagnosis scenarios through Temporal and comms-agent, the HITL console E2E + audit chain,
+# then a worker killed mid-incident and review expiry. Pushes to main that touch the services and
+# manual runs only; it is not a required check (ci-ok is). Same hardening as ci.yml.
 on:
   workflow_dispatch:
   push:
@@ -45,7 +45,7 @@ jobs:
         with:
           version: "0.13.7"
           enable-cache: true
-      - run: make keys up check resume-check hitl-expiry-check
+      - run: make keys up keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check
       # Same Compose files and env files as `make up`; before `make down` removes the containers.
       - if: failure()
         run: make logs
