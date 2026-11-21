@@ -1,5 +1,6 @@
 package com.jasato.mesh.comms.notice;
 
+import com.jasato.mesh.comms.contracts.NoticeDraft;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -170,6 +171,21 @@ final class DraftPolicy {
         .filter(line -> !mentions(text, line))
         .findFirst()
         .map(line -> "does not mention line " + line);
+  }
+
+  /**
+   * Whether an approved notice can be published exactly as approved: the art. 50 disclosure says it
+   * was AI-generated, drafting would change none of its texts and accepts its title and body. A
+   * notice the policy would sanitise is refused, never modified, so what is published is what the
+   * human signed.
+   */
+  boolean publishable(NoticeDraft notice) {
+    DraftText text = new DraftText(notice.title(), notice.body());
+    return notice.aiDisclosure().generated()
+        && clean(notice.title()).equals(notice.title())
+        && clean(notice.body()).equals(notice.body())
+        && clean(notice.aiDisclosure().text()).equals(notice.aiDisclosure().text())
+        && problem(text, notice.lines()).isEmpty();
   }
 
   private static boolean mentions(String text, String line) {

@@ -1,7 +1,7 @@
 {
   "card" : {
     "name" : "comms-agent",
-    "description" : "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50). Drafts only: publishing needs human approval.",
+    "description" : "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50), and publishes a notice only with a human approval token bound to its exact text.",
     "supportedInterfaces" : [ {
       "url" : "https://comms.test.invalid",
       "protocolBinding" : "JSONRPC",
@@ -23,10 +23,18 @@
       "examples" : [ "Draft the ca and es notices for incident rp-20261120-0742-r2n (R2N signalling fault, about 20 minutes of delay), sent as a draft-notice-input.v1 data part" ],
       "inputModes" : [ "application/json" ],
       "outputModes" : [ "application/json" ]
+    }, {
+      "id" : "publish_notice",
+      "name" : "Publish approved passenger notice",
+      "description" : "Side effect: publishes one notice exactly as a human approved it. Input: one data part with a publish-notice-input.v1 payload, whose approval is a human approval token (ES256 JWS, approval-claims.v1) bound to that exact notice, its action and its incident. Output: a completed task with one published-notice.v1 data part; a rejected task carries the reason code in mesh.reason. Publishes once per notice_id, so a retry is safe.",
+      "tags" : [ "notice", "passenger-information", "rodalies", "side-effect" ],
+      "examples" : [ "Publish the approved ca notice ntc-r2n-ca-1 of action act-r2n-notice, sent as a publish-notice-input.v1 data part with its approval token" ],
+      "inputModes" : [ "application/json" ],
+      "outputModes" : [ "application/json" ]
     } ],
     "signatures" : [ {
       "protected" : "eyJqa3UiOiJodHRwczovL2NvbW1zLnRlc3QuaW52YWxpZC8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJraWQiOiJINXVOR0wwTVUzMHJ4dk43T05pU2g5MWJsUTJMVEJPNkdSdTkxNnA0Q3FNIiwidHlwIjoiSk9TRSIsImFsZyI6IkVTMjU2In0",
-      "signature" : "TWH3qOLPn7qUA3Mp2KsU431Xnc8W4kHobe0LMLQH-WSaPtiVe-hd7blevqmDn_3cO1U_EtqG2AFjJOLVNZB_LA"
+      "signature" : "PaPcDCUVozn-WNN8vkpJV3kmQVK2Xw1SNeA9RR7Hl5QJbA7aSXybg4u74obb_tbvWjNiRPZE7Q-HYXfj5CYJ2g"
     } ]
   },
   "jwks" : {

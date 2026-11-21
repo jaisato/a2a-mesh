@@ -51,7 +51,7 @@ class A2aServerTest {
   }
 
   @Test
-  void theCardAdvertisesOneJsonRpcInterfaceOneSkillAndNoSecurityYet() throws Exception {
+  void theCardAdvertisesOneJsonRpcInterfaceTwoSkillsAndNoSecurityYet() throws Exception {
     JsonNode card = JSON.readTree(get(A2aServerConfig.AGENT_CARD_PATH).body());
 
     assertThat(card.path("name").asString()).isEqualTo("comms-agent");
@@ -60,8 +60,13 @@ class A2aServerTest {
     assertThat(jsonRpc.path("url").asString()).isEqualTo("http://localhost:18301");
     assertThat(jsonRpc.path("protocolBinding").asString()).isEqualTo("JSONRPC");
     assertThat(jsonRpc.path("protocolVersion").asString()).isEqualTo("1.0");
-    assertThat(card.path("skills")).hasSize(1);
+    assertThat(card.path("skills")).hasSize(2);
     assertThat(card.path("skills").get(0).path("id").asString()).isEqualTo("draft_notice");
+    JsonNode publish = card.path("skills").get(1);
+    assertThat(publish.path("id").asString()).isEqualTo("publish_notice");
+    assertThat(publish.path("description").asString())
+        .startsWith("Side effect:")
+        .contains("publish-notice-input.v1", "published-notice.v1", "human approval token");
     assertThat(card.path("skills").get(0).path("inputModes").get(0).asString())
         .isEqualTo("application/json");
     assertThat(card.path("capabilities").path("streaming").asBoolean(true)).isFalse();

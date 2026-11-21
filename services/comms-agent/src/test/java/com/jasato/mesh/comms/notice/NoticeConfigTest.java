@@ -67,12 +67,14 @@ class NoticeConfigTest {
           .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
           .withMessageContaining("MESH_LLM_PROVIDER=fake");
       assertThatIllegalStateException()
-          .isThrownBy(() -> config.agentExecutor(null, null, true, WAIT, env))
+          .isThrownBy(
+              () -> config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, env))
           .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
     }
-    assertThat(config.agentExecutor(null, null, false, WAIT, "production"))
-        .isInstanceOf(DraftNoticeExecutor.class);
-    assertThat(config.agentExecutor(null, null, true, WAIT, "local"))
+    assertThat(
+            config.agentExecutor(null, null, NOTICE, null, null, null, false, WAIT, "production"))
+        .isInstanceOf(SkillRouter.class);
+    assertThat(config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, "local"))
         .isInstanceOf(com.jasato.mesh.comms.a2a.ConformanceExecutor.class);
   }
 

@@ -26,13 +26,12 @@ import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * A2A glue of the draft_notice skill. Input that breaks {@code draft-notice-input.v1}, or a {@code
- * mesh.skill} message metadata value other than {@code draft_notice}, fails the task (the JSON-RPC
- * request itself was valid, so it is not an invalid-params error). A completed task carries one
- * {@code notice-draft.v1} artifact per language; every task carries the {@code usage.v1} total in
- * its metadata under {@code mesh.usage}. A repeated {@code messageId} with the same input (a
- * retried delegation) gets the drafts of its first delivery, with their usage, without drafting
- * again ({@link RepeatedMessages}).
+ * A2A glue of the draft_notice skill ({@link SkillRouter} picks it). Input that breaks {@code
+ * draft-notice-input.v1} fails the task (the JSON-RPC request itself was valid, so it is not an
+ * invalid-params error). A completed task carries one {@code notice-draft.v1} artifact per
+ * language; every task carries the {@code usage.v1} total in its metadata under {@code mesh.usage}.
+ * A repeated {@code messageId} with the same input (a retried delegation) gets the drafts of its
+ * first delivery, with their usage, without drafting again ({@link RepeatedMessages}).
  */
 public class DraftNoticeExecutor implements AgentExecutor {
 
@@ -63,12 +62,6 @@ public class DraftNoticeExecutor implements AgentExecutor {
   @Override
   public void execute(RequestContext context, AgentEmitter emitter) {
     Message message = context.getMessage();
-    Object skill =
-        message == null || message.metadata() == null ? null : message.metadata().get(SKILL_KEY);
-    if (skill != null && !SKILL.equals(skill)) {
-      fail(emitter, SKILL_KEY + " must be " + SKILL + ", the only skill of this agent");
-      return;
-    }
     DraftNoticeInput input;
     try {
       input = read(message);
@@ -107,7 +100,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
     emitter.complete();
   }
 
-  private static void fail(AgentEmitter emitter, String reason) {
+  static void fail(AgentEmitter emitter, String reason) {
     reportUsage(emitter, NoticeService.total(List.of()));
     emitter.fail(emitter.newAgentMessage(List.of(new TextPart(reason, null)), null));
   }
