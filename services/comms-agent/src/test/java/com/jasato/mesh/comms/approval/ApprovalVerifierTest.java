@@ -33,7 +33,7 @@ class ApprovalVerifierTest {
 
   static Stream<Arguments> matrix() throws Exception {
     JsonNode matrix = fixture("matrix.json");
-    assertThat(matrix.path("cases")).hasSize(41);
+    assertThat(matrix.path("cases")).hasSize(42);
     return matrix.path("cases").valueStream().map(c -> Arguments.of(c.path("name").asString(), c));
   }
 

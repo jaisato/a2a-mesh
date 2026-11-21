@@ -115,7 +115,7 @@ sequenceDiagram
 | `postgres` | `postgres:17.11-bookworm` | — | 256 MiB / ~120 MiB |
 | `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~106–140 MiB |
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
-| `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 32 MiB (picos ~34 / ~16 MiB) |
+| `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB (binario `temporal` ~120 MB) |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |
 
 Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck. Postgres corre como su usuario
