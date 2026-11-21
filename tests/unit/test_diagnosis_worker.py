@@ -12,7 +12,12 @@ from a2a_mesh.security import ProductionGuardError
 from tests.support.approvals import TestApprover
 
 APPROVER = TestApprover()
-DB = {"MESH_DIAGNOSIS_DB_PASSWORD": "p"}
+DB = {
+    "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+    "MESH_TEMPORAL_CODEC_KEY": "a" * 64,
+    "MESH_OIDC_TOKEN_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+    "MESH_OAUTH_CLIENT_SECRET": "worker-secret",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +36,20 @@ def test_settings_default_to_the_compose_services() -> None:
         None,
     )
     assert settings.backends.temporal_address == "temporal:7233"
+    assert settings.backends.payload_codec is not None
+    assert settings.oauth_client_id == "diagnosis-worker"
+
+    # Production refuses missing OAuth client credentials or mismatched URL/secret.
+    with pytest.raises(ValueError, match="MESH_OIDC_TOKEN_URL"):
+        WorkerSettings.from_env(
+            {
+                k: v
+                for k, v in DB.items()
+                if k not in {"MESH_OIDC_TOKEN_URL", "MESH_OAUTH_CLIENT_SECRET"}
+            }
+        )
+    with pytest.raises(ValueError, match="configured together"):
+        WorkerSettings.from_env({**DB, "MESH_ENV": "test", "MESH_OAUTH_CLIENT_SECRET": ""})
 
 
 @pytest.mark.parametrize("env", [{}, {"MESH_ENV": "production"}, {"MESH_ENV": "staging"}])

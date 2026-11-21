@@ -15,6 +15,8 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
+
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/auth"
 )
 
 // The default bound of the A2A task store (MESH_A2A_MAX_TASKS, MESH_A2A_TASK_TTL).
@@ -23,26 +25,31 @@ const (
 	DefaultTaskTTL  = time.Hour
 )
 
-// owner is every task's owner until PR 9 brings authenticated callers (comms-agent runs with
-// authorization off for the same reason).
-const owner = "anonymous"
+// anonymousOwner is used only when authentication is explicitly disabled (local/test conformance).
+const anonymousOwner = "anonymous"
 
 // ErrTaskStoreFull: max tasks are still running, so a new one is refused rather than growing.
 var ErrTaskStoreFull = errors.New("task store full")
 
-// Tasks is a bounded in-memory taskstore.Store: when a task is created, terminal tasks older than
-// the TTL, and then the oldest terminal tasks beyond the maximum, are dropped. Its List follows the
-// SDK's in-memory store (newest update first, cursor page tokens, history and artifact options).
+// ErrUnauthenticated is returned by Tasks when authRequired is enabled and no verified caller is
+// present in the context.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Tasks is a bounded in-memory taskstore.Store with per-caller ownership isolation: every task is
+// bound to the authenticated caller's subject on Create and only that owner can Get, Update or
+// List it. Terminal tasks older than ttl, then the oldest terminal tasks beyond max, are evicted.
 type Tasks struct {
-	mu    sync.Mutex
-	max   int
-	ttl   time.Duration
-	now   func() time.Time
-	tasks map[a2a.TaskID]*storedTask
+	mu           sync.Mutex
+	max          int
+	ttl          time.Duration
+	now          func() time.Time
+	authRequired bool
+	tasks        map[a2a.TaskID]*storedTask
 }
 
 type storedTask struct {
 	task    *a2a.Task
+	owner   string
 	version taskstore.TaskVersion
 	updated time.Time
 }
@@ -50,8 +57,25 @@ type storedTask struct {
 var _ taskstore.Store = (*Tasks)(nil)
 
 // NewTasks bounds the store to max tasks, terminal ones kept at most ttl after their last update.
+// Unauthenticated contexts fall back to anonymousOwner (for unit tests and TCK conformance).
 func NewTasks(max int, ttl time.Duration, now func() time.Time) *Tasks {
-	return &Tasks{max: max, ttl: ttl, now: now, tasks: map[a2a.TaskID]*storedTask{}}
+	return NewTasksWithAuth(max, ttl, now, false)
+}
+
+// NewTasksWithAuth constructs Tasks and, when authRequired is true, fails closed whenever no
+// verified OAuth2 caller is attached to the request context.
+func NewTasksWithAuth(max int, ttl time.Duration, now func() time.Time, authRequired bool) *Tasks {
+	return &Tasks{max: max, ttl: ttl, now: now, authRequired: authRequired, tasks: map[a2a.TaskID]*storedTask{}}
+}
+
+func (s *Tasks) callerOwner(ctx context.Context) (string, bool) {
+	if caller, ok := auth.CallerFrom(ctx); ok && caller.Subject != "" {
+		return caller.Subject, true
+	}
+	if s.authRequired {
+		return "", false
+	}
+	return anonymousOwner, true
 }
 
 // clone deep-copies a task as the SDK's stores do (gob; a2a registers its part types).
@@ -68,7 +92,11 @@ func clone(task *a2a.Task) (*a2a.Task, error) {
 }
 
 // Create implements taskstore.Store.
-func (s *Tasks) Create(_ context.Context, task *a2a.Task) (taskstore.TaskVersion, error) {
+func (s *Tasks) Create(ctx context.Context, task *a2a.Task) (taskstore.TaskVersion, error) {
+	owner, ok := s.callerOwner(ctx)
+	if !ok {
+		return taskstore.TaskVersionMissing, ErrUnauthenticated
+	}
 	copied, err := clone(task)
 	if err != nil {
 		return taskstore.TaskVersionMissing, err
@@ -83,7 +111,7 @@ func (s *Tasks) Create(_ context.Context, task *a2a.Task) (taskstore.TaskVersion
 	if len(s.tasks) >= s.max {
 		return taskstore.TaskVersionMissing, ErrTaskStoreFull
 	}
-	s.tasks[task.ID] = &storedTask{task: copied, version: 1, updated: now}
+	s.tasks[task.ID] = &storedTask{task: copied, owner: owner, version: 1, updated: now}
 	return 1, nil
 }
 
@@ -108,8 +136,12 @@ func (s *Tasks) evict(now time.Time) {
 	}
 }
 
-// Update implements taskstore.Store, with the same optimistic concurrency as the SDK's store.
-func (s *Tasks) Update(_ context.Context, req *taskstore.UpdateRequest) (taskstore.TaskVersion, error) {
+// Update implements taskstore.Store, preserving task ownership and optimistic concurrency.
+func (s *Tasks) Update(ctx context.Context, req *taskstore.UpdateRequest) (taskstore.TaskVersion, error) {
+	owner, ok := s.callerOwner(ctx)
+	if !ok {
+		return taskstore.TaskVersionMissing, a2a.ErrTaskNotFound
+	}
 	copied, err := clone(req.Task)
 	if err != nil {
 		return taskstore.TaskVersionMissing, err
@@ -117,33 +149,41 @@ func (s *Tasks) Update(_ context.Context, req *taskstore.UpdateRequest) (tasksto
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	stored := s.tasks[req.Task.ID]
-	if stored == nil {
+	if stored == nil || stored.owner != owner {
 		return taskstore.TaskVersionMissing, a2a.ErrTaskNotFound
 	}
 	if req.PrevVersion != taskstore.TaskVersionMissing && stored.version != req.PrevVersion {
 		return taskstore.TaskVersionMissing, taskstore.ErrConcurrentModification
 	}
-	s.tasks[req.Task.ID] = &storedTask{task: copied, version: stored.version + 1, updated: s.now()}
+	s.tasks[req.Task.ID] = &storedTask{task: copied, owner: stored.owner, version: stored.version + 1, updated: s.now()}
 	return stored.version + 1, nil
 }
 
-// Get implements taskstore.Store.
-func (s *Tasks) Get(_ context.Context, id a2a.TaskID) (*taskstore.StoredTask, error) {
+// Get implements taskstore.Store, returning ErrTaskNotFound when the caller does not own id.
+func (s *Tasks) Get(ctx context.Context, id a2a.TaskID) (*taskstore.StoredTask, error) {
+	owner, ok := s.callerOwner(ctx)
+	if !ok {
+		return nil, a2a.ErrTaskNotFound
+	}
 	s.mu.Lock()
 	stored := s.tasks[id]
 	s.mu.Unlock()
-	if stored == nil {
+	if stored == nil || stored.owner != owner {
 		return nil, a2a.ErrTaskNotFound
 	}
 	task, err := clone(stored.task)
 	if err != nil {
 		return nil, err
 	}
-	return &taskstore.StoredTask{Task: task, Version: stored.version, User: owner}, nil
+	return &taskstore.StoredTask{Task: task, Version: stored.version, User: stored.owner}, nil
 }
 
-// List implements taskstore.Store.
-func (s *Tasks) List(_ context.Context, req *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
+// List implements taskstore.Store, returning only tasks owned by the caller in ctx.
+func (s *Tasks) List(ctx context.Context, req *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {
+	owner, ok := s.callerOwner(ctx)
+	if !ok {
+		return nil, ErrUnauthenticated
+	}
 	pageSize := req.PageSize
 	if pageSize == 0 {
 		pageSize = 50
@@ -153,6 +193,9 @@ func (s *Tasks) List(_ context.Context, req *a2a.ListTasksRequest) (*a2a.ListTas
 	s.mu.Lock()
 	var found []*storedTask
 	for _, stored := range s.tasks {
+		if stored.owner != owner {
+			continue
+		}
 		task := stored.task
 		if (req.ContextID != "" && task.ContextID != req.ContextID) ||
 			(req.Status != a2a.TaskStateUnspecified && task.Status.State != req.Status) ||

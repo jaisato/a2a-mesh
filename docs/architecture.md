@@ -1,19 +1,24 @@
 # Arquitectura
 
-Estado tras la PR 12 del plan: la pila incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX
+Estado tras las PR 9 y 12 del plan: la pila incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX
 con login OIDC + PKCE contra `keycloak` 26.8.2 en modo producción), el tablón público `/avisos`, la auditoría encadenada
-en Postgres (`mesh_console`), `diagnosis-agent` y `diagnosis-worker` sobre Temporal + Postgres, `mesh-tools`,
-`comms-agent`, `ops-agent` y la observabilidad OpenTelemetry en los tres lenguajes (con `otel-collector` y Jaeger v2
-locales o exportación directa a Observatory). La consola es el único proceso con la clave privada de aprobación real
+en Postgres (`mesh_console`), `diagnosis-agent` y `diagnosis-worker` sobre Temporal + Postgres (con payloads cifrados
+con AES-256-GCM mediante `AesGcmPayloadCodec`), `mesh-tools`, `comms-agent`, `ops-agent`, autenticación OAuth2
+`client_credentials` (RS256, audiencia y scope por skill, aislamiento de tareas por `sub`) en las tres fronteras A2A, y
+observabilidad OpenTelemetry en los tres lenguajes (con `otel-collector` y Jaeger v2 locales o exportación directa a
+Observatory). La consola es el único proceso con la clave privada de aprobación real
 (`.local/keys/console-approver.pem`); los agentes y el validador del workflow verifican sus firmas contra el JWKS fijado.
+El modelo de amenazas y la matriz de seguridad están en [`SECURITY.md`](../SECURITY.md).
 Las decisiones están en [ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP,
 Temporal), [ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`), [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
 (`diagnosis` y registro), [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable),
 [ADR-0006](adr/0006-agente-de-operaciones-determinista.md) (`ops`),
 [ADR-0007](adr/0007-revision-humana-en-el-workflow.md) (revisión humana),
 [ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) (hermanos),
-[ADR-0009](adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md) (consola HITL, Keycloak OIDC y auditoría encadenada) y
-[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad).
+[ADR-0009](adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md) (consola HITL, Keycloak OIDC y auditoría encadenada),
+[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad) y
+[ADR-0011](adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md) (OAuth2 `client_credentials` por skill,
+estrategia mTLS y cifrado Temporal).
 
 ```mermaid
 flowchart LR
@@ -21,10 +26,10 @@ flowchart LR
     operator -- "HTTPS / HTTP local<br/>cookie opaca + CSRF + SSE" --> console["console<br/>(FastAPI + Jinja2 + HTMX)<br/>clave privada ES256"]
     console -- "back-channel /token · /certs" --> keycloak
     console -- "sesiones + auditoría<br/>encadenada" --> console_db[("Postgres<br/>mesh_console · keycloak")]
-    console -- "A2A 1.0 JSON-RPC<br/>ListTasks · GetTask ·<br/>diagnose_incident · review-submission.v1" --> agent["diagnosis-agent<br/>(Python, a2a-sdk)"]
+    console -- "A2A 1.0 JSON-RPC + OAuth2 RS256<br/>(a2a:diagnose_incident · a2a:review_incident)" --> agent["diagnosis-agent<br/>(Python, a2a-sdk)"]
     public_user["Viajero (sin login)"] -- "GET /avisos" --> console
     console -- "GET /public/notices" --> comms["comms-agent<br/>(Java, Spring AI)"]
-    agent -- "start / attach<br/>incident-&lt;hash&gt;" --> temporal["Temporal Server 1.32<br/>(cola diagnosis)"]
+    agent -- "start / attach<br/>incident-&lt;hash&gt; · AES-256-GCM" --> temporal["Temporal Server 1.32<br/>(cola diagnosis)"]
     agent -- "GetTask / ListTasks" --> db[("Postgres<br/>mesh_diagnosis · temporal<br/>· temporal_visibility")]
     temporal --- db
 
@@ -38,22 +43,22 @@ flowchart LR
         effects --> report["report_reviewed<br/>incident-report.v2"]
     end
 
-    temporal <--> worker
+    temporal <-- "AES-256-GCM PayloadCodec" --> worker
     worker -- "publish_task_state<br/>(mesh.seq monótono)" --> db
     gather -- "MCP 2026-07-28<br/>sin estado, solo lectura" --> tools["mesh-tools<br/>(MCP, Python)"]
     tools --> world[("data/world<br/>avisos reales Renfe<br/>+ replay sintético")]
     delegate -- "registro: tarjeta firmada<br/>con kid fijado" --> registry{{"registry.yaml<br/>+ trust.json"}}
-    delegate -- "A2A 1.0 JSON-RPC<br/>draft_notice (+ GetTask al reintentar)" --> comms
-    delegate -- "propose_ticket" --> ops["ops-agent<br/>(Go, a2a-go, sin LLM)"]
-    effects -- "publish_notice<br/>con aprobación JWS" --> comms
-    effects -- "open_ticket<br/>con aprobación JWS" --> ops
+    delegate -- "A2A 1.0 + OAuth2 RS256<br/>a2a:draft_notice" --> comms
+    delegate -- "A2A 1.0 + OAuth2 RS256<br/>a2a:propose_ticket" --> ops["ops-agent<br/>(Go, a2a-go, sin LLM)"]
+    effects -- "OAuth2 a2a:publish_notice<br/>+ aprobación JWS ES256" --> comms
+    effects -- "OAuth2 a2a:open_ticket<br/>+ aprobación JWS ES256" --> ops
     comms --> board[("tablón de avisos<br/>Postgres mesh_comms<br/>GET /public/notices")]
     ops --> store[("TicketPort interno<br/>Postgres mesh_ops")]
     ops -. "perfil siblings<br/>TicketPort legacy-to-ai" .-> legacy["legacy-to-ai (P2)"]
     tools -. "perfil siblings<br/>mundo vivo" .-> p1["rodalies-pulse (P1)"]
-    tools -. "perfil siblings<br/>MCP list_metrics/query_metric" .-> p4["pregunta-dades (P4)"]
+    tools -. "perfil siblings<br/>MCP + OAuth2 metrics:read" .-> p4["pregunta-dades (P4)"]
     intake["mesh-intake<br/>(perfil siblings)"] -. "sondea /api/v1/incidents" .-> p1
-    intake -. "A2A diagnose_incident" .-> agent
+    intake -. "A2A + OAuth2 a2a:diagnose_incident" .-> agent
     worker -- "OpenAI-compatible<br/>(o LLM doble)" --> llm["LLM"]
     comms --> llm
 ```
@@ -152,3 +157,10 @@ blanca estricta antes de exportar spans o métricas (nunca prompts, respuestas, 
 `OTEL_EXPORTER_OTLP_ENDPOINT` vacío los exportadores quedan apagados; `compose.observability.yaml` añade `otel-collector`
 (`transform/redact` + `tail_sampling`) y Jaeger v2 en `127.0.0.1:18091` para `make trace-check`, y
 `compose.observatory.yaml` permite apuntar a Observatory (P3).
+
+Seguridad entre servicios ([ADR-0011](adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md),
+[`SECURITY.md`](../SECURITY.md)): cada agente A2A (`diagnosis-agent`, `comms-agent`, `ops-agent`) declara
+`securitySchemes.oauth2` (`clientCredentials`) en su tarjeta firmada y verifica tokens RS256 emitidos por Keycloak con
+audiencia exacta y scope de la skill, aislando tareas por `sub` del llamante (`console-service` con `a2a:review_incident`
+tiene vista transversal en `diagnosis-agent`). `diagnosis-agent` y `diagnosis-worker` cifran los payloads de Temporal con
+AES-256-GCM (`MESH_TEMPORAL_CODEC_KEY`), y `make security-check` valida en vivo la matriz negativa completa.

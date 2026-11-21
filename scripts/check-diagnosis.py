@@ -63,6 +63,63 @@ VERSION = {"A2A-Version": "1.0"}
 VERSION_NOT_SUPPORTED = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]  # -32009
 
 
+class _TokenCache:
+    """Fetches and caches Keycloak OAuth2 client_credentials tokens per (client_id, scope)."""
+
+    def __init__(self, keycloak_url: str, env_file: Path) -> None:
+        self._token_url = f"{keycloak_url.rstrip('/')}/realms/mesh/protocol/openid-connect/token"
+        values: dict[str, str] = {}
+        if env_file.is_file():
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip()
+        self._secrets: dict[str, str] = {
+            "console-service": (
+                os.environ.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+                or values.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+                or ""
+            ).strip(),
+            "diagnosis-worker": (
+                os.environ.get("KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET")
+                or values.get("KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET")
+                or ""
+            ).strip(),
+        }
+        missing = [cid for cid, secret in self._secrets.items() if not secret]
+        if missing:
+            raise SystemExit(
+                f"missing Keycloak client secrets for {missing} in {env_file}: run make bootstrap"
+            )
+        self._cache: dict[tuple[str, str], tuple[str, float]] = {}
+
+    def token(self, client_id: str, scope: str) -> str:
+        key = (client_id, scope)
+        cached = self._cache.get(key)
+        now = time.monotonic()
+        if cached is not None and cached[1] - 30.0 > now:
+            return cached[0]
+        resp = httpx.post(
+            self._token_url,
+            data={
+                "grant_type": "client_credentials",
+                "client_id": client_id,
+                "client_secret": self._secrets[client_id],
+                "scope": scope,
+            },
+            timeout=15.0,
+        ).raise_for_status()
+        body = resp.json()
+        access = str(body["access_token"])
+        expires_in = float(body.get("expires_in", 300))
+        self._cache[key] = (access, now + expires_in)
+        return access
+
+    def header(self, client_id: str, scope: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token(client_id, scope)}"}
+
+
 def _send(incident: dict[str, Any]) -> dict[str, Any]:
     request = {"incident": incident, "requested_by": "make-check"}
     validate("diagnose-incident-input.v1", request)
@@ -81,7 +138,7 @@ def _send(incident: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _verify_card(http: httpx.Client, key_path: Path) -> None:
+def _verify_card(http: httpx.Client, key_path: Path, tokens: _TokenCache) -> None:
     card = parse_agent_card(http.get("/.well-known/agent-card.json").raise_for_status().json())
     jwks = http.get("/.well-known/jwks.json").raise_for_status().json()
     pinned = public_jwk(load_private_key(key_path))["kid"]
@@ -89,7 +146,13 @@ def _verify_card(http: httpx.Client, key_path: Path) -> None:
     if not keys or public_jwk(keys[pinned].key)["kid"] != pinned:
         raise SystemExit(f"the served JWKS does not hold the local key {pinned}")
     card_verifier(keys)(card)
-    refused = http.post("/", json=_send(_scenarios()[0]["incident"]), headers={"A2A-Version": ""})
+    if "oauth2" not in card.security_schemes:
+        raise SystemExit("diagnosis-agent card does not declare oauth2 securitySchemes")
+    refused = http.post(
+        "/",
+        json=_send(_scenarios()[0]["incident"]),
+        headers={"A2A-Version": "", **tokens.header("console-service", "a2a:diagnose_incident")},
+    )
     error = refused.json().get("error") or {}
     if error.get("code") != VERSION_NOT_SUPPORTED:
         raise SystemExit(
@@ -112,36 +175,62 @@ def _scenarios() -> list[dict[str, Any]]:
     return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
 
 
-def _rpc(http: httpx.Client, method: str, params: dict[str, Any]) -> dict[str, Any]:
+def _rpc(
+    http: httpx.Client,
+    method: str,
+    params: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": method, "params": params}
-    return dict(http.post("/", json=body).raise_for_status().json())
+    return dict(http.post("/", json=body, headers=headers).raise_for_status().json())
 
 
-def until_terminal(http: httpx.Client, task_id: str, timeout: float = 120) -> dict[str, Any]:
+def until_terminal(
+    http: httpx.Client,
+    task_id: str,
+    timeout: float = 120,
+    *,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """``GetTask`` until the task leaves ``working``: waiting for its review or finished."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        task: dict[str, Any] = _rpc(http, "GetTask", {"id": task_id})["result"]
+        task: dict[str, Any] = _rpc(http, "GetTask", {"id": task_id}, headers=headers)["result"]
         if task["status"]["state"] not in {"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}:
             return task
         time.sleep(0.5)
     raise SystemExit(f"task {task_id} did not finish within {timeout:.0f} s")
 
 
-def until_done(http: httpx.Client, task_id: str, timeout: float = 120) -> dict[str, Any]:
+def until_done(
+    http: httpx.Client,
+    task_id: str,
+    timeout: float = 120,
+    *,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """``GetTask`` until the task is finished (no longer working nor waiting for its review)."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        task = until_terminal(http, task_id, deadline - time.monotonic())
+        task = until_terminal(http, task_id, deadline - time.monotonic(), headers=headers)
         if task["status"]["state"] != "TASK_STATE_INPUT_REQUIRED":
             return task
         time.sleep(0.5)
     raise SystemExit(f"task {task_id} did not finish within {timeout:.0f} s")
 
 
-def start(http: httpx.Client, incident: dict[str, Any]) -> dict[str, Any]:
+def start(http: httpx.Client, incident: dict[str, Any], tokens: _TokenCache) -> dict[str, Any]:
     """SendMessage, which must answer at once with the task in ``working``."""
-    response = http.post("/", json=_send(incident)).raise_for_status().json()
+    response = (
+        http.post(
+            "/",
+            json=_send(incident),
+            headers=tokens.header("console-service", "a2a:diagnose_incident"),
+        )
+        .raise_for_status()
+        .json()
+    )
     task: dict[str, Any] | None = response.get("result", {}).get("task")
     if task is None or task["status"]["state"] != "TASK_STATE_WORKING":
         raise SystemExit(f"{incident['incident_id']}: not working: {json.dumps(response)[:400]}")
@@ -204,7 +293,9 @@ def board(comms: httpx.Client) -> dict[str, dict[str, Any]]:
     return {notice["notice_id"]: notice for notice in notices["notices"]}
 
 
-def _skill(http: httpx.Client, skill: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _skill(
+    http: httpx.Client, skill: str, payload: dict[str, Any], tokens: _TokenCache
+) -> dict[str, Any]:
     """One A2A call to comms or ops, as the workflow makes it; the finished task."""
     message = {
         "messageId": str(uuid.uuid4()),
@@ -212,15 +303,22 @@ def _skill(http: httpx.Client, skill: str, payload: dict[str, Any]) -> dict[str,
         "parts": [{"data": payload, "mediaType": "application/json"}],
         "metadata": {"mesh.skill": skill},
     }
-    task: dict[str, Any] = _rpc(http, "SendMessage", {"message": message})["result"]["task"]
-    return until_terminal(http, task["id"])
+    headers = tokens.header("diagnosis-worker", f"a2a:{skill}")
+    task: dict[str, Any] = _rpc(http, "SendMessage", {"message": message}, headers=headers)[
+        "result"
+    ]["task"]
+    return until_terminal(http, task["id"], headers=headers)
 
 
-def _await_round(http: httpx.Client, task_id: str, left: int) -> dict[str, Any]:
+def _await_round(
+    http: httpx.Client, task_id: str, left: int, tokens: _TokenCache
+) -> dict[str, Any]:
     """Until the run applied a round: waiting for ``left`` actions again, or finished."""
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        task = until_terminal(http, task_id)
+        task = until_terminal(
+            http, task_id, headers=tokens.header("console-service", "a2a:review_incident")
+        )
         if task["status"]["state"] != "TASK_STATE_INPUT_REQUIRED":
             return task
         if len(approve_test.review_of(task)["actions"]) == left:
@@ -235,8 +333,13 @@ def _check(
     ops: httpx.Client,
     approver: Any,
     scenario: dict[str, Any],
+    tokens: _TokenCache,
 ) -> str:
-    task = until_terminal(http, start(http, scenario["incident"])["id"])
+    task = until_terminal(
+        http,
+        start(http, scenario["incident"], tokens)["id"],
+        headers=tokens.header("console-service", "a2a:review_incident"),
+    )
     if task["status"]["state"] == "TASK_STATE_COMPLETED":  # a second run: deduplicated
         report = _artifacts(task)["incident-report.v2"][0]
         return f"{scenario['id']}: deduplicated, the finished run answers ({report['outcome']})"
@@ -250,15 +353,22 @@ def _check(
     signed: dict[str, tuple[str, Any]] = {}
     left = len(review["actions"])
     for round_ in plan:
-        submission, tokens = approve_test.decide(approver, review, round_)
-        answer = approve_test.submit(http, task, submission)
+        submission, tokens_signed = approve_test.decide(approver, review, round_)
+        answer = approve_test.submit(
+            http,
+            task,
+            submission,
+            bearer_token=tokens.token("console-service", "a2a:review_incident"),
+        )
         if "error" in answer:
             raise SystemExit(f"{scenario['id']}: review refused: {answer['error']['message']}")
         decided |= round_
-        signed |= tokens
+        signed |= tokens_signed
         left -= len(round_)
-        task = _await_round(http, task["id"], left)
-    done = until_done(http, task["id"])
+        task = _await_round(http, task["id"], left, tokens)
+    done = until_done(
+        http, task["id"], headers=tokens.header("console-service", "a2a:review_incident")
+    )
     if done["status"]["state"] != "TASK_STATE_COMPLETED":
         raise SystemExit(f"{scenario['id']}: task did not complete: {json.dumps(done)[:400]}")
     by_contract = _artifacts(done)
@@ -296,7 +406,7 @@ def _check(
         raise SystemExit(
             f"{scenario['id']}: {len(by_contract.get('ticket-ref.v1', []))} tickets, want {tickets}"
         )
-    again = _present_again(comms, ops, actions, signed, by_contract)
+    again = _present_again(comms, ops, actions, signed, by_contract, tokens)
     return (
         f"{scenario['id']}: {by_contract['diagnosis.v1'][0]['probable_cause']} "
         f"({report['diagnosis_source']}), review {[d for d, _ in decided.values()]} -> "
@@ -312,6 +422,7 @@ def _present_again(
     actions: dict[str, Any],
     signed: dict[str, tuple[str, Any]],
     by_contract: dict[str, list[dict[str, Any]]],
+    tokens: _TokenCache,
 ) -> int:
     """Each approval sent again by hand with its payload: the agent returns the first result."""
     published = {p["notice_id"]: p for p in by_contract.get("published-notice.v1", [])}
@@ -319,11 +430,11 @@ def _present_again(
     for action_id, (token, payload) in signed.items():
         if actions[action_id]["skill"] == "publish_notice":
             request = {"action_id": action_id, "notice": payload, "approval": token}
-            result = _skill(comms, "publish_notice", request)
+            result = _skill(comms, "publish_notice", request, tokens)
             first = published[payload["notice_id"]]
         else:
             request = {"action_id": action_id, "proposal": payload, "approval": token}
-            result = _skill(ops, "open_ticket", request)
+            result = _skill(ops, "open_ticket", request, tokens)
             first = opened[payload["dedupe_key"]]
         if result["status"]["state"] != "TASK_STATE_COMPLETED":
             raise SystemExit(f"{action_id}: presented again, ended {result['status']['state']}")
@@ -333,11 +444,20 @@ def _present_again(
 
 
 def _until_status(
-    http: httpx.Client, task_id: str, text: str, timeout: float = 120
+    http: httpx.Client,
+    task_id: str,
+    text: str,
+    tokens: _TokenCache,
+    timeout: float = 120,
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        task: dict[str, Any] = _rpc(http, "GetTask", {"id": task_id})["result"]
+        task: dict[str, Any] = _rpc(
+            http,
+            "GetTask",
+            {"id": task_id},
+            headers=tokens.header("console-service", "a2a:review_incident"),
+        )["result"]
         status = task["status"]
         if any(part.get("text") == text for part in status.get("message", {}).get("parts", [])):
             return task
@@ -377,7 +497,12 @@ def _worker(compose: list[str], fault: str = "") -> None:
 
 
 def _resume(
-    http: httpx.Client, comms: httpx.Client, approver: Any, compose: list[str], temporal: str
+    http: httpx.Client,
+    comms: httpx.Client,
+    approver: Any,
+    compose: list[str],
+    temporal: str,
+    tokens: _TokenCache,
 ) -> None:
     """`make resume-check`: the worker is killed three times; the incident still completes once.
 
@@ -390,21 +515,29 @@ def _resume(
     approved notice published once and the interrupted side effect resumed by its task id.
     """
     incident = _fresh("renfe-r1-infrastructure", "resume")
-    task = start(http, incident)
-    _until_status(http, task["id"], "diagnose finished")
+    task = start(http, incident, tokens)
+    _until_status(http, task["id"], "diagnose finished", tokens)
     _worker(compose)
-    waiting = _until_status(http, task["id"], "awaiting human review")
+    waiting = _until_status(http, task["id"], "awaiting human review", tokens)
     _worker(compose, "side_effect.after_send")
     review = approve_test.review_of(waiting)
     submission, _ = approve_test.decide(
         approver, review, {a["action_id"]: ("approve", None) for a in review["actions"]}
     )
-    if "error" in (answer := approve_test.submit(http, waiting, submission)):
+    answer = approve_test.submit(
+        http,
+        waiting,
+        submission,
+        bearer_token=tokens.token("console-service", "a2a:review_incident"),
+    )
+    if "error" in answer:
         raise SystemExit(f"resume: review refused: {answer['error']['message']}")
-    _until_status(http, task["id"], "applying review decisions")
+    _until_status(http, task["id"], "applying review decisions", tokens)
     time.sleep(3)  # the first side effect is sent and its remote task id heartbeated
     _worker(compose)
-    done = until_done(http, task["id"])
+    done = until_done(
+        http, task["id"], headers=tokens.header("console-service", "a2a:review_incident")
+    )
     if done["status"]["state"] != "TASK_STATE_COMPLETED":
         raise SystemExit(f"resumed incident did not complete: {json.dumps(done)[:400]}")
     by_contract = _artifacts(done)
@@ -440,15 +573,19 @@ def _resume(
     )
 
 
-def _expiry(http: httpx.Client, comms: httpx.Client) -> None:
+def _expiry(http: httpx.Client, comms: httpx.Client, tokens: _TokenCache) -> None:
     """`make hitl-expiry-check`: nobody decides; reminded, escalated, expired, nothing done."""
     incident = _fresh("renfe-r1-infrastructure", "expiry")
-    task = start(http, incident)
-    review = approve_test.review_of(_until_status(http, task["id"], "awaiting human review"))
+    task = start(http, incident, tokens)
+    review = approve_test.review_of(
+        _until_status(http, task["id"], "awaiting human review", tokens)
+    )
     for text, stage in (("review reminder", "reminded"), ("review escalated", "escalated")):
-        if approve_test.review_of(_until_status(http, task["id"], text))["stage"] != stage:
+        if approve_test.review_of(_until_status(http, task["id"], text, tokens))["stage"] != stage:
             raise SystemExit(f"expiry: {text} without stage {stage}")
-    done = until_done(http, task["id"])
+    done = until_done(
+        http, task["id"], headers=tokens.header("console-service", "a2a:review_incident")
+    )
     report = _artifacts(done)["incident-report.v2"][0]
     entries = report["review"]["decisions"]
     if report["outcome"] != "expired" or {(e["decision"], e["status"]) for e in entries} != {
@@ -467,30 +604,41 @@ def _expiry(http: httpx.Client, comms: httpx.Client) -> None:
 
 
 def main() -> int:
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
     parser = argparse.ArgumentParser(description="make check / resume-check / hitl-expiry-check")
     parser.add_argument("--url", default="http://127.0.0.1:18092")
     parser.add_argument("--comms-url", default="http://127.0.0.1:18301")
     parser.add_argument("--ops-url", default="http://127.0.0.1:18302")
+    parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
     parser.add_argument("--key", type=Path, default=ROOT / ".local/keys/diagnosis-agent.pem")
     parser.add_argument("--resume", action="store_true", help="kill the worker mid-incident")
     parser.add_argument("--expiry", action="store_true", help="let a review expire")
     parser.add_argument("--temporal", default="127.0.0.1:18090")
     args = parser.parse_args()
     approver = approve_test.Approver()
+    tokens = _TokenCache(args.keycloak_url, args.env_file)
     with (
         httpx.Client(base_url=args.url, headers=VERSION, timeout=120) as http,
         httpx.Client(base_url=args.comms_url, headers=VERSION, timeout=60) as comms,
         httpx.Client(base_url=args.ops_url, headers=VERSION, timeout=60) as ops,
     ):
         if args.resume:
-            _resume(http, comms, approver, shlex.split(os.environ["MESH_COMPOSE"]), args.temporal)
+            _resume(
+                http,
+                comms,
+                approver,
+                shlex.split(os.environ["MESH_COMPOSE"]),
+                args.temporal,
+                tokens,
+            )
             return 0
         if args.expiry:
-            _expiry(http, comms)
+            _expiry(http, comms, tokens)
             return 0
-        _verify_card(http, args.key)
+        _verify_card(http, args.key, tokens)
         for scenario in _scenarios():
-            print(_check(http, comms, ops, approver, scenario))
+            print(_check(http, comms, ops, approver, scenario, tokens))
     print(f"diagnosis-agent: {len(_scenarios())} scenarios reviewed and completed")
     return 0
 

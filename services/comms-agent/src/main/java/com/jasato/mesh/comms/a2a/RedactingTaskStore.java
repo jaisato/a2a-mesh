@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.spec.DataPart;
 import org.a2aproject.sdk.spec.Message;
@@ -16,15 +17,22 @@ import org.a2aproject.sdk.spec.Task;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The SDK's in-memory task store, except that a history message carrying an approval token (a data
- * part with an {@code approval} member, as publish_notice takes it) is kept as its digest: the
- * input's SHA-256 and size and the token's SHA-256, as the Go ops-agent keeps it. Tasks are
- * readable by any caller until OAuth2 arrives (PR 9), so the store never holds a token, and what
- * GetTask returns and SendMessage answers comes from here.
+ * The SDK's in-memory task store with per-caller ownership filtering and approval-token redaction:
+ * a history message carrying an approval token (a data part with an {@code approval} member, as
+ * publish_notice takes it) is kept as its digest (the input's SHA-256 and size and the token's
+ * SHA-256), so the store never holds a raw approval token.
  */
 public class RedactingTaskStore extends InMemoryTaskStore {
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  public RedactingTaskStore() {
+    super();
+  }
+
+  public RedactingTaskStore(TaskAuthorizationProvider authorizationProvider) {
+    super(authorizationProvider);
+  }
 
   @Override
   public void save(Task task, boolean isReplicated) {

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import com.jasato.mesh.comms.AgentProperties;
+import com.jasato.mesh.comms.security.BearerAuthProperties;
 import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.net.URI;
 import java.time.Duration;
@@ -86,6 +87,16 @@ class NoticeConfigTest {
 
   @Test
   void refusesTheFakeAndTheTckScenariosOutsideLocalOrTest() {
+    BearerAuthProperties authDisabled = new BearerAuthProperties(true, "", "", "", "", null, null);
+    BearerAuthProperties authEnabled =
+        new BearerAuthProperties(
+            false,
+            "https://auth.example/realms/mesh",
+            "https://auth.example/certs",
+            "",
+            "",
+            null,
+            null);
     for (String env : new String[] {"production", "staging", ""}) {
       assertThatIllegalStateException()
           .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
@@ -101,6 +112,7 @@ class NoticeConfigTest {
                   null,
                   null,
                   CommsTelemetry.noop(),
+                  authDisabled,
                   true,
                   WAIT,
                   env))
@@ -116,6 +128,7 @@ class NoticeConfigTest {
                 null,
                 null,
                 CommsTelemetry.noop(),
+                authEnabled,
                 false,
                 WAIT,
                 "production"))
@@ -130,6 +143,7 @@ class NoticeConfigTest {
                 null,
                 null,
                 CommsTelemetry.noop(),
+                authDisabled,
                 true,
                 WAIT,
                 "local"))

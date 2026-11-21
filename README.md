@@ -5,23 +5,27 @@ diagnóstico en Python/LangGraph orquestado con Temporal, uno de comunicación a
 operaciones en Go y una consola HITL con login OIDC (Keycloak), aprobación humana firmada de todo efecto lateral,
 auditoría encadenada en Postgres y tablón público de avisos.
 
-**Estado: fase 2 completada (PR 7b).** En Compose funcionan `keycloak` (OIDC en modo producción), `console` (FastAPI +
-Jinja2 + HTMX, firma ES256 de aprobaciones, auditoría encadenada y tablón público `/avisos`), `diagnosis-agent` y
-`diagnosis-worker` (Temporal + Postgres), `mesh-tools` (MCP solo lectura), `comms-agent` (Java, borradores y publicación
-de avisos) y `ops-agent` (Go, propuesta y apertura de tickets con aprobación verificada). Lo pendiente (OAuth2 entre
-agentes, observabilidad, evals de trayectoria, caos y despliegue) está en el plan.
+**Estado: fases 0–3, observabilidad y evaluaciones de trayectoria implementadas (PR 1–13).** En Compose funcionan
+`keycloak` (OIDC + OAuth2 `client_credentials` en modo producción), `console` (FastAPI + Jinja2 + HTMX, firma ES256 de
+aprobaciones, auditoría encadenada y tablón público `/avisos`), `diagnosis-agent` y `diagnosis-worker` (Temporal +
+Postgres con payloads cifrados en AES-256-GCM), `mesh-tools` (MCP solo lectura), `comms-agent` (Java, borradores y
+publicación de avisos), `ops-agent` (Go, propuesta y apertura de tickets), autenticación OAuth2 RS256 por skill en los
+tres agentes, observabilidad OpenTelemetry en los tres lenguajes y 40 escenarios de evaluación de trayectoria (`make
+eval` en CI). Lo pendiente (caos/conformidad ampliada y despliegue en producción) está en el plan.
 
 - Plan aprobado: [`docs/plan.md`](docs/plan.md) · progreso con evidencia: [`docs/progress.md`](docs/progress.md)
 - Diseño: [`docs/design/2026-11-20-a2a-mesh-design.md`](docs/design/2026-11-20-a2a-mesh-design.md)
-- Arquitectura actual: [`docs/architecture.md`](docs/architecture.md) · observabilidad: [`docs/observability.md`](docs/observability.md) · evals: [`docs/evals.md`](docs/evals.md)
+- Arquitectura actual: [`docs/architecture.md`](docs/architecture.md) · seguridad: [`SECURITY.md`](SECURITY.md) · observabilidad: [`docs/observability.md`](docs/observability.md) · evals: [`docs/evals.md`](docs/evals.md)
 - Decisiones: [ADR-0001 — A2A, MCP y Temporal](docs/adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md),
   [ADR-0003 — servidor A2A de `comms`](docs/adr/0003-servidor-a2a-java.md),
   [ADR-0004 — agente de diagnóstico y registro](docs/adr/0004-agente-de-diagnostico-y-registro.md),
   [ADR-0005 — ejecución durable en Temporal](docs/adr/0005-ejecucion-durable-en-temporal.md),
   [ADR-0006 — agente de operaciones](docs/adr/0006-agente-de-operaciones-determinista.md),
   [ADR-0007 — revisión humana en el workflow](docs/adr/0007-revision-humana-en-el-workflow.md),
-  [ADR-0008 — adaptadores a los hermanos](docs/adr/0008-adaptadores-a-hermanos-tras-puertos.md) y
-  [ADR-0009 — consola HITL, Keycloak OIDC y auditoría encadenada](docs/adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md)
+  [ADR-0008 — adaptadores a los hermanos](docs/adr/0008-adaptadores-a-hermanos-tras-puertos.md),
+  [ADR-0009 — consola HITL, Keycloak OIDC y auditoría encadenada](docs/adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md),
+  [ADR-0010 — observabilidad OTel y privacidad](docs/adr/0010-observabilidad-otel-y-privacidad.md) y
+  [ADR-0011 — OAuth2 `client_credentials`, mTLS y cifrado Temporal](docs/adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md)
 
 ## Arranque local y demo de la consola
 
@@ -31,6 +35,7 @@ Requisitos: [uv](https://docs.astral.sh/uv/) 0.13, Docker, git y python3. No hac
 ```bash
 make bootstrap keys up keycloak-users  # secretos locales, claves, stack en Compose y usuarios de Keycloak
 make check                             # smoke de comms, ops y los 5 escenarios con aprobador de test
+make security-check                    # matriz negativa OAuth2 (401/403), aislamiento y cifrado Temporal
 make check-console                     # E2E real por navegador-less OIDC + consola + /avisos + auditoría
 make audit-chain-verify                # recalcula y verifica la cadena SHA-256 de audit_events en Postgres
 make resume-check                      # mata el worker de Temporal a mitad de una incidencia y comprueba la reanudación
@@ -76,9 +81,11 @@ grep -E '^MESH_(APPROVER|VIEWER)_PASSWORD=' .env.local
 
 ### Notas operativas
 
-- `make bootstrap` crea `.env.local` (0600) con contraseñas separadas por cada rol de Postgres y el secreto del cliente
-  OIDC; `make keys` genera una clave ES256 por agente, la clave de aprobación de la consola (`.local/keys/console-approver.pem`),
-  su JWKS de producción (`.local/keys/console-approver.jwks.json`) y el JWKS combinado local (`.local/keys/approver-local.jwks.json`).
+- `make bootstrap` crea `.env.local` (0600) con contraseñas separadas por cada rol de Postgres, los secretos de los 5
+  clientes de Keycloak (`console` y los 4 clientes de servicio OAuth2) y la clave AES-256-GCM de Temporal
+  (`MESH_TEMPORAL_CODEC_KEY`); `make keys` genera una clave ES256 por agente, la clave de aprobación de la consola
+  (`.local/keys/console-approver.pem`), su JWKS de producción (`.local/keys/console-approver.jwks.json`) y el JWKS
+  combinado local (`.local/keys/approver-local.jwks.json`).
 - `make up` arranca por defecto con LLM dobles deterministas, sin red ni coste; para un LLM real, copia los `MESH_LLM_*`
   de [`.env.example`](.env.example) en `.env.local`.
 - `make up-siblings siblings-check` conecta la malla con rodalies-pulse (P1), legacy-to-ai (P2) y pregunta-dades (P4)

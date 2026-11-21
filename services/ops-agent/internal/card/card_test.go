@@ -104,6 +104,9 @@ func TestSignedCardVerifiesWithThePinnedKeyAndHeader(t *testing.T) {
 	if served.Name != Name || served.Skills[0].ID != SkillPropose || served.Skills[1].ID != SkillOpen {
 		t.Fatalf("card = %+v", served)
 	}
+	if len(served.SecuritySchemes) != 1 || len(served.SecurityRequirements) != 2 {
+		t.Fatalf("security declarations missing: schemes=%v reqs=%v", served.SecuritySchemes, served.SecurityRequirements)
+	}
 }
 
 func TestTamperingWithAnyFieldBreaksTheSignature(t *testing.T) {

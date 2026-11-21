@@ -338,3 +338,122 @@ async def test_submit_against_a_real_sdk_server(payload: dict[str, Any]) -> None
     assert fake.requests == [payload]
     with pytest.raises(ContractError):
         await _submit(client, await comms_endpoint(fake, transport), {"action_id": "x"})
+
+
+@pytest.mark.anyio
+async def test_client_attaches_per_skill_bearer_without_mutating_shared_headers(
+    payload: dict[str, Any],
+) -> None:
+    from urllib.parse import parse_qs
+
+    from a2a_mesh.security import ClientCredentialsTokenSource
+
+    token_scopes: list[str] = []
+
+    def token_handler(request: httpx.Request) -> httpx.Response:
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        scope = form["scope"]
+        token_scopes.append(scope)
+        return httpx.Response(
+            200, json={"access_token": f"jwt-for-{scope.replace(':', '_')}", "expires_in": 300}
+        )
+
+    seen_auth: dict[str, str] = {}
+
+    def rpc_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        skill = body["params"]["message"]["metadata"]["mesh.skill"]
+        seen_auth[skill] = request.headers.get("authorization", "")
+        artifact = {"artifactId": "a-1", "parts": [{"data": DRAFT}]}
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {"task": _task("TASK_STATE_COMPLETED", artifacts=[artifact])},
+            },
+        )
+
+    source = ClientCredentialsTokenSource(
+        "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "diagnosis-worker",
+        "worker-secret",
+        transport=httpx.MockTransport(token_handler),
+    )
+    client = A2AClient(transport=httpx.MockTransport(rpc_handler), token_source=source)
+    try:
+        await asyncio.gather(
+            client.call(
+                _endpoint(),
+                "draft_notice",
+                payload,
+                input_contract="draft-notice-input.v1",
+                output_contract="notice-draft.v1",
+                message_id="m-1",
+            ),
+            client.call(
+                _endpoint(),
+                "publish_notice",
+                payload,
+                input_contract="draft-notice-input.v1",
+                output_contract="notice-draft.v1",
+                message_id="m-2",
+            ),
+        )
+        assert seen_auth == {
+            "draft_notice": "Bearer jwt-for-a2a_draft_notice",
+            "publish_notice": "Bearer jwt-for-a2a_publish_notice",
+        }
+        assert "authorization" not in {k.lower() for k in client._http.headers}
+        assert sorted(token_scopes) == ["a2a:draft_notice", "a2a:publish_notice"]
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [401, 403])
+async def test_http_auth_failures_map_to_agent_rejected_not_unavailable(
+    payload: dict[str, Any], status: int
+) -> None:
+    from a2a_mesh.security import ClientCredentialsTokenSource
+
+    secret_token = "super-secret-jwt-token-value"
+    source = ClientCredentialsTokenSource(
+        "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "diagnosis-worker",
+        "worker-secret",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"access_token": secret_token, "expires_in": 300})
+        ),
+    )
+    client = A2AClient(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(status, json={"title": "Denied", "code": "invalid_audience"})
+        ),
+        token_source=source,
+    )
+    try:
+        with pytest.raises(AgentRejected, match=str(status)) as exc:
+            await _call(client, _endpoint(), payload)
+        assert exc.value.reason == f"http_{status}"
+        assert secret_token not in str(exc.value)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.anyio
+async def test_oauth_token_failure_maps_to_agent_unavailable(payload: dict[str, Any]) -> None:
+    from a2a_mesh.security import ClientCredentialsTokenSource
+
+    source = ClientCredentialsTokenSource(
+        "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "diagnosis-worker",
+        "worker-secret",
+        transport=httpx.MockTransport(lambda _: httpx.Response(503, text="keycloak down")),
+    )
+    client = A2AClient(transport=_scripted([], []), token_source=source)
+    try:
+        with pytest.raises(AgentUnavailable, match="token unavailable: token_request_failed"):
+            await _call(client, _endpoint(), payload)
+    finally:
+        await client.aclose()

@@ -10,7 +10,8 @@ summarised. A sibling that fails is a fixed-text tool error, never its own text.
 """
 
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
@@ -27,13 +28,18 @@ from starlette.routing import Route
 
 from a2a_mesh import __version__
 from a2a_mesh.adapters.pregunta_dades import (
+    P4_CLIENT_ID_ENV,
+    P4_CLIENT_SECRET_ENV,
+    P4_SCOPE_ENV,
     P4_TENANT_ENV,
     P4_TOKEN_FILE_ENV,
     P4_TOKEN_SOURCE_ENV,
+    P4_TOKEN_URL_ENV,
     P4_URL_ENV,
     P4Unavailable,
     PreguntaDades,
     StaticTokenFile,
+    TokenSource,
 )
 from a2a_mesh.adapters.rodalies import (
     RODALIES_URL_ENV,
@@ -42,7 +48,7 @@ from a2a_mesh.adapters.rodalies import (
     RodaliesUnavailable,
     max_age_from_env,
 )
-from a2a_mesh.security import require_test_env
+from a2a_mesh.security import ClientCredentialsTokenSource, require_test_env
 from a2a_mesh.telemetry import configure
 from a2a_mesh.telemetry.mcp import ToolSpans
 from a2a_mesh.tools.world import RecordedWorld, WorldProvider
@@ -189,6 +195,18 @@ def build_app(
             allowed_origins=[],
         ),
     )
+    if p4 is not None:
+        inner_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(starlette_app: Starlette) -> AsyncIterator[Any]:
+            try:
+                async with inner_lifespan(starlette_app) as state:
+                    yield state
+            finally:
+                await p4.aclose()
+
+        app.router.lifespan_context = lifespan
     app.router.routes.append(Route("/healthz", _healthz, methods=["GET"]))
     return app
 
@@ -216,15 +234,27 @@ def world_from_env(values: Mapping[str, str]) -> WorldProvider:
 
 
 def p4_from_env(values: Mapping[str, str]) -> PreguntaDades | None:
-    """pregunta-dades when ``MESH_P4_URL`` is set; its token source is ``static`` (a file) until
-    PR 9 adds Keycloak client credentials."""
+    """pregunta-dades when ``MESH_P4_URL`` is set; supports ``static`` file or ``keycloak``."""
     url = values.get(P4_URL_ENV)
     if not url:
         return None
     why = f"with {P4_URL_ENV}"
-    if (values.get(P4_TOKEN_SOURCE_ENV) or "static") != "static":
-        raise ValueError(f"{P4_TOKEN_SOURCE_ENV} must be static (PR 9 adds keycloak)")
-    tokens = StaticTokenFile(Path(_required(values, P4_TOKEN_FILE_ENV, why)))
+    source = values.get(P4_TOKEN_SOURCE_ENV) or "static"
+    tokens: TokenSource
+    match source:
+        case "static":
+            tokens = StaticTokenFile(Path(_required(values, P4_TOKEN_FILE_ENV, why)))
+        case "keycloak":
+            kc_why = f"with {P4_TOKEN_SOURCE_ENV}=keycloak"
+            token_url = _required(values, P4_TOKEN_URL_ENV, kc_why)
+            client_id = (values.get(P4_CLIENT_ID_ENV) or "mesh-tools").strip()
+            client_secret = _required(values, P4_CLIENT_SECRET_ENV, kc_why)
+            scope = (values.get(P4_SCOPE_ENV) or "metrics:read").strip()
+            tokens = ClientCredentialsTokenSource(
+                token_url, client_id, client_secret, default_scope=scope
+            )
+        case _:
+            raise ValueError(f"{P4_TOKEN_SOURCE_ENV} must be static or keycloak")
     return PreguntaDades(url, _required(values, P4_TENANT_ENV, why), tokens)
 
 

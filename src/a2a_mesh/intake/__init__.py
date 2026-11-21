@@ -49,7 +49,7 @@ from a2a_mesh.registry import (
     UntrustedAgentError,
     load_trust,
 )
-from a2a_mesh.security import TEST_ENVIRONMENTS, mesh_env
+from a2a_mesh.security import TEST_ENVIRONMENTS, ClientCredentialsTokenSource, mesh_env
 from a2a_mesh.telemetry import configure
 from a2a_mesh.telemetry.spans import ainject_trace, span
 
@@ -78,6 +78,9 @@ class IntakeSettings:
     max_age: timedelta
     production: bool
     max_per_hour: int = 60
+    oauth_token_url: str | None = None
+    oauth_client_id: str = "mesh-intake"
+    oauth_client_secret: str | None = None
 
 
 def _bounded(values: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -95,13 +98,28 @@ def settings_from_env(values: Mapping[str, str]) -> IntakeSettings:
     url = values.get(RODALIES_URL_ENV)
     if not url:
         raise ValueError(f"{RODALIES_URL_ENV} is required")
+    production = mesh_env(values) not in TEST_ENVIRONMENTS
+    token_url = (values.get("MESH_OIDC_TOKEN_URL") or "").strip() or None
+    client_id = (values.get("MESH_OAUTH_CLIENT_ID") or "mesh-intake").strip()
+    client_secret = (values.get("MESH_OAUTH_CLIENT_SECRET") or "").strip() or None
+    if bool(token_url) != bool(client_secret):
+        raise ValueError(
+            "MESH_OIDC_TOKEN_URL and MESH_OAUTH_CLIENT_SECRET must be configured together"
+        )
+    if production and token_url is None:
+        raise ValueError(
+            "MESH_OIDC_TOKEN_URL and MESH_OAUTH_CLIENT_SECRET are required outside local or test"
+        )
     return IntakeSettings(
         rodalies_url=url,
         diagnosis_url=(values.get("MESH_DIAGNOSIS_URL") or "http://diagnosis-agent:8080"),
         interval_seconds=_bounded(values, "MESH_INTAKE_INTERVAL_SECONDS", 60, 5, 3600),
         max_age=max_age_from_env(values),
-        production=mesh_env(values) not in TEST_ENVIRONMENTS,
+        production=production,
         max_per_hour=_bounded(values, "MESH_INTAKE_MAX_PER_HOUR", 60, 1, 1000),
+        oauth_token_url=token_url,
+        oauth_client_id=client_id,
+        oauth_client_secret=client_secret,
     )
 
 
@@ -225,7 +243,15 @@ async def _serve(settings: IntakeSettings) -> None:  # pragma: no cover - wired 
     async with httpx.AsyncClient(
         timeout=5.0, follow_redirects=False, event_hooks={"request": [ainject_trace]}
     ) as http:
-        client = A2AClient(timeout_seconds=30.0)
+        token_source: ClientCredentialsTokenSource | None = None
+        if settings.oauth_token_url and settings.oauth_client_secret:
+            token_source = ClientCredentialsTokenSource(
+                settings.oauth_token_url,
+                settings.oauth_client_id,
+                settings.oauth_client_secret,
+                default_scope="a2a:diagnose_incident",
+            )
+        client = A2AClient(timeout_seconds=30.0, token_source=token_source)
         try:
             intake = Intake(
                 p1, a2a_sender(diagnosis_registry(settings.diagnosis_url, http), client), settings

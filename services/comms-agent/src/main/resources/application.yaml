@@ -41,6 +41,16 @@ mesh:
     # The approvers' public keys (JWKS of ES256 keys, kid = RFC 7638 thumbprint), pinned at startup:
     # publish_notice verifies every approval token against them and never fetches a key.
     jwks-file: ${MESH_APPROVAL_JWKS_FILE:}
+  auth:
+    # OAuth2 client-credentials resource server (Keycloak RS256 JWKS). Disabling auth is refused
+    # outside MESH_ENV=local|test (only used by TCK conformance and unit tests).
+    disabled: ${MESH_AUTH_DISABLED:false}
+    issuer: ${MESH_AUTH_ISSUER:}
+    jwks-url: ${MESH_AUTH_JWKS_URL:}
+    audience: ${MESH_AUTH_AUDIENCE:comms-agent}
+    token-url: ${MESH_AUTH_TOKEN_URL:}
+    jwks-cache-ttl: ${MESH_AUTH_JWKS_CACHE_TTL:5m}
+    clock-skew: ${MESH_AUTH_CLOCK_SKEW:30s}
   notice-store:
     # Published notices in Postgres (jdbc:postgresql://postgres:5432/mesh_comms, owned by the
     # mesh_comms role); empty means in memory, which only MESH_ENV=local or test accepts.
@@ -60,11 +70,10 @@ mesh:
       ca: "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
       es: "Aviso redactado con IA y revisado por una persona antes de publicarlo."
       en: "Notice drafted with AI and reviewed by a person before publication."
-# Until OAuth2 arrives (PR 9) every caller is anonymous; the SDK denies all task operations unless
-# this is false or a TaskAuthorizationProvider exists.
+# CallerTaskAuthorizationProvider enforces per-caller task ownership (fail-closed when auth is on).
 a2a:
   authorization:
-    required: false
+    required: true
 management:
   # TelemetryConfig builds the OpenTelemetry SDK directly and enables OTLP exporters only when
   # OTEL_EXPORTER_OTLP_ENDPOINT (or a signal-specific endpoint) is set, after the allowlist.
