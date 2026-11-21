@@ -132,9 +132,13 @@ class IncidentActivities:
         self, work: Awaitable[T], details: Callable[[], tuple[Any, ...]]
     ) -> T:
         async def beat() -> None:
-            while not self._stopped:
-                activity.heartbeat(*details())
+            # Sleep first: a delegation that learns its remote task id quickly heartbeats that id
+            # before any empty heartbeat, which the SDK would otherwise send first and throttle on.
+            while True:
                 await asyncio.sleep(HEARTBEAT_SECONDS)
+                if self._stopped:
+                    return
+                activity.heartbeat(*details())
 
         beater = asyncio.create_task(beat())
         try:

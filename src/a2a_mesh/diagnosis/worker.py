@@ -9,6 +9,7 @@ LLM and ``MESH_FAULT_POINT`` are refused at startup unless ``MESH_ENV`` is ``loc
 import asyncio
 import logging
 import os
+from datetime import timedelta
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -84,6 +85,9 @@ def build_worker(
         workflows=[IncidentResponseWorkflow],
         activities=IncidentActivities(deps, store, fault).definitions(),
         max_cached_workflows=max_cached_workflows,
+        # The SDK holds heartbeats back up to 0.8 x the heartbeat timeout (16 s): the delegation's
+        # remote task id must reach the server at once, or a kill in that window sends it twice.
+        max_heartbeat_throttle_interval=timedelta(seconds=1),
     )
 
 

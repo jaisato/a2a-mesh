@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 import uuid
 from dataclasses import replace
 from typing import Any
@@ -203,6 +204,39 @@ async def test_a_retried_delegation_follows_the_sent_task_instead_of_sending_aga
     assert ("delegate_notice", 2) in await _attempts(env, wid)
     artifacts = await _completed(store, ref["task_id"])
     assert {"notice-draft-ca", "notice-draft-es"} <= set(artifacts)
+
+
+@pytest.mark.anyio
+async def test_the_remote_task_id_reaches_the_server_within_a_second(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    """A worker killed right after the send must leave the task id for the retry to find."""
+    request = request_for(fresh_incident("renfe-r1-infrastructure"))
+    comms, queue = FakeComms(), _queue()
+    deps = make_deps(comms, model=counting_model())
+    runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
+    details: list[Any] = []
+    async with running_worker(
+        env.client, deps, store, fault="delegation.after_send", task_queue=queue
+    ):
+        handle = env.client.get_workflow_handle(await runner.start(request, task_ref()))
+        async with asyncio.timeout(30):
+            while not comms.requests:  # noqa: ASYNC110 - the fake comms has no event to wait on
+                await asyncio.sleep(0.02)
+        sent = time.monotonic()
+        async with asyncio.timeout(5):
+            while not details:
+                pending = (await handle.describe()).raw_description.pending_activities
+                if pending and pending[0].heartbeat_details.payloads:
+                    payloads = pending[0].heartbeat_details.payloads
+                    details = await env.client.data_converter.decode(payloads)
+                await asyncio.sleep(0.05)
+        elapsed = time.monotonic() - sent
+    await handle.terminate()
+
+    assert isinstance(details[0], str)
+    assert details[0]
+    assert elapsed < 1.5
 
 
 @pytest.mark.anyio
