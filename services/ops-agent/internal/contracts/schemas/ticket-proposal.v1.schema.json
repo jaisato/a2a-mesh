@@ -16,11 +16,15 @@
     "dedupe_key": { "$ref": "approval-claims.v1.schema.json#/$defs/sha256_hex" },
     "category": { "$ref": "#/$defs/category" },
     "priority": { "$ref": "#/$defs/priority" },
-    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
-    "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120, "not": { "$ref": "#/$defs/blank" } },
+    "description": { "type": "string", "minLength": 1, "maxLength": 2000, "not": { "$ref": "#/$defs/blank" } },
     "affected_lines": { "$ref": "incident.v1.schema.json#/$defs/line_ids" }
   },
   "$defs": {
+    "blank": {
+      "description": "Only characters up to U+0020: legacy-to-ai's @NotBlank (String.trim) rejects such a title or description. Spelled with \\x escapes because \\s means different sets in the Python, Java and Go engines.",
+      "pattern": "^[\\x00-\\x20]*$"
+    },
     "category": { "enum": ["infrastructure", "rolling_stock", "weather", "third_party", "staff", "other"] },
     "priority": { "enum": ["P1", "P2", "P3", "P4"] }
   }
