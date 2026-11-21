@@ -114,6 +114,14 @@ recibe el primer resultado, el mismo `ticket-ref.v1`, sin abrir nada; con otro p
 efecto nuevo: el token está ligado al hash exacto. Es la regla de toda la malla: la aplican igual el validador del
 Update (PR 7), `comms` y `ops`.
 
+**La reentrega no caduca con el token** (revisión de la PR 7a): si un reintento llega después de `exp` + 60 s y la caducidad
+es el **único** fallo (firma, `kid`, claims, vida, audiencia, rol, skill, acción, incidencia y hash del payload, todo
+válido), el verificador devuelve los claims junto con `approval_expired` y el agente hace una búsqueda **de solo lectura**
+por (`jti`, hash del payload): si ese `jti` ya ejecutó exactamente ese payload, devuelve el primer resultado (`ticket-ref.v1`
+en `ops` con `used_jti`, `legacy_used_jti` o la memoria; `published-notice.v1` en `comms`); si no, `approval_expired`. Sin
+esto, un corte largo dejaba registrado como fallido un efecto que sí había ocurrido. Un token caducado nunca autoriza nada
+nuevo.
+
 `TicketPort.Open` es idempotente por `dedupe_key` y compara **solo el contenido** (`incident_id`, `category`, `priority`,
 `title`, `description` y `affected_lines`, como deduplica `legacy-to-ai` desde su PR #33), no `proposal_id` ni
 `action_id`: el mismo contenido, reentregado, aprobado otra vez (otro `jti`) o propuesto por otra acción, es el mismo
