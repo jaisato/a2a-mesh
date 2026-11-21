@@ -8,3 +8,7 @@ agents:
     base_url: http://comms-agent:8080
     jwks_url: http://comms-agent:8080/.well-known/jwks.json
     skills: [draft_notice, publish_notice]
+  ops-agent:
+    base_url: http://ops-agent:8080
+    jwks_url: http://ops-agent:8080/.well-known/jwks.json
+    skills: [propose_ticket, open_ticket]

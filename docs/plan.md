@@ -33,7 +33,8 @@ A2A es el contrato entre equipos; MCP, el acceso a herramientas; Temporal, un de
 - **Ningún efecto lateral sin aprobación humana.** Publicar un aviso o abrir un ticket exige dos credenciales: token de
   servicio de Keycloak (`aud` = agente destino, scope = skill) y token de aprobación JWS ES256 que firma la consola tras el
   login OIDC del humano. El token liga incidencia, acción, skill y el `sha256` del payload exacto, caduca a los 15 min y su
-  `jti` es de un solo uso. Lo verifican el validador del Update y el agente destino. Nunca hay autoaprobación: al vencer
+  `jti` liga un solo payload: con el mismo payload, una reentrega recibe el primer resultado; con otro, se rechaza
+  ([ADR-0006](adr/0006-agente-de-operaciones-determinista.md)). Lo verifican el validador del Update y el agente destino. Nunca hay autoaprobación: al vencer
   el plazo se escala y, al vencer el segundo, se cancelan los efectos.
 - **Versión A2A explícita**: todos los clientes envían `A2A-Version: 1.0`; sin ella un servidor cae a 0.3 sin error. Hay
   test de regresión en los tres lenguajes.

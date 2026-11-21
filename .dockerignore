@@ -16,3 +16,9 @@ src/**/__pycache__
 !config/registry.yaml
 !data/world/world.json
 !evals/scripts/
+# ops-agent image (services/ops-agent/Dockerfile): the Go module without its tests.
+!services/ops-agent/go.mod
+!services/ops-agent/go.sum
+!services/ops-agent/cmd/
+!services/ops-agent/internal/
+services/ops-agent/**/*_test.go

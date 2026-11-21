@@ -164,3 +164,21 @@ func TestDecodeAcceptsIntegralNumbersWrittenWithAFraction(t *testing.T) {
 		t.Fatalf("diagnosis = %+v, %v", diagnosis, err)
 	}
 }
+
+func TestDecodeOpenTicketInputAndApprovalClaims(t *testing.T) {
+	v := newValidator(t)
+
+	input, err := Decode[OpenTicketInput](v, "open-ticket-input.v1", validFixture(t, "open-ticket-input.v1", "r2n-infrastructure"))
+	if err != nil || input.ActionID != input.Proposal.ActionID || input.Proposal.Category != "infrastructure" || len(input.Approval) < 90 {
+		t.Fatalf("input = %+v, %v", input, err)
+	}
+	claims, err := Decode[ApprovalClaims](v, "approval-claims.v1", validFixture(t, "approval-claims.v1", "open-ticket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ApprovalAct{IncidentID: "rp-20261120-0742-r2n", ActionID: "act-r2n-ticket", Skill: "open_ticket", PayloadSHA256: "a6bc90c13d4c39c0d75b9597a4d2f22c6e4f5ada9eaa40782ec3e7aa0039c461"}
+	if claims.Act != want || claims.Exp-claims.IAT != 900 || !reflect.DeepEqual(claims.Audience, []string{"ops-agent"}) ||
+		!reflect.DeepEqual(claims.Roles, []string{"incident-approver"}) || claims.JTI == "" || claims.Issuer == "" || claims.Subject == "" {
+		t.Fatalf("claims = %+v", claims)
+	}
+}

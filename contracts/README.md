@@ -21,6 +21,7 @@ activada la carga remota.
 | `notice-draft.v1` | Borrador de aviso en un idioma con la etiqueta del art. 50 del Reglamento de IA | `comms` | workflow, consola, `comms` (`publish_notice`) |
 | `propose-ticket-input.v1` | Entrada de `propose_ticket`: acción, incidencia, diagnóstico y presupuesto | workflow | `ops` |
 | `ticket-proposal.v1` | Propuesta de ticket con su `dedupe_key` | `ops` | workflow, consola, `ops` (`open_ticket`) |
+| `open-ticket-input.v1` | Entrada de `open_ticket`, el primer efecto lateral: acción, la propuesta exacta que aprobó el humano y el token de aprobación (JWS compacto ES256; el esquema solo acota su forma) | workflow | `ops`, que verifica la firma y liga los claims a la acción y al hash de la propuesta tal como llega |
 | `ticket-ref.v1` | Referencia del ticket abierto; `external_ref` es la `dedupe_key` | `ops` (`open_ticket`) | workflow e informe final |
 | `review-decision.v1` | Decisión humana sobre una acción: aprobar, rechazar o editar (con `edited_payload` si y solo si edita) | consola | Update `review` del workflow |
 | `approval-claims.v1` | Claims del token de aprobación JWS ES256 | consola | validador del Update, `comms` y `ops` |
@@ -91,12 +92,15 @@ La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que re
   `1.50E+2`, `-0` o `5e-324`, enteros en el límite y listas anidadas) y `{"payload": …, "expect": "reject"}` para los que
   los tres deben rechazar. La biblioteca de Python se comprueba además byte a byte contra la sección 3.2.4 del RFC con los
   números originales de la muestra (que este proyecto rechaza: `1E30` y `333333333.33333329`).
-- El esquema no puede expresar todo: los verificadores exigen además `exp − iat ≤ 900 s`, `exp` en el futuro, `jti` de un
-  solo uso, el rol `incident-approver` y un `aud` que nombre al agente que verifica.
+- El esquema no puede expresar todo: los verificadores exigen además `exp − iat ≤ 900 s`, `exp` en el futuro, el rol
+  `incident-approver`, un `aud` que nombre al agente que verifica y esta regla del `jti`: **un `jti` liga un payload**;
+  si vuelve con el mismo payload es una reentrega y recibe el primer resultado (sin efecto nuevo), y con otro payload se
+  rechaza ([ADR-0006](../docs/adr/0006-agente-de-operaciones-determinista.md)). La aplican igual el validador del Update
+  (PR 7), `comms` y `ops`.
 
 ## Fixtures
 
-`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 47 y 168), con
+`fixtures/<contrato>/valid/*.json` y `invalid/*.json`: al menos 3 válidas y 5 inválidas por contrato (hoy 50 y 178), con
 datos sintéticos de Rodalies y sin datos personales. Cada inválida parte de una válida y rompe **una sola** regla, y el
 nombre del fichero dice cuál (`edit-without-payload.json`, `description-too-long.json`). Los tres lenguajes recorren todas:
 aceptan las válidas, rechazan las inválidas y obtienen el mismo hash. Si aparece una diferencia entre validadores, se
@@ -107,13 +111,21 @@ casaba antes de un `\n` final).
 ES256 sobre JCS, [ADR-0003](../docs/adr/0003-servidor-a2a-java.md)), que las suites de contratos no leen.
 
 - `test-key.pem` y `test-jwks.json`: clave P-256 **solo para tests**, pública a propósito (gitleaks la exime por su ruta
-  exacta). Firma estos vectores y las tarjetas de los tests de Java y nada más; los agentes usan las claves de
+  exacta). Firma estos vectores y las tarjetas de los tests de Java y Go y nada más; los agentes usan las claves de
   `make keys`.
 - `java-signed-card.json` y `python-signed-card.json`: `{"card": <tarjeta firmada tal como se sirve>, "jwks": <JWKS
   público>}`, la misma tarjeta de `comms` firmada por Java (Nimbus) y por `a2a-sdk` 1.3.0. Java verifica la de Python
   (`AgentCardInteropTest`) y Python la de Java (`scripts/gen-card-signing-vectors.py` y, desde la PR 5 del plan, los
-  tests del agente de diagnóstico). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
+  tests del agente de diagnóstico). `go-signed-card.json` es la tarjeta de `ops-agent` firmada por `a2acrypto` de
+  `a2a-go` (PR 8 del plan) con la misma clave: la verifican Python (`tests/contracts/test_agent_card_signing.py`) y Java
+  (`AgentCardInteropTest`), y Go verifica las otras dos y los cinco vectores oficiales; se regenera con el comando de
+  [`services/ops-agent/README.md`](../services/ops-agent/README.md). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
   -Dmesh.vectors.write=true` y luego el script de Python (el comando está en su cabecera).
+- `../approval-signing/` (PR 8 del plan): `test-approver-key.pem`, clave de aprobador **solo para tests** (gitleaks la
+  exime por su ruta exacta), y `vectors.json`, una aprobación `approval-claims.v1` acuñada con PyJWT por
+  `scripts/gen-approval-vectors.py` para la propuesta `r2n-infrastructure-p2`, con su JWKS marcado `mesh_test_only`. Go
+  la verifica con el reloj del vector y rechaza las copias alteradas; Python la vuelve a leer
+  (`tests/contracts/test_approval_vectors.py`).
 - `a2a-python-interop-vectors.json`: copia literal de `tests/utils/signing_interop_vectors.json` de
   [a2a-python](https://github.com/a2aproject/a2a-python) v1.3.0 (commit `0d9dafb`, licencia Apache-2.0): cinco tarjetas
   firmadas por los SDK de Python, JS y Go y por un firmante de referencia. Java las canonicaliza byte a byte y acepta las

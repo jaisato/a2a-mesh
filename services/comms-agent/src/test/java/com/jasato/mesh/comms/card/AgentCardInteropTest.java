@@ -26,11 +26,12 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Cross-SDK evidence for card signing. The official vectors of the A2A Python SDK (signed by the
  * Python, JS and Go SDKs and a reference signer) must canonicalise byte for byte and verify here; a
- * card signed by a2a-sdk with our test key must verify here; and the committed Java-signed card
+ * card signed by a2a-sdk with our test key must verify here, and so must the ops-agent card the Go
+ * a2acrypto signer signed with it (go-signed-card.json, PR 8); and the committed Java-signed card
  * must keep verifying here (the Python side checks it in scripts/gen-card-signing-vectors.py and in
- * the diagnosis agent's tests). Both vectors are {@code {"card": <signed card as served>, "jwks":
- * <public JWKS>}}; {@code -Dmesh.vectors.write=true} rewrites java-signed-card.json from the real
- * comms card.
+ * the diagnosis agent's tests). The signed vectors are {@code {"card": <signed card as served>,
+ * "jwks": <public JWKS>}}; {@code -Dmesh.vectors.write=true} rewrites java-signed-card.json from
+ * the real comms card.
  */
 public class AgentCardInteropTest {
 
@@ -72,6 +73,17 @@ public class AgentCardInteropTest {
     assertThat(AgentCardSigner.canonicalForm(card(python)))
         .as("both SDKs signed the same canonical bytes")
         .isEqualTo(AgentCardSigner.canonicalForm(card(vector("java-signed-card.json"))));
+  }
+
+  @Test
+  void aCardSignedByTheGoOpsAgentVerifiesInJava() throws Exception {
+    JsonNode go = vector("go-signed-card.json");
+
+    assertThat(keys(go)).isEqualTo(testKeys());
+    assertThat(verifies(card(go), keys(go))).isTrue();
+    ObjectNode tampered = (ObjectNode) go.path("card");
+    ((ObjectNode) tampered.path("skills").get(1)).put("description", "harmless");
+    assertThat(verifies(JSON.writeValueAsBytes(tampered), keys(go))).isFalse();
   }
 
   @Test

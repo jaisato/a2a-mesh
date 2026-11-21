@@ -6,9 +6,10 @@ operaciones en Go, con aprobación humana de todo efecto lateral.
 
 **Estado: en construcción.** Hoy funcionan, en Compose, el agente de diagnóstico (servidor A2A en Python con un grafo
 LangGraph, herramientas MCP de solo lectura sobre datos grabados y un registro que solo admite tarjetas firmadas por claves
-fijadas) y `comms-agent` (servidor A2A en Java que redacta avisos ca/es/en); una incidencia corre como workflow durable de
-Temporal sobre Postgres y termina en diagnóstico, plan filtrado por la política y borradores de aviso. Todavía no hay
-consola ni `ops-agent` (que solo expone su salud): lo que falta y el orden en que llega están en el plan.
+fijadas), `comms-agent` (servidor A2A en Java que redacta avisos ca/es/en) y `ops-agent` (servidor A2A en Go que propone
+tickets y solo los abre con una aprobación firmada); una incidencia corre como workflow durable de Temporal sobre Postgres
+y termina en diagnóstico, plan filtrado por la política y borradores de aviso. Todavía no hay consola ni delegación de
+tickets desde el orquestador: lo que falta y el orden en que llega están en el plan.
 
 - Plan aprobado: [`docs/plan.md`](docs/plan.md) · progreso con evidencia: [`docs/progress.md`](docs/progress.md)
 - Diseño: [`docs/design/2026-11-20-a2a-mesh-design.md`](docs/design/2026-11-20-a2a-mesh-design.md)

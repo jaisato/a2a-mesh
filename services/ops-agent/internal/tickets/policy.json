@@ -1,0 +1,113 @@
+{
+  "language": "es",
+  "categories": {
+    "TECHNICAL_PROBLEM": "infrastructure",
+    "MAINTENANCE": "infrastructure",
+    "CONSTRUCTION": "infrastructure",
+    "WEATHER": "weather",
+    "STRIKE": "staff",
+    "ACCIDENT": "third_party",
+    "DEMONSTRATION": "third_party",
+    "POLICE_ACTIVITY": "third_party",
+    "MEDICAL_EMERGENCY": "third_party",
+    "SPECIAL_EVENT": "other",
+    "HOLIDAY": "other",
+    "OTHER_CAUSE": "other",
+    "UNKNOWN_CAUSE": "other"
+  },
+  "priority": {
+    "timezone": "Europe/Madrid",
+    "peak_days": [1, 2, 3, 4, 5],
+    "peak_windows": [
+      { "from": "06:30", "to": "09:30" },
+      { "from": "17:00", "to": "20:00" }
+    ],
+    "many_lines_from": 3,
+    "matrix": {
+      "SEVERE": { "one_line": { "off_peak": "P2", "peak": "P1" }, "many_lines": { "off_peak": "P1", "peak": "P1" } },
+      "WARNING": { "one_line": { "off_peak": "P3", "peak": "P2" }, "many_lines": { "off_peak": "P2", "peak": "P1" } },
+      "INFO": { "one_line": { "off_peak": "P4", "peak": "P4" }, "many_lines": { "off_peak": "P4", "peak": "P3" } },
+      "UNKNOWN_SEVERITY": { "one_line": { "off_peak": "P3", "peak": "P3" }, "many_lines": { "off_peak": "P2", "peak": "P2" } }
+    }
+  },
+  "templates": {
+    "es": {
+      "time_layout": "02/01/2006 15:04",
+      "title": "{{.Category}} en {{.Lines}}: {{.Effect}}",
+      "description": "Incidencia {{.IncidentID}} detectada el {{.DetectedAt}} (hora de Madrid){{if .Peak}}, en hora punta{{end}}.\nLíneas afectadas: {{.Lines}}. Efecto: {{.Effect}}. Retraso estimado: {{.DelayMinutes}} min.\nCausa probable: {{.CauseDetail}}\nResumen del diagnóstico (generado por IA; revisar antes de actuar): {{.Summary}}",
+      "categories": {
+        "infrastructure": "Infraestructura",
+        "rolling_stock": "Material rodante",
+        "weather": "Meteorología",
+        "third_party": "Causa externa",
+        "staff": "Personal",
+        "other": "Otros"
+      },
+      "effects": {
+        "NO_SERVICE": "sin servicio",
+        "REDUCED_SERVICE": "servicio reducido",
+        "SIGNIFICANT_DELAYS": "retrasos importantes",
+        "DETOUR": "desvío",
+        "ADDITIONAL_SERVICE": "servicio adicional",
+        "MODIFIED_SERVICE": "servicio modificado",
+        "OTHER_EFFECT": "otro efecto",
+        "UNKNOWN_EFFECT": "efecto desconocido",
+        "STOP_MOVED": "parada trasladada",
+        "NO_EFFECT": "sin efecto en el servicio",
+        "ACCESSIBILITY_ISSUE": "problema de accesibilidad"
+      }
+    },
+    "ca": {
+      "time_layout": "02/01/2006 15:04",
+      "title": "{{.Category}} a {{.Lines}}: {{.Effect}}",
+      "description": "Incidència {{.IncidentID}} detectada el {{.DetectedAt}} (hora de Madrid){{if .Peak}}, en hora punta{{end}}.\nLínies afectades: {{.Lines}}. Efecte: {{.Effect}}. Retard estimat: {{.DelayMinutes}} min.\nCausa probable: {{.CauseDetail}}\nResum del diagnòstic (generat per IA; revisar abans d'actuar): {{.Summary}}",
+      "categories": {
+        "infrastructure": "Infraestructura",
+        "rolling_stock": "Material rodant",
+        "weather": "Meteorologia",
+        "third_party": "Causa externa",
+        "staff": "Personal",
+        "other": "Altres"
+      },
+      "effects": {
+        "NO_SERVICE": "sense servei",
+        "REDUCED_SERVICE": "servei reduït",
+        "SIGNIFICANT_DELAYS": "retards importants",
+        "DETOUR": "desviament",
+        "ADDITIONAL_SERVICE": "servei addicional",
+        "MODIFIED_SERVICE": "servei modificat",
+        "OTHER_EFFECT": "altre efecte",
+        "UNKNOWN_EFFECT": "efecte desconegut",
+        "STOP_MOVED": "parada traslladada",
+        "NO_EFFECT": "sense efecte en el servei",
+        "ACCESSIBILITY_ISSUE": "problema d'accessibilitat"
+      }
+    },
+    "en": {
+      "time_layout": "2006-01-02 15:04",
+      "title": "{{.Category}} on {{.Lines}}: {{.Effect}}",
+      "description": "Incident {{.IncidentID}} detected at {{.DetectedAt}} (Madrid time){{if .Peak}}, at peak hour{{end}}.\nAffected lines: {{.Lines}}. Effect: {{.Effect}}. Estimated delay: {{.DelayMinutes}} min.\nProbable cause: {{.CauseDetail}}\nDiagnosis summary (AI-generated; review before acting): {{.Summary}}",
+      "categories": {
+        "infrastructure": "Infrastructure",
+        "rolling_stock": "Rolling stock",
+        "weather": "Weather",
+        "third_party": "Third party",
+        "staff": "Staff",
+        "other": "Other"
+      },
+      "effects": {
+        "NO_SERVICE": "no service",
+        "REDUCED_SERVICE": "reduced service",
+        "SIGNIFICANT_DELAYS": "significant delays",
+        "DETOUR": "detour",
+        "ADDITIONAL_SERVICE": "additional service",
+        "MODIFIED_SERVICE": "modified service",
+        "OTHER_EFFECT": "other effect",
+        "UNKNOWN_EFFECT": "unknown effect",
+        "STOP_MOVED": "stop moved",
+        "NO_EFFECT": "no effect on service",
+        "ACCESSIBILITY_ISSUE": "accessibility issue"
+      }
+    }
+  }
+}

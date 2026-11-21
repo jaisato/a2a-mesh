@@ -31,6 +31,33 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   error de contrato sin reintento, cancelación publicada a los seguidores, id de la tarea remota en el servidor en menos de
   1,5 s y repetición determinista de 10 historiales grabados en `tests/workflow/histories/` (plan sin acciones, tarea
   adjunta a mitad, fallo y cancelación incluidos); escrituras del almacén en carrera contra Postgres 17.11.
+- `ops-agent` (PR 8 del plan): servidor A2A v1.0 en Go con `a2a-go` v2.8.0 (JSON-RPC, solo `A2A-Version: 1.0`, errores
+  RFC 9457 y mensajes JSON-RPC fijos sin eco, tope de 256 KiB), tarjeta firmada al arrancar con `a2acrypto` (ES256,
+  `kid` RFC 7638, JWKS pública) y skills `propose_ticket` y `open_ticket`, este marcado como efecto lateral; sin LLM
+  (`mesh.usage` con `model: "rules"` y cero tokens); ADR-0006.
+- `propose_ticket`: reglas versionadas en `services/ops-agent/internal/tickets/policy.json` (categoría por causa,
+  prioridad por gravedad × líneas × hora punta en `Europe/Madrid`, plantillas es/ca/en) y `dedupe_key` = SHA-256 JCS de
+  `{incident_id, category}`.
+- `open_ticket`: verificación del token de aprobación contra un JWKS fijado (`MESH_APPROVAL_JWKS_FILE`, sin descargas ni
+  `jku`), claims `approval-claims.v1` ligados a acción, incidencia y SHA-256 JCS de la propuesta tal como llega,
+  caducidad con 60 s de margen, vida ≤ 900 s y rol `incident-approver`; rechazo con código fijo en
+  `TASK_STATE_REJECTED`. `TicketPort` idempotente por `dedupe_key` con el `jti` ligado a un payload y registrado con el ticket:
+  en memoria (solo `MESH_ENV=local|test`) y en Postgres (`UNIQUE(external_ref)` y `used_jti` en una transacción,
+  probado con Testcontainers), más el esqueleto del puerto `legacy-to-ai` (PR 11).
+- Revisión de la PR 8: `open_ticket` recalcula la `dedupe_key` (`proposal_dedupe_key_mismatch`); el almacén de tickets
+  compara solo el contenido, como `legacy-to-ai`, devuelve el estado guardado y busca por `external_ref`; tareas A2A en
+  un almacén acotado (`MESH_A2A_MAX_TASKS`, `MESH_A2A_TASK_TTL`) cuyo historial guarda digests de la entrada y del token;
+  `ops` rechaza un JWKS de aprobador marcado de test fuera de `local`/`test` y `compose.yaml` monta el de la consola;
+  solo `scripts/test-go.sh test` accede a Docker; `make conformance` compara con `config/tck-expected-failures.json`;
+  `COMPOSE_PROJECT_NAME` nombra proyecto e imágenes; vector de aprobación acuñado en Python que Go verifica; la regla
+  del `jti` («un `jti` liga un payload») queda igual en contratos, plan, diseño y ADR-0006.
+- Contrato `open-ticket-input.v1` con 3 fixtures válidas y 10 inválidas en los tres lenguajes, y el vector
+  `go-signed-card.json`, que Python y Java verifican (Go verifica también los de Java y Python y los cinco oficiales).
+- Imagen `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, uid 10001, `-healthcheck`), servicio
+  `ops-agent` en Compose (127.0.0.1:18302 en local), `make keys` con la clave de `ops-agent` y una clave de aprobador de
+  test con su JWKS (`scripts/write-jwks.py`), `make check` con `scripts/check-ops.py` (propuesta, apertura doble con un
+  solo ticket y propuesta alterada rechazada), `make conformance` también contra `ops-agent`, `ops-agent` en
+  `config/registry.yaml` y `POSTGRES_IMAGE` (17.11) en `docker/versions.env`.
 - `diagnosis-agent` (PR 5 del plan): servidor A2A v1.0 con `a2a-sdk` 1.3.0 (JSON-RPC, skill `diagnose_incident`), tarjeta
   firmada al arrancar (ES256, `kid` RFC 7638, JWKS en `/.well-known/jwks.json`), rechazo sin `A2A-Version: 1.x` con un
   error que no repite el valor, entrada `diagnose-incident-input.v1` validada sin devolverla y un artefacto por contrato
