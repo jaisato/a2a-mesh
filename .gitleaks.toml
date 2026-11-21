@@ -33,7 +33,8 @@ description = "Contract fixtures that carry an approval token: the TEST-ONLY vec
 condition = "AND"
 paths = ['''^contracts/fixtures/(review-submission|publish-notice-input|published-notice)\.v1/(valid|invalid)/[a-z0-9-]+\.json$''']
 regexTarget = "secret"
-regexes = ['''^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$''']
+# {1,86}: the invalid fixture approval-short-signature.json cuts the signature on purpose.
+regexes = ['''^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{1,86}$''']
 
 [[allowlists]]
 description = "Review histories of tests/workflow/record_histories.py: SHA-256 hex of synthetic payloads (dedupe_key) and approvals signed by a throwaway key of the recording run, never stored"
@@ -41,3 +42,10 @@ condition = "AND"
 paths = ['''^tests/workflow/histories/hitl-[a-z-]+\.json$''']
 regexTarget = "secret"
 regexes = ['''^[0-9a-f]{64}$''', '''^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$''']
+
+[[allowlists]]
+description = "comms RedactingTaskStoreTest: a placeholder token ({alg: ES256}.{jti: x}.sig) that signs nothing, not a credential"
+condition = "AND"
+paths = ['''^services/comms-agent/src/test/java/com/jasato/mesh/comms/a2a/RedactingTaskStoreTest\.java$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJFUzI1NiJ9\.eyJqdGkiOiJ4In0\.c2ln$''']
