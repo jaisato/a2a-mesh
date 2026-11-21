@@ -40,10 +40,13 @@ type OpenRequest struct {
 // opens nothing new; other content under that dedupe key is ErrConflict. One jti binds one
 // payload: re-presenting it with that payload returns the first result, with another payload it
 // is ErrJTIReused. The jti is recorded atomically with the ticket. Get recovers a ticket-ref by
-// its external_ref (the dedupe key) or returns ErrNotFound.
+// its external_ref (the dedupe key) or returns ErrNotFound. Redelivered is the read-only half of the
+// jti rule for an approval that has expired since it was used: the ticket of externalRef when jti
+// already authorised exactly payloadSHA256, else ErrNotFound; it never opens anything.
 type Port interface {
 	Open(ctx context.Context, req OpenRequest) (contracts.TicketRef, error)
 	Get(ctx context.Context, externalRef string) (contracts.TicketRef, error)
+	Redelivered(ctx context.Context, jti, payloadSHA256, externalRef string) (contracts.TicketRef, error)
 }
 
 // ContentSHA256 is the JCS SHA-256 of what a ticket says (incident_id, category, priority, title,
@@ -134,6 +137,22 @@ func (m *Memory) BindJTI(_ context.Context, jti, _, payloadSHA256 string) error 
 	}
 	m.jtis[jti] = payloadSHA256
 	return nil
+}
+
+// JTIBound implements JTIBinder: whether jti authorised exactly payloadSHA256 (read-only).
+func (m *Memory) JTIBound(_ context.Context, jti, payloadSHA256 string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bound, used := m.jtis[jti]
+	return used && bound == payloadSHA256, nil
+}
+
+// Redelivered implements Port.
+func (m *Memory) Redelivered(ctx context.Context, jti, payloadSHA256, externalRef string) (contracts.TicketRef, error) {
+	if bound, _ := m.JTIBound(ctx, jti, payloadSHA256); !bound {
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return m.Get(ctx, externalRef)
 }
 
 // Get implements Port.

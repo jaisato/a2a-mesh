@@ -125,6 +125,35 @@ func (p *Postgres) BindJTI(ctx context.Context, jti, externalRef, payloadSHA256 
 	return nil
 }
 
+// JTIBound implements JTIBinder: whether jti authorised exactly payloadSHA256 in legacy_used_jti.
+func (p *Postgres) JTIBound(ctx context.Context, jti, payloadSHA256 string) (bool, error) {
+	return p.bound(ctx, `SELECT payload_sha256 FROM legacy_used_jti WHERE jti = $1`, jti, payloadSHA256)
+}
+
+// Redelivered implements Port with used_jti, which the internal store writes with each ticket.
+func (p *Postgres) Redelivered(ctx context.Context, jti, payloadSHA256, externalRef string) (contracts.TicketRef, error) {
+	bound, err := p.bound(ctx, `SELECT payload_sha256 FROM used_jti WHERE jti = $1`, jti, payloadSHA256)
+	switch {
+	case err != nil:
+		return contracts.TicketRef{}, err
+	case !bound:
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return p.Get(ctx, externalRef)
+}
+
+func (p *Postgres) bound(ctx context.Context, query, jti, payloadSHA256 string) (bool, error) {
+	var stored string
+	err := p.pool.QueryRow(ctx, query, jti).Scan(&stored)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("ticket store: %w", err)
+	}
+	return stored == payloadSHA256, nil
+}
+
 // Get implements Port.
 func (p *Postgres) Get(ctx context.Context, externalRef string) (contracts.TicketRef, error) {
 	var id, status string

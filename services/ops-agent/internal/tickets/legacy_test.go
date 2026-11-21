@@ -423,6 +423,8 @@ type failingJTIs struct{ err error }
 
 func (f failingJTIs) BindJTI(context.Context, string, string, string) error { return f.err }
 
+func (f failingJTIs) JTIBound(context.Context, string, string) (bool, error) { return false, f.err }
+
 func TestLegacyBindsTheJTIBeforeCallingP2(t *testing.T) {
 	for _, want := range []error{ErrJTIReused, errors.New("ticket store: down")} {
 		s, p2 := newLegacyStore(t, failingJTIs{want})

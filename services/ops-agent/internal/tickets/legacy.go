@@ -39,10 +39,11 @@ var (
 )
 
 // JTIBinder keeps the jti rule of ADR-0006 for a port whose tickets live elsewhere: BindJTI
-// records the payload a jti authorised and returns ErrJTIReused for another one. Memory and
-// Postgres implement it.
+// records the payload a jti authorised and returns ErrJTIReused for another one; JTIBound tells,
+// read-only, whether it authorised exactly that payload. Memory and Postgres implement it.
 type JTIBinder interface {
 	BindJTI(ctx context.Context, jti, externalRef, payloadSHA256 string) error
+	JTIBound(ctx context.Context, jti, payloadSHA256 string) (bool, error)
 }
 
 // Legacy opens tickets in legacy-to-ai through POST /internal/v1/support-tickets. The
@@ -100,6 +101,19 @@ func (l *Legacy) Open(ctx context.Context, req OpenRequest) (contracts.TicketRef
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Idempotency-Key", p.DedupeKey)
 	return l.send(httpReq, p.DedupeKey, ErrPortUnavailable)
+}
+
+// Redelivered implements Port: P2's ticket of externalRef when the local binding says jti
+// authorised exactly payloadSHA256.
+func (l *Legacy) Redelivered(ctx context.Context, jti, payloadSHA256, externalRef string) (contracts.TicketRef, error) {
+	bound, err := l.jtis.JTIBound(ctx, jti, payloadSHA256)
+	switch {
+	case err != nil:
+		return contracts.TicketRef{}, err
+	case !bound:
+		return contracts.TicketRef{}, ErrNotFound
+	}
+	return l.Get(ctx, externalRef)
 }
 
 // Get implements Port with P2's lookup by tenant and external_ref.

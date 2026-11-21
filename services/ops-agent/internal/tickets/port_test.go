@@ -87,6 +87,27 @@ func portContract(t *testing.T, shape portShape, fresh func(t *testing.T) store)
 			t.Fatalf("again = %+v, %v; first %+v", again, err, first)
 		}
 	})
+	t.Run("an expired approval finds only what its jti opened for exactly that payload", func(t *testing.T) {
+		s := fresh(t)
+		req := approved(t, "infrastructure", payloadA, jti1)
+		key := req.Proposal.DedupeKey
+		if _, err := s.Redelivered(t.Context(), jti1, payloadA, key); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("before any open: %v, want ErrNotFound", err)
+		}
+		first, _ := s.Open(t.Context(), req)
+		again, err := s.Redelivered(t.Context(), jti1, payloadA, key)
+		if err != nil || again != first {
+			t.Fatalf("again = %+v, %v; first %+v", again, err, first)
+		}
+		for name, lookup := range map[string][2]string{"another payload": {jti1, payloadB}, "another jti": {jti2, payloadA}} {
+			if _, err := s.Redelivered(t.Context(), lookup[0], lookup[1], key); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("%s: %v, want ErrNotFound", name, err)
+			}
+		}
+		if s.count(t) != 1 {
+			t.Fatalf("a lookup opened something: %d tickets", s.count(t))
+		}
+	})
 	t.Run("a second approval of the same proposal returns the same ticket", func(t *testing.T) {
 		s := fresh(t)
 		first, _ := s.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1))
