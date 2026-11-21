@@ -28,7 +28,7 @@ LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
 	down logs keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check \
 	conformance up-siblings down-siblings siblings-check \
-	up-observability down-observability logs-observability trace-check
+	up-observability down-observability logs-observability trace-check eval eval-live
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -234,6 +234,13 @@ logs-observability:
 trace-check:
 	$(UV) python scripts/check-traces.py
 
+# Trajectory evals (docs/evals.md): 40 deterministic scenarios as a fast CI gate, plus live mode.
+eval: sync
+	$(UV) python scripts/run-evals.py --mode fake --json-out .local/evals/latest.json
+
+eval-live: sync
+	$(UV) python scripts/run-evals.py --mode live --json-out .local/evals/live.json
+
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.
-ci: lint test repo-checks
+ci: lint test eval repo-checks

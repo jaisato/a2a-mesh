@@ -843,7 +843,7 @@ async def test_build_runtime_wires_from_settings_and_applies_migrations(tmp_path
         ) as client:
             resp = await client.get("/healthz")
             assert resp.json() == {"status": "ok"}
-        assert len(deps.scenarios.entries()) == 5
+        assert len(deps.scenarios.entries()) == 40
         report = await deps.audit.verify_chain()
         assert report.count == 0
     finally:

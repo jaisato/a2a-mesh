@@ -97,8 +97,17 @@ def _verify_card(http: httpx.Client, key_path: Path) -> None:
     print(f"diagnosis-agent card verifies with a2a-sdk (kid {pinned}); no-version request refused")
 
 
+CORE_SCENARIOS = (
+    "injection-r2n-airport",
+    "renfe-network-rain",
+    "renfe-r1-infrastructure",
+    "renfe-r3-road-service",
+    "renfe-r7-low-information",
+)
+
+
 def _scenarios() -> list[dict[str, Any]]:
-    paths = sorted(SCENARIOS.glob("*.json"))
+    paths = [SCENARIOS / f"{name}.json" for name in CORE_SCENARIOS]
     return [json.loads(path.read_text(encoding="utf-8")) for path in paths]
 
 

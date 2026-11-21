@@ -101,6 +101,7 @@ jobs:
           key: temporal-test-server-${{ steps.temporalio.outputs.version }}
       - run: make lint-python
       - run: make test-python
+      - run: make eval
 
   java:
     needs: changes
