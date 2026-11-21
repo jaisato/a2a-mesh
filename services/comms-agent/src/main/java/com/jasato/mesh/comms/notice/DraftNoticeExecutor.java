@@ -29,7 +29,9 @@ import tools.jackson.databind.json.JsonMapper;
  * mesh.skill} message metadata value other than {@code draft_notice}, fails the task (the JSON-RPC
  * request itself was valid, so it is not an invalid-params error). A completed task carries one
  * {@code notice-draft.v1} artifact per language; every task carries the {@code usage.v1} total in
- * its metadata under {@code mesh.usage}.
+ * its metadata under {@code mesh.usage}. A repeated {@code messageId} with the same input (a
+ * retried delegation) gets the drafts of its first delivery, with their usage, without drafting
+ * again ({@link RepeatedMessages}).
  */
 public class DraftNoticeExecutor implements AgentExecutor {
 
@@ -45,6 +47,8 @@ public class DraftNoticeExecutor implements AgentExecutor {
 
   private final ContractValidator validator;
   private final NoticeService notices;
+  private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats =
+      new RepeatedMessages<>(RepeatedMessages.CAPACITY);
 
   public DraftNoticeExecutor(ContractValidator validator, NoticeService notices) {
     this.validator = validator;
@@ -72,7 +76,9 @@ public class DraftNoticeExecutor implements AgentExecutor {
       fail(emitter, "unsupported language(s): " + String.join(", ", unsupported));
       return;
     }
-    List<NoticeService.Drafted> drafts = notices.draft(input);
+    // A delegation retried with the same messageId gets the same drafts, paid once.
+    List<NoticeService.Drafted> drafts =
+        repeats.answer(message.messageId(), input, () -> notices.draft(input));
     for (NoticeService.Drafted drafted : drafts) {
       Map<String, Object> metadata = new LinkedHashMap<>();
       metadata.put("mesh.contract", "notice-draft.v1");
