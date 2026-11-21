@@ -327,6 +327,17 @@ async def test_a_review_sent_while_the_run_applies_another_still_reaches_the_upd
 
 
 @pytest.mark.anyio
+async def test_a_malformed_review_without_review_id_on_a_working_task_is_refused() -> None:
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter("submission_malformed"), TestKey()
+    await _waiting_task(store, workflow="incident-1", state=TaskState.TASK_STATE_WORKING)
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    async with _client(build_app(card, {"keys": [key.jwk]}, starter, store)) as http:
+        answer = (await http.post("/", json=_reply({"decisions": []}))).json()
+    assert (answer["error"]["code"], answer["error"]["message"]) == (-32602, "submission_malformed")
+    assert starter.reviews == [("incident-1", {"decisions": []})]
+
+
+@pytest.mark.anyio
 async def test_a_review_of_a_finished_task_is_refused_and_never_answered_as_done() -> None:
     store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
     await _waiting_task(store, workflow="incident-1", state=TaskState.TASK_STATE_COMPLETED)

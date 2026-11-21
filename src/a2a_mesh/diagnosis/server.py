@@ -219,7 +219,9 @@ class DiagnosisRequestHandler(DefaultRequestHandler):
         task_id = params.message.task_id
         task = await self._store.get(task_id, context) if task_id else None
         submission = _data(params.message)
-        review_shaped = isinstance(submission, dict) and "review_id" in submission
+        review_shaped = isinstance(submission, dict) and (
+            "review_id" in submission or "decisions" in submission
+        )
         if task is None or not (
             review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
         ):

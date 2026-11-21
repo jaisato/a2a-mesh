@@ -52,8 +52,8 @@ duplicados), con nombres exactos (RFC 7515: `CRIT` y `ALG` son miembros desconoc
 firma con `SHA256withECDSAinP1363Format` del JDK (R || S de 64 bytes) y usa Nimbus solo para leer el JWK y calcular la
 huella; Go con `crypto/ecdsa` y Python con `cryptography`.
 
-`contracts/fixtures/approval-signing/matrix.json` (41 casos firmados para `open_ticket` y `publish_notice`, cada código de rechazo al menos una vez,
-los bordes de la cabecera y si la caducidad es el único fallo) lo comprueban Python, Go y Java con el mismo resultado esperado; `go-approval.json` es una
+`contracts/fixtures/approval-signing/matrix.json` (42 casos firmados para `open_ticket` y `publish_notice`, cada código de rechazo al menos una vez,
+los bordes de la cabecera y del base64url sin CR/LF, y si la caducidad es el único fallo) lo comprueban Python, Go y Java con el mismo resultado esperado; `go-approval.json` es una
 aprobación acuñada en Go que verifican Python y Java, y `vectors.json` (PR 8) la acuñada con PyJWT. Un mismo `jti` para dos
 acciones de la misma revisión se rechaza en el validador (`approval_jti_reused`); entre ejecuciones lo garantizan los
 almacenes de `comms` y `ops`.

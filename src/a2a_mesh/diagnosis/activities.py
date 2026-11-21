@@ -147,10 +147,13 @@ class IncidentActivities:
     @activity.defn(name=SIDE_EFFECT)
     async def side_effect(self, request: dict[str, Any]) -> dict[str, Any]:
         record = request["record"]
-        # open_ticket shares its action id with propose_ticket: the skill keeps the ids apart.
+        # open_ticket shares its action id with propose_ticket, and a re-approved action after
+        # approval_expired gets a new approval jti: skill + action + jti prefix keep every id apart.
+        jti = str(record.get("approval_jti_sha256", ""))[:12]
+        key = f"{record['skill']}-{record['action_id']}" + (f"-{jti}" if jti else "")
         return await self._resumable(
             "side_effect.after_send",
-            f"{record['skill']}-{record['action_id']}",
+            key,
             lambda **resume: execute_side_effect(self._deps, record, **resume),
         )
 

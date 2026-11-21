@@ -221,7 +221,7 @@ services:
     restart: "no"
     command: ["sh", "-c", "temporal operator namespace describe --namespace default > /dev/null
               || temporal operator namespace create --namespace default --retention 72h"]
-    mem_limit: 32m  # peaks at about 16 MiB
+    mem_limit: 128m  # one-shot; the temporal CLI binary is ~120 MB and thrashes page cache at 32m
     depends_on:
       temporal:
         condition: service_healthy

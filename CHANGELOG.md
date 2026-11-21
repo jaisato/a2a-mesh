@@ -46,8 +46,9 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   validador pide 120 s de vida restante (`approval_expiring`, `review.min_approval_seconds`) y una acción rechazada como
   `approval_expired` vuelve a quedar pendiente; id de revisión por ejecución; el validador rechaza entregas una vez vencido
   el plazo (`review_stale`) aunque haya efectos previos en curso y el bucle cierra sin avisos ni recordatorios fuera de
-  plazo; cabecera JWS estricta e igual en los tres lenguajes (matriz de 41 casos); test de propiedad con entregas de 1 a 3
-  decisiones mezcladas.
+  plazo; cabecera JWS y base64url estrictos (sin CR/LF) e iguales en los tres lenguajes (matriz de 42 casos); `Legacy`
+  confirma o libera los `jti` y comprueba el contenido del ticket al responder reentregas caducadas; `temporal-namespace`
+  con 128 MiB para evitar thrashing del binario; test de propiedad con entregas de 1 a 3 decisiones mezcladas.
 - Servicio `postgres-init` (un solo uso en cada `up`, idempotente): crea los roles y bases que falten (`mesh_comms`,
   `mesh_ops`) y fija las contraseñas de `.env.local`; `make bootstrap` genera las dos nuevas.
 - Adaptadores a los proyectos hermanos (PR 11 del plan, ADR-0008), detrás de los puertos que ya existían y sin red por
