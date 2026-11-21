@@ -14,7 +14,6 @@ Pure and deterministic given ``now``: the workflow calls it with ``workflow.now(
 
 import base64
 import binascii
-import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -66,11 +65,17 @@ _COORDINATE_BYTES: Final = 32
 
 
 class ApprovalRejected(ValueError):  # noqa: N818 - a verdict, named like Go's approval.Rejection
-    """A token that must not authorise anything; ``code`` is one of ``REASONS``."""
+    """A token that must not authorise anything; ``code`` is one of ``REASONS``.
 
-    def __init__(self, code: str) -> None:
+    ``claims`` is set only when expiry is the one failure (signature, claims, audience, role and
+    binding all hold): an agent may then look the ``jti`` up, read-only, to answer a redelivery of
+    what it already did with the first result (ADR-0006). It never authorises anything new.
+    """
+
+    def __init__(self, code: str, claims: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.claims = claims
 
 
 class JwksError(ValueError):
@@ -151,15 +156,23 @@ def is_test_only(document: object) -> bool:
 
 
 def _header(raw: bytes) -> Mapping[str, Any]:
+    """A JSON object read with the strict parser (no duplicate members), as Go and Java read it.
+
+    Member names are case-sensitive (RFC 7515): only ``crit`` is critical, ``CRIT`` is just an
+    unknown member. ``alg`` and ``kid`` are strings or absent; ``null`` counts as absent and any
+    other type is malformed, the same in the three languages.
+    """
     try:
-        header = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
+        header = loads_exact(raw)
+    except CanonicalizationError:
         raise ApprovalRejected("approval_malformed") from None
-    # Go decodes the header into string fields: another type there is malformed, not a wrong alg.
     if (
         not isinstance(header, dict)
         or "crit" in header
-        or any(not isinstance(header.get(name, ""), str) for name in ("alg", "kid"))
+        or any(
+            header.get(name) is not None and not isinstance(header[name], str)
+            for name in ("alg", "kid")
+        )
     ):
         raise ApprovalRejected("approval_malformed")
     return header
@@ -183,7 +196,7 @@ def verify_approval(
         raise ApprovalRejected("approval_malformed")
     if header.get("alg") != ALGORITHM:
         raise ApprovalRejected("approval_algorithm")
-    key = keys.get(header.get("kid", ""))
+    key = keys.get(header.get("kid") or "")
     if key is None:
         raise ApprovalRejected("approval_unknown_key")
     r, s = (int.from_bytes(half, "big") for half in (signature[:32], signature[32:]))
@@ -215,7 +228,9 @@ def verify_approval(
         (act["incident_id"] != binding.incident_id, "approval_incident"),
         (act["payload_sha256"] != binding.payload_sha256, "approval_payload"),
     )
-    for failed, code in checks:
-        if failed:
-            raise ApprovalRejected(code)
+    failures = [code for failed, code in checks if failed]
+    if failures == ["approval_expired"]:
+        raise ApprovalRejected("approval_expired", claims)
+    if failures:
+        raise ApprovalRejected(failures[0])
     return claims

@@ -49,7 +49,11 @@ def _b64(data: bytes) -> str:
 
 
 def _sign(key: ec.EllipticCurvePrivateKey, header: dict[str, Any], payload: bytes) -> str:
-    signing_input = f"{_b64(json.dumps(header).encode())}.{_b64(payload)}"
+    return _sign_raw(key, json.dumps(header).encode(), payload)
+
+
+def _sign_raw(key: ec.EllipticCurvePrivateKey, header: bytes, payload: bytes) -> str:
+    signing_input = f"{_b64(header)}.{_b64(payload)}"
     r, s = decode_dss_signature(key.sign(signing_input.encode(), ec.ECDSA(hashes.SHA256())))
     return f"{signing_input}.{_b64(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
 
@@ -218,13 +222,46 @@ def _matrix(key: ec.EllipticCurvePrivateKey, jwk: dict[str, Any]) -> dict[str, A
             "expired beyond the skew",
             "ops",
             token("ops", iat=NOW - 15 * MINUTE, exp=NOW - 61),
+            {"want": "approval_expired", "lookup": True},
+        ),
+        (
+            "expired and for another audience",
+            "comms",
+            token("ops", iat=NOW - 15 * MINUTE, exp=NOW - 61),
             {"want": "approval_expired"},
         ),
         (
             "expired exactly at the skew",
             "ops",
             token("ops", iat=NOW - 15 * MINUTE, exp=NOW - MINUTE),
-            {"want": "approval_expired"},
+            {"want": "approval_expired", "lookup": True},
+        ),
+        # Header edges: member names are case-sensitive, null is absent, duplicates are refused.
+        ("header: alg null", "ops", with_header(alg=None), {"want": "approval_algorithm"}),
+        ("header: kid null", "ops", with_header(kid=None), {"want": "approval_unknown_key"}),
+        ("header: alg a number", "ops", with_header(alg=256), {"want": "approval_malformed"}),
+        (
+            "header: null",
+            "ops",
+            _sign_raw(key, b"null", json.dumps(claims("ops")).encode()),
+            {"want": "approval_malformed"},
+        ),
+        (
+            "header: duplicate member",
+            "ops",
+            _sign_raw(
+                key,
+                json.dumps(header).encode()[:-1] + b', "alg": "ES256"}',
+                json.dumps(claims("ops")).encode(),
+            ),
+            {"want": "approval_malformed"},
+        ),
+        ("header: CRIT is not crit", "ops", with_header(CRIT=["exp"]), {}),
+        (
+            "header: ALG is not alg",
+            "ops",
+            _sign(key, {"ALG": "ES256", "kid": jwk["kid"]}, json.dumps(claims("ops")).encode()),
+            {"want": "approval_algorithm"},
         ),
         (
             "issued in the future",
@@ -296,6 +333,8 @@ def _matrix(key: ec.EllipticCurvePrivateKey, jwk: dict[str, Any]) -> dict[str, A
                 "payload": extra.get("payload", t["payload"]),
                 "now": NOW,
                 "want": extra.get("want", "ok"),
+                # Only when expiry is the one failure: the claims are given for a read-only lookup.
+                "lookup": extra.get("lookup", False),
             }
         )
     return {

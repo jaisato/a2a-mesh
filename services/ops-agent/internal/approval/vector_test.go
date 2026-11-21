@@ -104,6 +104,7 @@ func TestApprovalMatrix(t *testing.T) {
 			ActionID                                    string `json:"action_id"`
 			IncidentID                                  string `json:"incident_id"`
 			Now                                         int64
+			Lookup                                      bool
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(data, &matrix); err != nil {
@@ -123,13 +124,16 @@ func TestApprovalMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			v := NewVerifier(keys, validator, c.Audience, func() time.Time { return time.Unix(c.Now, 0) })
-			_, err = v.Verify(c.Token, Binding{Skill: c.Skill, ActionID: c.ActionID, IncidentID: c.IncidentID, PayloadSHA256: hash})
+			claims, err := v.Verify(c.Token, Binding{Skill: c.Skill, ActionID: c.ActionID, IncidentID: c.IncidentID, PayloadSHA256: hash})
 			got := "ok"
 			if err != nil {
 				got = err.Error()
 			}
 			if got != c.Want {
 				t.Fatalf("got %s, want %s", got, c.Want)
+			}
+			if err != nil && (claims.JTI != "") != c.Lookup {
+				t.Fatalf("claims given for a lookup: %v, want %v", claims.JTI != "", c.Lookup)
 			}
 		})
 	}

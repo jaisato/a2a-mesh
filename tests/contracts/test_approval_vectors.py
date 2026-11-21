@@ -74,6 +74,7 @@ def test_the_python_verifier_agrees_with_the_shared_matrix(case: dict[str, Any])
         with pytest.raises(ApprovalRejected) as rejected:
             verify()
         assert rejected.value.code == case["want"]
+        assert (rejected.value.claims is not None) == case["lookup"]
 
 
 def test_the_matrix_covers_every_reason_code_and_both_side_effects() -> None:
