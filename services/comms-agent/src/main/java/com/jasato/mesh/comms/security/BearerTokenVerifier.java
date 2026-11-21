@@ -146,11 +146,12 @@ public class BearerTokenVerifier {
     if (jwkAlg != null && !JWSAlgorithm.RS256.equals(jwkAlg)) {
       throw new BearerAuthException(401, "jwk_alg_mismatch");
     }
-    if (!(jwk instanceof RSAKey rsaKey) || rsaKey.size() < 2048) {
+    if (!(jwk instanceof RSAKey rsaKey)) {
       throw new BearerAuthException(401, "invalid_token");
     }
     try {
-      if (!jwt.verify(new RSASSAVerifier(rsaKey))) {
+      if (rsaKey.toRSAPublicKey().getModulus().bitLength() < 2048
+          || !jwt.verify(new RSASSAVerifier(rsaKey))) {
         throw new BearerAuthException(401, "invalid_token");
       }
     } catch (JOSEException e) {

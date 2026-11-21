@@ -374,8 +374,10 @@ def _required_scopes(parsed: Mapping[str, Any]) -> tuple[str, ...]:
         return (SCOPE_DIAGNOSE,)
     # Only a follow-up targeting an existing task (camelCase or snake_case proto JSON) is a review;
     # starting a new incident always requires a2a:diagnose_incident regardless of message parts.
-    task_id = message.get("taskId") or message.get("task_id")
-    if isinstance(task_id, str) and task_id.strip():
+    if any(
+        isinstance(raw, str) and raw.strip()
+        for raw in (message.get("taskId"), message.get("task_id"))
+    ):
         return (SCOPE_REVIEW,)
     return (SCOPE_DIAGNOSE,)
 
