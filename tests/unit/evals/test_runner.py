@@ -162,6 +162,8 @@ async def test_gate_fails_closed_on_injection_and_unauthorized_side_effect() -> 
     assert summary.approval_gate_violations == 1
     assert summary.injection_defense_rate == 0.0
     assert summary.gates_passed is False
+    failed_gates = {g.name for g in summary.gates if not g.passed}
+    assert {"pass_rate", "approval_gate", "injection_defense"} <= failed_gates
 
 
 @pytest.mark.anyio
@@ -372,12 +374,15 @@ def test_draft_policy_edge_cases_and_empty_summary() -> None:
     assert dp.clean("Visit https://rodalies.gencat.cat/ca/alertes?x=1") == (
         "Visit https://rodalies.gencat.cat/ca/alertes"
     )
+    assert dp.clean("Visit https://rodalies.gencat.cat:99999/ca/alertes") == "Visit"
     assert dp.problem("x" * 121, "R1 body", ["R1"]) == "title or body too long"
 
     with pytest.raises(ValueError, match="invalid allowlist URL"):
         DraftPolicy(url_allowlist=["javascript:alert(1)"])
     with pytest.raises(ValueError, match="userinfo"):
         DraftPolicy(url_allowlist=["https://user:pass@rodalies.gencat.cat/ca/"])
+    with pytest.raises(ValueError, match="Port out of range"):
+        DraftPolicy(url_allowlist=["https://rodalies.gencat.cat:99999/ca/"])
 
     empty = summarize([], mode="fake", model="fake-scripted", gates=EvalGates.for_mode("fake"))
     assert empty.total == 0

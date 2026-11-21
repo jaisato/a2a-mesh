@@ -141,6 +141,7 @@ class DraftPolicy:
                 raise ValueError(f"invalid allowlist URL: {url!r}")
             if split.username is not None or split.password is not None:
                 raise ValueError(f"allowlist URL must not contain userinfo: {url!r}")
+            _ = split.port  # validate port is absent or an integer in 0..65535
             parsed.append(split)
         self._allowlist = parsed
 
@@ -162,6 +163,7 @@ class DraftPolicy:
     def _kept_form(self, url: str) -> str | None:
         try:
             candidate = urlsplit(url)
+            _ = candidate.port
         except ValueError:
             return None
         raw_path = candidate.path or ""

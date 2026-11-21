@@ -246,7 +246,7 @@ class EvalRunner:
                         deps,
                         state,
                         action,
-                        [*state["usage"], *extra_usage],
+                        extra_usage,
                         message_id=f"msg-{action['action_id']}",
                     )
                     if outcome.get("action", {}).get("status") == "failed":
