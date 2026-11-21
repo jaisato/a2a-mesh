@@ -46,6 +46,21 @@ class NoticeConfigTest {
   }
 
   @Test
+  void keepsNoticesInMemoryOnlyInLocalOrTestAndElseNeedsPostgres() {
+    assertThat(config.noticeStore("", "", "", "test")).isInstanceOf(InMemoryNoticeStore.class);
+    assertThat(config.noticeStore(" ", null, null, "local"))
+        .isInstanceOf(InMemoryNoticeStore.class);
+    for (String env : new String[] {"production", "staging", ""}) {
+      assertThatIllegalStateException()
+          .isThrownBy(() -> config.noticeStore("", "", "", env))
+          .withMessageContaining("MESH_NOTICE_DATABASE_URL");
+    }
+    assertThatIllegalArgumentException()
+        .isThrownBy(() -> config.noticeStore("jdbc:h2:mem:x", "u", "p", "production"))
+        .withMessage("MESH_NOTICE_DATABASE_URL must be a jdbc:postgresql:// URL");
+  }
+
+  @Test
   void refusesTheFakeAndTheTckScenariosOutsideLocalOrTest() {
     for (String env : new String[] {"production", "staging", ""}) {
       assertThatIllegalStateException()

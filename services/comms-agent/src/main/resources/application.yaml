@@ -27,6 +27,12 @@ mesh:
     # How long a repeated messageId waits for its first delivery; below the orchestrator's 60 s A2A
     # client timeout, so a hung first delivery fails the repeat clearly instead of timing it out.
     repeat-timeout: ${MESH_A2A_REPEAT_TIMEOUT:45s}
+  notice-store:
+    # Published notices in Postgres (jdbc:postgresql://postgres:5432/mesh_comms, owned by the
+    # mesh_comms role); empty means in memory, which only MESH_ENV=local or test accepts.
+    url: ${MESH_NOTICE_DATABASE_URL:}
+    user: ${MESH_NOTICE_DATABASE_USER:}
+    password: ${MESH_NOTICE_DATABASE_PASSWORD:}
   notice:
     llm-timeout: ${MESH_NOTICE_LLM_TIMEOUT:20s}
     max-attempts: 2

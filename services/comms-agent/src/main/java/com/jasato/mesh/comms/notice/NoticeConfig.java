@@ -67,6 +67,23 @@ public class NoticeConfig {
     return new NoticeService(ChatClient.create(chatModel), agent, llm, notice, validator);
   }
 
+  /**
+   * Published notices: Postgres when {@code MESH_NOTICE_DATABASE_URL} is set, otherwise in memory,
+   * which forgets them on restart and so runs only with {@code MESH_ENV=local} or {@code test}.
+   */
+  @Bean
+  NoticeStore noticeStore(
+      @Value("${mesh.notice-store.url:}") String url,
+      @Value("${mesh.notice-store.user:}") String user,
+      @Value("${mesh.notice-store.password:}") String password,
+      @Value("${mesh.env:production}") String env) {
+    if (isBlank(url)) {
+      requireNonProduction(env, "An empty MESH_NOTICE_DATABASE_URL (in-memory notice store)");
+      return new InMemoryNoticeStore();
+    }
+    return PostgresNoticeStore.connect(url, user, password);
+  }
+
   /** The skill, behind the TCK scenarios only when {@code make conformance} asks for them. */
   @Bean
   AgentExecutor agentExecutor(

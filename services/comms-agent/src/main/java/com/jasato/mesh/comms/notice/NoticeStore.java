@@ -1,0 +1,81 @@
+package com.jasato.mesh.comms.notice;
+
+import com.jasato.mesh.comms.approval.Rejection;
+import com.jasato.mesh.comms.contracts.NoticeDraft;
+import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
+/**
+ * Where approved notices are published, once per {@code notice_id}, together with the jti that
+ * approved them (ADR-0006: a jti binds one payload). Implementations apply these rules atomically:
+ * the same jti with the same payload hash gets the first result back (a redelivery); the same jti
+ * with another payload is {@code approval_jti_reused}; the same {@code notice_id} with the same
+ * payload hash (a second approval) gets the first result back; the same {@code notice_id} with
+ * another payload hash is {@code notice_conflict}.
+ */
+interface NoticeStore {
+
+  String JTI_REUSED = Rejection.JTI_REUSED.code();
+  String CONFLICT = "notice_conflict";
+
+  /**
+   * Publishes {@code publication} unless an earlier one already did.
+   *
+   * @return what was published first for this notice
+   * @throws Rejected with {@code approval_jti_reused} or {@code notice_conflict}
+   */
+  Published publish(Publication publication);
+
+  /** The {@code limit} most recently published notices, newest first. */
+  List<FeedEntry> latest(int limit);
+
+  /** A notice to publish, as approved, with its approval's jti and the notice's JCS hash. */
+  record Publication(
+      NoticeDraft notice, String actionId, String jti, String payloadSha256, Instant publishedAt) {}
+
+  /** A {@code published-notice.v1} payload. */
+  record Published(
+      String noticeId,
+      String incidentId,
+      String language,
+      String publishedAt,
+      List<String> channels) {}
+
+  /** One notice of the public feed: what passengers read, nothing about its approval. */
+  record FeedEntry(
+      String noticeId,
+      String incidentId,
+      String language,
+      String title,
+      String body,
+      List<String> lines,
+      List<String> channels,
+      NoticeDraft.AiDisclosure aiDisclosure,
+      String publishedAt) {
+
+    Published published() {
+      return new Published(noticeId, incidentId, language, publishedAt, channels);
+    }
+  }
+
+  /** RFC 3339 in UTC, as {@code published_at} carries it. */
+  static String timestamp(Instant instant) {
+    return DateTimeFormatter.ISO_INSTANT.format(instant);
+  }
+
+  /** The store refused the publication with a fixed reason code. */
+  final class Rejected extends RuntimeException {
+
+    private final String reason;
+
+    Rejected(String reason) {
+      super(reason, null, false, false);
+      this.reason = reason;
+    }
+
+    String reason() {
+      return reason;
+    }
+  }
+}
