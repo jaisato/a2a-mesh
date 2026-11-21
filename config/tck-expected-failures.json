@@ -4,5 +4,6 @@
   },
   "ops-agent": {
     "DM-SERIAL-001": "TCK false positive a2aproject/a2a-tck#275 (fix open in #278): it also checks the keys of metadata, a google.protobuf.Struct, and flags the snake_case keys of mesh.usage (usage.v1)."
-  }
+  },
+  "diagnosis-agent": {}
 }

@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ from a2a.types import (
     OAuth2SecurityScheme,
     OAuthFlows,
     Part,
+    Role,
     SecurityRequirement,
     SecurityScheme,
     SendMessageRequest,
@@ -55,6 +57,7 @@ from a2a.types import (
 from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
 from a2a.utils.errors import (
     JSON_RPC_ERROR_CODE_MAP,
+    InternalError,
     InvalidParamsError,
     TaskNotFoundError,
     UnsupportedOperationError,
@@ -66,7 +69,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from a2a_mesh import __version__
-from a2a_mesh.adapters.a2a_client import from_struct
+from a2a_mesh.adapters.a2a_client import from_struct, to_value
 from a2a_mesh.contracts import ContractError, validate
 from a2a_mesh.diagnosis.graph import AGENT_NAME
 from a2a_mesh.diagnosis.settings import Backends
@@ -81,10 +84,12 @@ from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import (
+    MESH_ENV,
     AuthenticatedCaller,
     BearerAuthError,
     BearerTokenVerifier,
     load_private_key,
+    mesh_env,
     public_jwk,
     require_any_scope,
     require_test_env,
@@ -102,6 +107,7 @@ __all__ = [
     "SCOPE_DIAGNOSE",
     "SCOPE_REVIEW",
     "SKILL",
+    "ConformanceExecutor",
     "DiagnosisExecutor",
     "DiagnosisRequestHandler",
     "IncidentStarter",
@@ -282,6 +288,113 @@ class DiagnosisExecutor(AgentExecutor):
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
+class ConformanceExecutor(AgentExecutor):
+    """A2A TCK 1.0.0.alpha3 executor scenarios selected by ``messageId`` prefix (``tck-*``).
+
+    Wired only when ``MESH_A2A_CONFORMANCE_SCENARIOS=true`` in ``MESH_ENV=local|test`` (used by
+    ``make conformance``); every other message delegates to ``DiagnosisExecutor``.
+    """
+
+    def __init__(self, delegate: AgentExecutor) -> None:
+        self._delegate = delegate
+
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        message = context.message
+        message_id = message.message_id if message is not None else ""
+        task_id, context_id = context.task_id or "", context.context_id or ""
+        updater = TaskUpdater(event_queue, task_id, context_id)
+        history = [message] if message is not None else []
+        is_tck_task = context.current_task is not None and WORKFLOW_METADATA_KEY not in from_struct(
+            context.current_task.metadata
+        )
+        if context.current_task is not None and not is_tck_task:
+            await self._delegate.execute(context, event_queue)
+            return
+
+        # Longest prefixes first: tck-artifact-file-url also starts with tck-artifact-file.
+        if message_id.startswith("tck-message-response"):
+            await event_queue.enqueue_event(
+                Message(
+                    message_id=str(uuid.uuid4()),
+                    context_id=context_id,
+                    role=Role.ROLE_AGENT,
+                    parts=[Part(text="Direct message response")],
+                )
+            )
+            return
+        if message_id.startswith("tck-reject-task"):
+            raise InternalError(message="rejected")
+        if message_id.startswith("tck-complete-task"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.complete(updater.new_agent_message([Part(text="Hello from TCK")]))
+            return
+        if message_id.startswith("tck-artifact-text"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.add_artifact([Part(text="Generated text content")])
+            await updater.complete()
+            return
+        if message_id.startswith("tck-artifact-file-url"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.add_artifact(
+                [
+                    Part(
+                        url="https://example.com/output.txt",
+                        filename="output.txt",
+                        media_type="text/plain",
+                    )
+                ]
+            )
+            await updater.complete()
+            return
+        if message_id.startswith("tck-artifact-file"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.add_artifact(
+                [Part(raw=b"tck", filename="output.txt", media_type="text/plain")]
+            )
+            await updater.complete()
+            return
+        if message_id.startswith("tck-artifact-data"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.add_artifact([Part(data=to_value({"key": "value", "count": 42}))])
+            await updater.complete()
+            return
+        if message_id.startswith("tck-input-required"):
+            if context.current_task is None:
+                await event_queue.enqueue_event(
+                    new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+                )
+            await updater.requires_input()
+            return
+        if is_tck_task:
+            await updater.complete(updater.new_agent_message([Part(text="TCK follow-up complete")]))
+            return
+        await self._delegate.execute(context, event_queue)
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        if context.current_task is not None and WORKFLOW_METADATA_KEY not in from_struct(
+            context.current_task.metadata
+        ):
+            updater = TaskUpdater(event_queue, context.task_id or "", context.context_id or "")
+            await updater.cancel()
+            return
+        await self._delegate.cancel(context, event_queue)
+
+
 class DiagnosisRequestHandler(TracedRequestHandler):
     """The traced SDK handler, with reviews routed to the run's Update before the SDK sees them.
 
@@ -292,12 +405,20 @@ class DiagnosisRequestHandler(TracedRequestHandler):
     answered as a success without the Update having accepted it.
     """
 
-    def __init__(self, runner: IncidentStarter, store: TaskStore, card: AgentCard) -> None:
-        super().__init__(
-            agent_executor=DiagnosisExecutor(runner), task_store=store, agent_card=card
-        )
+    def __init__(
+        self,
+        runner: IncidentStarter,
+        store: TaskStore,
+        card: AgentCard,
+        *,
+        conformance: bool = False,
+    ) -> None:
+        base: AgentExecutor = DiagnosisExecutor(runner)
+        executor: AgentExecutor = ConformanceExecutor(base) if conformance else base
+        super().__init__(agent_executor=executor, task_store=store, agent_card=card)
         self._runner = runner
         self._store = store
+        self._conformance = conformance
 
     async def _dispatch_message(
         self, params: SendMessageRequest, context: ServerCallContext
@@ -309,8 +430,15 @@ class DiagnosisRequestHandler(TracedRequestHandler):
         review_shaped = isinstance(submission, dict) and (
             "review_id" in submission or "decisions" in submission
         )
-        if task is None or not (
-            review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+        is_tck_task = (
+            self._conformance
+            and task is not None
+            and WORKFLOW_METADATA_KEY not in from_struct(task.metadata)
+        )
+        if (
+            task is None
+            or is_tck_task
+            or not (review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED)
         ):
             if isinstance(caller, AuthenticatedCaller) and SCOPE_DIAGNOSE not in caller.scopes:
                 raise InvalidParamsError(message="insufficient_scope")
@@ -334,6 +462,9 @@ class DiagnosisRequestHandler(TracedRequestHandler):
         task = await self._store.get(params.id, context)
         if task is None:
             raise TaskNotFoundError()
+        if self._conformance and WORKFLOW_METADATA_KEY not in from_struct(task.metadata):
+            cancelled: Task | None = await super().on_cancel_task(params, context)
+            return cancelled
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
@@ -465,8 +596,9 @@ def build_app(
     store: TaskStore,
     *,
     verifier: BearerTokenVerifier | None = None,
+    conformance: bool = False,
 ) -> Starlette:
-    handler = DiagnosisRequestHandler(runner, store, card)
+    handler = DiagnosisRequestHandler(runner, store, card, conformance=conformance)
     document = dict(jwks)
 
     async def serve_jwks(_request: Request) -> JSONResponse:
@@ -510,6 +642,15 @@ class ServerSettings:
     auth_jwks_url: str | None = None
     auth_audience: str = DEFAULT_AUDIENCE
     card_token_url: str = DEFAULT_TOKEN_URL
+    conformance: bool = False
+    env: str = "production"
+
+    def __post_init__(self) -> None:
+        env_map = {MESH_ENV: self.env}
+        if self.auth_disabled:
+            require_test_env("MESH_AUTH_DISABLED=true", env_map)
+        if self.conformance:
+            require_test_env("MESH_A2A_CONFORMANCE_SCENARIOS=true", env_map)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "ServerSettings":
@@ -529,6 +670,9 @@ class ServerSettings:
                 raise ValueError("MESH_AUTH_ISSUER is required when authentication is enabled")
             if not auth_jwks_url:
                 raise ValueError("MESH_AUTH_JWKS_URL is required when authentication is enabled")
+        conformance = (values.get("MESH_A2A_CONFORMANCE_SCENARIOS") or "").strip().lower() == "true"
+        if conformance:
+            require_test_env("MESH_A2A_CONFORMANCE_SCENARIOS=true", values)
         auth_audience = (values.get("MESH_AUTH_AUDIENCE") or DEFAULT_AUDIENCE).strip()
         explicit_token_url = (values.get("MESH_AUTH_TOKEN_URL") or "").strip()
         if explicit_token_url:
@@ -547,6 +691,8 @@ class ServerSettings:
             auth_jwks_url=auth_jwks_url,
             auth_audience=auth_audience,
             card_token_url=card_token_url,
+            conformance=conformance,
+            env=mesh_env(values),
         )
 
 
@@ -571,7 +717,17 @@ async def build_runtime(settings: ServerSettings) -> tuple[Starlette, TaskStateS
         )
     store = settings.backends.store(create_table=True)
     runner = TemporalRunner(await settings.backends.temporal(), store, load_policy())
-    return build_app(card, {"keys": [jwk]}, runner, store, verifier=verifier), store
+    return (
+        build_app(
+            card,
+            {"keys": [jwk]},
+            runner,
+            store,
+            verifier=verifier,
+            conformance=settings.conformance,
+        ),
+        store,
+    )
 
 
 async def _serve(settings: ServerSettings) -> None:  # pragma: no cover - exercised by compose

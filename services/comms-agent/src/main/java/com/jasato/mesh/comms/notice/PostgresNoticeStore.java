@@ -5,6 +5,7 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -14,6 +15,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -47,12 +49,22 @@ final class PostgresNoticeStore implements NoticeStore, AutoCloseable {
         notice_id      text NOT NULL REFERENCES published_notices (notice_id),
         payload_sha256 text NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS drafted_messages (
+        message_id     text NOT NULL,
+        input_sha256   text NOT NULL,
+        drafts_json    jsonb NOT NULL,
+        created_at     timestamptz NOT NULL,
+        PRIMARY KEY (message_id, input_sha256)
+      );
       """;
 
   private static final String COLUMNS =
       "notice_id, incident_id, language, title, body, lines, channels, ai_disclosure, published_at";
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final JsonMapper SNAKE =
+      JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
   private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {};
+  private static final TypeReference<List<NoticeService.Drafted>> DRAFTS = new TypeReference<>() {};
 
   private final HikariDataSource dataSource;
   private final JdbcTemplate jdbc;
@@ -167,6 +179,45 @@ final class PostgresNoticeStore implements NoticeStore, AutoCloseable {
             + " FROM published_notices ORDER BY published_at DESC, notice_id DESC LIMIT ?",
         PostgresNoticeStore::entry,
         limit);
+  }
+
+  @Override
+  public Optional<List<NoticeService.Drafted>> findDrafted(String messageId, String inputSha256) {
+    return jdbc
+        .query(
+            "SELECT drafts_json::text FROM drafted_messages"
+                + " WHERE message_id = ? AND input_sha256 = ?",
+            (row, idx) -> SNAKE.readValue(row.getString(1), DRAFTS),
+            messageId,
+            inputSha256)
+        .stream()
+        .findFirst()
+        .map(List::copyOf);
+  }
+
+  @Override
+  public List<NoticeService.Drafted> saveDrafted(
+      String messageId, String inputSha256, List<NoticeService.Drafted> drafts, Instant createdAt) {
+    List<NoticeService.Drafted> copy = List.copyOf(drafts);
+    String encoded = SNAKE.writeValueAsString(copy);
+    return transactions.execute(status -> {
+      jdbc.update(
+          "INSERT INTO drafted_messages (message_id, input_sha256, drafts_json, created_at)"
+              + " VALUES (?, ?, ?::jsonb, ?)"
+              + " ON CONFLICT (message_id, input_sha256) DO NOTHING",
+          messageId,
+          inputSha256,
+          encoded,
+          OffsetDateTime.ofInstant(createdAt, ZoneOffset.UTC));
+      String stored =
+          jdbc.queryForObject(
+              "SELECT drafts_json::text FROM drafted_messages"
+                  + " WHERE message_id = ? AND input_sha256 = ?",
+              String.class,
+              messageId,
+              inputSha256);
+      return List.copyOf(SNAKE.readValue(stored, DRAFTS));
+    });
   }
 
   private static FeedEntry entry(ResultSet row, int index) throws SQLException {

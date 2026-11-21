@@ -136,7 +136,7 @@ public class NoticeConfig {
       @Value("${mesh.env:production}") String env) {
     AgentExecutor skill =
         new SkillRouter(
-            new DraftNoticeExecutor(validator, notices, repeatTimeout),
+            new DraftNoticeExecutor(validator, notices, repeatTimeout, store, clock),
             new PublishNoticeExecutor(
                 validator,
                 verifier,

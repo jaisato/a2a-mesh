@@ -78,7 +78,9 @@ SIDE_EFFECT: Final = "side_effect"
 REPORT_REVIEWED: Final = "report_reviewed"
 AWAITING: Final = "awaiting human review"
 _STAGES: Final = (("reminded", "review reminder"), ("escalated", "review escalated"))
-DELEGATION_ATTEMPTS: Final = 4
+# 6 attempts with 2s/4s/8s/16s/30s exponential backoff (~60s total): survives a cold JVM restart of
+# comms-agent (~15s) during delegation without silently degrading to outcome="partial".
+DELEGATION_ATTEMPTS: Final = 6
 _ID_HASH_CHARS: Final = 16
 
 # LLM and tool nodes: LLM failures already degrade to the deterministic fallback inside the node;

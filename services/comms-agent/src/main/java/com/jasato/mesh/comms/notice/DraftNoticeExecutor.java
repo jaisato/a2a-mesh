@@ -5,11 +5,13 @@ import com.jasato.mesh.comms.contracts.ContractValidator;
 import com.jasato.mesh.comms.contracts.ContractViolationException;
 import com.jasato.mesh.comms.contracts.DraftNoticeInput;
 import com.jasato.mesh.comms.contracts.Usage;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
@@ -21,7 +23,10 @@ import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
 import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.TextPart;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -40,6 +45,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
   static final String SKILL_KEY = "mesh.skill";
   static final String USAGE_KEY = "mesh.usage";
 
+  private static final Logger LOG = LoggerFactory.getLogger(DraftNoticeExecutor.class);
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final JsonMapper SNAKE =
       JsonMapper.builder().propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE).build();
@@ -48,38 +54,67 @@ public class DraftNoticeExecutor implements AgentExecutor {
   private final ContractValidator validator;
   private final NoticeService notices;
   private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats;
+  private final NoticeStore store;
+  private final Clock clock;
 
   /**
    * @param repeatTimeout how long a repeated message waits for its first delivery's drafts
    */
   public DraftNoticeExecutor(
       ContractValidator validator, NoticeService notices, Duration repeatTimeout) {
+    this(validator, notices, repeatTimeout, null, Clock.systemUTC());
+  }
+
+  /**
+   * @param repeatTimeout how long a repeated message waits for its first delivery's drafts
+   * @param store durable store persisting drafted outputs per {@code (messageId, inputSha256)}
+   *     across process restarts, or {@code null} for in-process deduplication only
+   */
+  public DraftNoticeExecutor(
+      ContractValidator validator,
+      NoticeService notices,
+      Duration repeatTimeout,
+      NoticeStore store,
+      Clock clock) {
     this.validator = validator;
     this.notices = notices;
     this.repeats = new RepeatedMessages<>(RepeatedMessages.CAPACITY, repeatTimeout);
+    this.store = store;
+    this.clock = clock == null ? Clock.systemUTC() : clock;
   }
+
+  private record ValidatedInput(DraftNoticeInput input, String sha256) {}
 
   @Override
   public void execute(RequestContext context, AgentEmitter emitter) {
     Message message = context.getMessage();
-    DraftNoticeInput input;
+    ValidatedInput validated;
     try {
-      input = read(message);
+      validated = read(message);
     } catch (InvalidInputException e) {
       fail(emitter, e.getMessage());
       return;
     }
+    DraftNoticeInput input = validated.input();
     List<String> unsupported = notices.unsupported(input);
     if (!unsupported.isEmpty()) {
       fail(emitter, "unsupported language(s): " + String.join(", ", unsupported));
       return;
     }
-    // A delegation retried with the same messageId gets the same drafts, paid once.
+    String messageId = message.messageId();
+    // A delegation retried with the same messageId gets the same drafts, paid once — even across
+    // a comms-agent restart when backed by PostgresNoticeStore.
     List<NoticeService.Drafted> drafts;
     try {
-      drafts = repeats.answer(message.messageId(), input, () -> notices.draft(input));
+      drafts =
+          repeats.answer(
+              messageId, input, () -> draftDurably(messageId, validated.sha256(), input));
     } catch (RepeatedMessages.StillRunningException e) {
       fail(emitter, e.getMessage());
+      return;
+    } catch (DraftStoreUnavailableException e) {
+      LOG.warn("draft_notice store unavailable: {}", e.getCause().getClass().getSimpleName());
+      fail(emitter, "draft_store_unavailable");
       return;
     }
     for (NoticeService.Drafted drafted : drafts) {
@@ -116,17 +151,40 @@ public class DraftNoticeExecutor implements AgentExecutor {
             .build());
   }
 
-  private DraftNoticeInput read(Message message) {
+  private List<NoticeService.Drafted> draftDurably(
+      String messageId, String inputSha256, DraftNoticeInput input) {
+    boolean persistable = store != null && messageId != null && !messageId.isEmpty();
+    if (persistable) {
+      try {
+        Optional<List<NoticeService.Drafted>> stored = store.findDrafted(messageId, inputSha256);
+        if (stored.isPresent()) {
+          return stored.get();
+        }
+      } catch (RuntimeException e) {
+        throw new DraftStoreUnavailableException(e);
+      }
+    }
+    List<NoticeService.Drafted> fresh = notices.draft(input);
+    if (!persistable) {
+      return fresh;
+    }
+    try {
+      return store.saveDrafted(messageId, inputSha256, fresh, clock.instant());
+    } catch (RuntimeException e) {
+      throw new DraftStoreUnavailableException(e);
+    }
+  }
+
+  private ValidatedInput read(Message message) {
     List<Part<?>> parts = message == null ? List.of() : message.parts();
     if (parts.size() != 1 || !(parts.getFirst() instanceof DataPart data)) {
       throw new InvalidInputException(
           "draft_notice expects exactly one data part with a " + INPUT + " payload");
     }
-    DraftNoticeInput input;
+    byte[] rawBytes = JSON.writeValueAsBytes(exactNumbers(data.data()));
+    JsonNode tree;
     try {
-      input =
-          validator.read(
-              INPUT, JSON.writeValueAsBytes(exactNumbers(data.data())), DraftNoticeInput.class);
+      tree = validator.validate(INPUT, rawBytes);
     } catch (ContractViolationException e) {
       throw new InvalidInputException(
           "input breaks "
@@ -136,10 +194,11 @@ public class DraftNoticeExecutor implements AgentExecutor {
                   .map(v -> (v.pointer().isEmpty() ? "/" : v.pointer()) + " " + v.keyword())
                   .collect(Collectors.joining(", ")));
     }
+    DraftNoticeInput input = SNAKE.treeToValue(tree, DraftNoticeInput.class);
     if (!input.incident().incidentId().equals(input.diagnosis().incidentId())) {
       throw new InvalidInputException("the diagnosis belongs to another incident");
     }
-    return input;
+    return new ValidatedInput(input, CanonicalJson.sha256Hex(tree));
   }
 
   /**
@@ -169,6 +228,12 @@ public class DraftNoticeExecutor implements AgentExecutor {
   private static final class InvalidInputException extends RuntimeException {
     InvalidInputException(String message) {
       super(message);
+    }
+  }
+
+  private static final class DraftStoreUnavailableException extends RuntimeException {
+    DraftStoreUnavailableException(Throwable cause) {
+      super("draft_store_unavailable", cause);
     }
   }
 }

@@ -51,6 +51,7 @@ mesh-intake = "a2a_mesh.intake:main"
 mesh-console = "a2a_mesh.console.server:main"
 mesh-audit-verify = "a2a_mesh.console.audit:verify_cli"
 mesh-eval = "a2a_mesh.evals.cli:main"
+mesh-reconcile = "a2a_mesh.diagnosis.reconciler:main"
 
 [dependency-groups]
 dev = [
@@ -149,6 +150,7 @@ type = "forbidden"
 source_modules = ["a2a_mesh.contracts"]
 forbidden_modules = [
     "a2a_mesh.adapters",
+    "a2a_mesh.chaos",
     "a2a_mesh.console",
     "a2a_mesh.diagnosis",
     "a2a_mesh.evals",
@@ -178,12 +180,12 @@ source_modules = [
     "a2a_mesh.telemetry",
 ]
 forbidden_modules = [
-    "a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.evals", "a2a_mesh.intake",
-    "a2a_mesh.relay", "a2a_mesh.tools",
+    "a2a_mesh.chaos", "a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.evals",
+    "a2a_mesh.intake", "a2a_mesh.relay", "a2a_mesh.tools",
 ]
 
 [[tool.importlinter.contracts]]
-name = "Production code never imports the trajectory eval harness"
+name = "Production code never imports the trajectory eval or chaos harnesses"
 type = "forbidden"
 source_modules = [
     "a2a_mesh.adapters",
@@ -198,4 +200,4 @@ source_modules = [
     "a2a_mesh.telemetry",
     "a2a_mesh.tools",
 ]
-forbidden_modules = ["a2a_mesh.evals"]
+forbidden_modules = ["a2a_mesh.evals", "a2a_mesh.chaos"]

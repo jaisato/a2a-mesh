@@ -38,6 +38,23 @@ interface NoticeStore {
   /** The {@code limit} most recently published notices, newest first. */
   List<FeedEntry> latest(int limit);
 
+  /**
+   * Returns previously persisted {@code draft_notice} outputs for {@code (messageId, inputSha256)},
+   * surviving process restarts so retried delegations never call the LLM a second time.
+   */
+  default Optional<List<NoticeService.Drafted>> findDrafted(String messageId, String inputSha256) {
+    return Optional.empty();
+  }
+
+  /**
+   * Persists {@code drafts} under {@code (messageId, inputSha256)} if not already recorded, and
+   * returns the stored first-writer result.
+   */
+  default List<NoticeService.Drafted> saveDrafted(
+      String messageId, String inputSha256, List<NoticeService.Drafted> drafts, Instant createdAt) {
+    return List.copyOf(drafts);
+  }
+
   /** A notice to publish, as approved, with its approval's jti and the notice's JCS hash. */
   record Publication(
       NoticeDraft notice, String actionId, String jti, String payloadSha256, Instant publishedAt) {}

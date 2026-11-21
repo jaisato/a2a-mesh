@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the A2A TCK (a2aproject/a2a-tck 1.0.0.alpha3, pinned by commit) at the MUST level over
-# JSON-RPC against one agent of `make up`: conformance.sh [comms-agent|ops-agent] [pytest args].
+# JSON-RPC against one agent of `make up`:
+#   conformance.sh [comms-agent|ops-agent|diagnosis-agent] [pytest args].
 # The TCK trusts the URLs in the Agent Card, which name the in-network host
 # (http://<agent>:8080), so it runs inside the Compose network in the digest-pinned uv image.
 # Reports land in .local/a2a-tck/reports-<agent>/. The run passes when the failed requirements are

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.jasato.mesh.comms.contracts.NoticeDraft;
+import com.jasato.mesh.comms.contracts.Usage;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -160,6 +162,65 @@ abstract class NoticeStoreContract {
     assertThat(newest.aiDisclosure()).isEqualTo(new NoticeDraft.AiDisclosure(true, "Avís amb IA."));
     assertThat(newest.publishedAt()).isEqualTo("2026-11-20T07:52:00.123Z");
     assertThat(store.latest(100)).hasSize(3);
+  }
+
+  @Test
+  void persistsDraftedMessagesIdempotentlyByMessageIdAndInputHash() throws Exception {
+    NoticeStore store = store();
+    List<NoticeService.Drafted> first =
+        List.of(
+            new NoticeService.Drafted(
+                notice("ntc-r2n-ca-draft", "Retards a la R2N."),
+                "llm",
+                null,
+                new Usage("fake-llm", 120, 45, new BigDecimal("0.00012"))),
+            new NoticeService.Drafted(
+                notice("ntc-r2n-es-draft", "Retrasos en la R2N."),
+                "template",
+                "budget",
+                new Usage("template", 0, 0, BigDecimal.ZERO)));
+    List<NoticeService.Drafted> different =
+        List.of(
+            new NoticeService.Drafted(
+                notice("ntc-r2n-ca-second", "Altre contingut R2N."),
+                "llm",
+                null,
+                new Usage("fake-llm", 200, 60, new BigDecimal("0.0002"))));
+
+    assertThat(store.findDrafted("msg-draft-1", "sha-a")).isEmpty();
+    List<NoticeService.Drafted> saved = store.saveDrafted("msg-draft-1", "sha-a", first, FIRST);
+    assertThat(saved).isEqualTo(first);
+    assertThat(store.findDrafted("msg-draft-1", "sha-a")).contains(first);
+
+    // Second save under the same (messageId, inputSha256) returns the first persisted result.
+    assertThat(store.saveDrafted("msg-draft-1", "sha-a", different, LATER)).isEqualTo(first);
+
+    // Different input hash under the same messageId is stored separately.
+    assertThat(store.findDrafted("msg-draft-1", "sha-b")).isEmpty();
+    assertThat(store.saveDrafted("msg-draft-1", "sha-b", different, LATER)).isEqualTo(different);
+    assertThat(store.findDrafted("msg-draft-1", "sha-b")).contains(different);
+
+    // Concurrent saveDrafted on a fresh key converges on one persisted answer.
+    ExecutorService pool = Executors.newFixedThreadPool(8);
+    CountDownLatch start = new CountDownLatch(1);
+    try {
+      List<Future<List<NoticeService.Drafted>>> futures = new ArrayList<>();
+      for (int i = 0; i < 8; i++) {
+        List<NoticeService.Drafted> candidate = i % 2 == 0 ? first : different;
+        futures.add(
+            pool.submit(() -> {
+              start.await();
+              return store.saveDrafted("msg-race", "sha-race", candidate, FIRST);
+            }));
+      }
+      start.countDown();
+      List<NoticeService.Drafted> winner = futures.getFirst().get(30, TimeUnit.SECONDS);
+      for (Future<List<NoticeService.Drafted>> f : futures) {
+        assertThat(f.get(30, TimeUnit.SECONDS)).isEqualTo(winner);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
   }
 
   static NoticeStore.Publication publication(NoticeDraft notice, String jti, Instant at) {

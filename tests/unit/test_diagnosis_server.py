@@ -880,3 +880,121 @@ async def test_handler_and_executor_enforce_scopes_in_depth() -> None:
     await DiagnosisExecutor(starter).execute(req_ctx, queue)
     assert starter.started == []
     assert queue.events[-1].status.state == TaskState.TASK_STATE_REJECTED
+
+
+@pytest.mark.anyio
+async def test_conformance_scenarios_work_in_test_and_are_refused_in_production() -> None:
+    from a2a_mesh.diagnosis.settings import Backends
+    from a2a_mesh.security import ProductionGuardError
+
+    with pytest.raises(ProductionGuardError, match="MESH_A2A_CONFORMANCE_SCENARIOS"):
+        ServerSettings.from_env(
+            {
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+                "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+                "MESH_AUTH_JWKS_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
+                "MESH_TEMPORAL_CODEC_KEY": "a" * 64,
+                "MESH_A2A_CONFORMANCE_SCENARIOS": "true",
+            }
+        )
+
+    dummy_backends = Backends(
+        temporal_address="localhost:7233",
+        temporal_namespace="default",
+        db_url="sqlite+aiosqlite:///:memory:",
+        db_password="p",
+    )
+    with pytest.raises(ProductionGuardError, match="MESH_A2A_CONFORMANCE_SCENARIOS"):
+        ServerSettings(
+            "http://diagnosis:8080", Path("/k.pem"), 8080, dummy_backends, conformance=True
+        )
+    with pytest.raises(ProductionGuardError, match="MESH_AUTH_DISABLED"):
+        ServerSettings(
+            "http://diagnosis:8080", Path("/k.pem"), 8080, dummy_backends, auth_disabled=True
+        )
+
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    app = build_app(card, {"keys": [key.jwk]}, starter, store, conformance=True)
+    async with _client(app) as http:
+        for mid, expected_state in (
+            ("tck-complete-task-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-text-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-file-url-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-file-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-data-1", "TASK_STATE_COMPLETED"),
+        ):
+            res = (await http.post("/", json=_send({"unused": 1}, mid))).json()
+            assert res["result"]["task"]["status"]["state"] == expected_state
+
+        msg_res = (await http.post("/", json=_send({"unused": 1}, "tck-message-response-1"))).json()
+        assert msg_res["result"]["message"]["parts"][0]["text"] == "Direct message response"
+
+        rej_res = (await http.post("/", json=_send({"unused": 1}, "tck-reject-task-1"))).json()
+        assert "error" in rej_res
+
+        # Multi-turn TCK input-required -> follow-up completes, and CancelTask cancels a TCK task.
+        inp_res = (await http.post("/", json=_send({"unused": 1}, "tck-input-required-1"))).json()
+        t_id = inp_res["result"]["task"]["id"]
+        ctx_id = inp_res["result"]["task"]["contextId"]
+        assert inp_res["result"]["task"]["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+
+        follow = _send({"follow": "up"}, "follow-up-1")
+        follow["params"]["message"] |= {"taskId": t_id, "contextId": ctx_id}
+        done = (await http.post("/", json=follow)).json()
+        assert done["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+
+        inp2 = (await http.post("/", json=_send({"unused": 1}, "tck-input-required-2"))).json()
+        t2_id = inp2["result"]["task"]["id"]
+        canceled = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c-tck",
+                    "method": "CancelTask",
+                    "params": {"id": t2_id},
+                },
+            )
+        ).json()
+        assert canceled["result"]["status"]["state"] == "TASK_STATE_CANCELED"
+
+        # Non-tck message still delegates to DiagnosisExecutor and starts a real incident.
+        real = (await http.post("/", json=_send(_request(), "real-incident-1"))).json()
+        real_id = real["result"]["task"]["id"]
+        real_ctx = real["result"]["task"]["contextId"]
+        assert real["result"]["task"]["status"]["state"] == "TASK_STATE_WORKING"
+        assert len(starter.started) == 1
+
+        # CancelTask on a real workflow task is still refused even when conformance=True.
+        cancel_real = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c-real",
+                    "method": "CancelTask",
+                    "params": {"id": real_id},
+                },
+            )
+        ).json()
+        assert "error" in cancel_real
+
+        # A tck-* review follow-up targeting a real workflow task routes to review, not TCK.
+        hijack = _send({"review_id": "rev-1", "decisions": []}, "tck-complete-task-hijack")
+        hijack["params"]["message"] |= {"taskId": real_id, "contextId": real_ctx}
+        await http.post("/", json=hijack)
+        assert len(starter.reviews) == 1
+        assert starter.reviews[0][1] == {"review_id": "rev-1", "decisions": []}
+        stored_real = await store.get(real_id, ServerCallContext())
+        assert stored_real is not None
+        assert stored_real.status.state == TaskState.TASK_STATE_WORKING
+
+        # A non-review tck-* follow-up on a real workflow task also cannot complete via Conformance.
+        non_rev = _send({"unused": 1}, "tck-complete-task-hijack-2")
+        non_rev["params"]["message"] |= {"taskId": real_id, "contextId": real_ctx}
+        await http.post("/", json=non_rev)
+        stored_real_after = await store.get(real_id, ServerCallContext())
+        assert stored_real_after is not None
+        assert stored_real_after.status.state != TaskState.TASK_STATE_COMPLETED
