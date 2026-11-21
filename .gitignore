@@ -2,8 +2,16 @@
 .env
 .env.*
 !.env.example
+!.env.prod.example
 .local/
 .worktrees/
+
+# Terraform state and local secrets
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
 
 # Python
 .venv/

@@ -1,0 +1,181 @@
+# Production overlay for a single Hetzner VPS (~3 GB RAM budget, zero published host ports):
+#   docker compose --env-file docker/versions.env --env-file .env.prod \
+#     -f compose.yaml -f compose.prod.yaml up --no-build --detach --wait --wait-timeout 300
+#
+# Never combine this file with compose.local.yaml or compose.conformance.yaml:
+# - Uses prebuilt GHCR images pinned by release tag (MESH_IMAGE_TAG, e.g. v0.1.0).
+# - Pins MESH_ENV=production on every service (refuses fake LLM, synthetic world, in-memory stores,
+#   test approver keys, fault points, MESH_AUTH_DISABLED and MESH_A2A_CONFORMANCE_SCENARIOS).
+# - Mounts production secrets from ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets} owned by 10001:10001
+#   (0600 for private keys, 0644 for public JWKS/trust; see scripts/prepare-prod-secrets.sh).
+# - Publishes ZERO host ports: all external HTTPS traffic enters via Cloudflare Tunnel (cloudflared)
+#   to console:8080 (mesh.jasato.com) and keycloak:8080 (auth.mesh.jasato.com), with Cloudflare
+#   Access protecting operator routes and bypassing /avisos (infra/terraform/).
+# - Sets bounded memory + swap (memswap_limit == mem_limit), pids_limit and log rotation on every
+#   service; diagnosis-agent restarts cleanly if its SDK ActiveTask cache ever approaches 320 MiB
+#   (all A2A tasks live durably in Postgres).
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  comms-agent:
+    image: ghcr.io/jaisato/a2a-mesh/comms-agent:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_LLM_PROVIDER: openai
+      MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:?set MESH_LLM_BASE_URL}
+      MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:?set MESH_LLM_API_KEY}
+      MESH_LLM_MODEL: ${MESH_LLM_MODEL:?set MESH_LLM_MODEL}
+      MESH_AUTH_ISSUER: https://${MESH_AUTH_HOSTNAME:-auth.mesh.jasato.com}/realms/mesh
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  ops-agent:
+    image: ghcr.io/jaisato/a2a-mesh/ops-agent:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 128
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_AUTH_ISSUER: https://${MESH_AUTH_HOSTNAME:-auth.mesh.jasato.com}/realms/mesh
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  mesh-tools:
+    image: ghcr.io/jaisato/a2a-mesh/python:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 128
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_WORLD: rodalies-pulse
+      MESH_RODALIES_URL: ${MESH_RODALIES_URL:?set MESH_RODALIES_URL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  postgres:
+    # Sized above the 300.5 MiB measured across 7 databases after 350 live chaos incidents (PR 14).
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 256
+    logging: *prod-logging
+
+  postgres-init:
+    pids_limit: 64
+    logging: *prod-logging
+
+  temporal-schema:
+    pids_limit: 64
+    logging: *prod-logging
+
+  temporal:
+    mem_limit: 320m
+    memswap_limit: 320m
+    pids_limit: 256
+    logging: *prod-logging
+
+  temporal-namespace:
+    pids_limit: 64
+    logging: *prod-logging
+
+  diagnosis-agent:
+    image: ghcr.io/jaisato/a2a-mesh/python:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    # PR 6 follow-up: bounded RSS + no swap + restart: unless-stopped recycles the process cleanly
+    # if a2a-sdk's in-memory ActiveTask map ever fills after thousands of incidents; Postgres owns
+    # every task so restarts lose zero state.
+    mem_limit: 320m
+    memswap_limit: 320m
+    pids_limit: 192
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_AUTH_ISSUER: https://${MESH_AUTH_HOSTNAME:-auth.mesh.jasato.com}/realms/mesh
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  diagnosis-worker:
+    image: ghcr.io/jaisato/a2a-mesh/python:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 320m
+    memswap_limit: 320m
+    pids_limit: 192
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_LLM_PROVIDER: openai
+      MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:?set MESH_LLM_BASE_URL}
+      MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:?set MESH_LLM_API_KEY}
+      MESH_LLM_MODEL: ${MESH_LLM_MODEL:?set MESH_LLM_MODEL}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  keycloak:
+    image: ghcr.io/jaisato/a2a-mesh/keycloak:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 256
+    logging: *prod-logging
+    environment:
+      KC_HOSTNAME: https://${MESH_AUTH_HOSTNAME:-auth.mesh.jasato.com}
+      MESH_CONSOLE_PUBLIC_URL: https://${MESH_PUBLIC_HOSTNAME:-mesh.jasato.com}
+
+  console:
+    image: ghcr.io/jaisato/a2a-mesh/python:${MESH_IMAGE_TAG:?set MESH_IMAGE_TAG (e.g. v0.1.0)}
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 128
+    logging: *prod-logging
+    environment:
+      MESH_ENV: production
+      MESH_CONSOLE_PUBLIC_URL: https://${MESH_PUBLIC_HOSTNAME:-mesh.jasato.com}
+      MESH_OIDC_ISSUER: https://${MESH_AUTH_HOSTNAME:-auth.mesh.jasato.com}/realms/mesh
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+
+  # Outbound-only Cloudflare Tunnel connector (infra/terraform/): routes mesh.jasato.com ->
+  # console:8080 and auth.mesh.jasato.com -> keycloak:8080 without exposing any VPS port.
+  cloudflared:
+    image: ${CLOUDFLARED_IMAGE:?pass --env-file docker/versions.env}
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: "65532:65532"
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 64
+    logging: *prod-logging
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:2000", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN}
+      TUNNEL_MANAGEMENT_DIAGNOSTICS: "false"
+    depends_on:
+      console:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+# Production secrets directory owned by uid 10001:10001 (0600 for private .pem keys, 0644 for
+# public trust.json and console-approver.jwks.json). Never includes approver-test.pem.
+secrets:
+  comms_agent_signing_key:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/comms-agent.pem
+  diagnosis_agent_signing_key:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/diagnosis-agent.pem
+  ops_agent_signing_key:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/ops-agent.pem
+  console_approval_signing_key:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/console-approver.pem
+  approval_jwks:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/console-approver.jwks.json
+  mesh_trust:
+    file: ${MESH_SECRETS_DIR:-/etc/a2a-mesh/secrets}/trust.json
