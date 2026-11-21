@@ -173,9 +173,8 @@ async def test_every_side_effect_carries_a_valid_approval_for_exactly_its_payloa
             event(f"{move}: {outcome}")
             allowed = {refusal or "accepted"}
             if len(model.decided) == len(model.review["actions"]):
-                allowed.add(
-                    "review_stale"
-                )  # everything decided: the run may have closed the review
+                # Everything decided: the run may have closed the review, or even finished.
+                allowed |= {"review_stale", "review_closed"}
             assert outcome in allowed, move
             if outcome != "accepted":
                 continue
