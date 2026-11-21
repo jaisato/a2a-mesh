@@ -1,45 +1,86 @@
 # Arquitectura
 
-Estado tras la PR 5 del plan: el agente de diagnóstico, `mesh-tools` y `comms` corren en Compose; la consola (PR 7),
-Temporal (PR 6) y `ops` (PR 8) todavía no existen y aparecen en línea discontinua. Las decisiones están en
-[ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP, Temporal),
-[ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`) y [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
-(`diagnosis` y registro).
+Estado tras la PR 6 del plan: el agente de diagnóstico ejecuta cada incidencia como un workflow de Temporal sobre Postgres,
+con `mesh-tools` y `comms` en Compose; la consola (PR 7) y `ops` (PR 8) todavía no existen y aparecen en línea discontinua.
+Las decisiones están en [ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP,
+Temporal), [ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`), [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
+(`diagnosis` y registro) y [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable).
 
 ```mermaid
 flowchart LR
-    console["Consola (PR 7)<br/>hoy: make check"] -- "A2A 1.0 JSON-RPC<br/>diagnose_incident" --> diagnosis
+    console["Consola (PR 7)<br/>hoy: make check"] -- "A2A 1.0 JSON-RPC<br/>diagnose_incident" --> agent["diagnosis-agent<br/>(Python, a2a-sdk)"]
+    agent -- "start / attach<br/>incident-&lt;hash&gt;" --> temporal["Temporal Server 1.32<br/>(cola diagnosis)"]
+    agent -- "GetTask" --> db[("Postgres<br/>mesh_diagnosis · temporal<br/>· temporal_visibility")]
+    temporal --- db
 
-    subgraph diagnosis["diagnosis-agent (Python, a2a-sdk)"]
+    subgraph worker["diagnosis-worker: IncidentResponseWorkflow"]
         direction TB
         gather["gather_context<br/>2 herramientas fijas + ≤ 4 del LLM"] --> diagnose["diagnose<br/>diagnosis.v1"]
         diagnose --> plan["plan_actions<br/>action-plan.v1 + policies.yaml"]
-        plan --> delegate["delegate_drafts"]
+        plan --> delegate["delegate_notice<br/>(una actividad por acción)"]
         delegate --> report["report<br/>incident-report.v1"]
     end
 
+    temporal <--> worker
+    worker -- "publish_task_state<br/>(mesh.seq monótono)" --> db
     gather -- "MCP 2026-07-28<br/>sin estado, solo lectura" --> tools["mesh-tools<br/>(MCP, Python)"]
     tools --> world[("data/world<br/>avisos reales Renfe<br/>+ replay sintético")]
     delegate -- "registro: tarjeta firmada<br/>con kid fijado" --> registry{{"registry.yaml<br/>+ trust.json"}}
-    delegate -- "A2A 1.0 JSON-RPC<br/>draft_notice" --> comms["comms-agent<br/>(Java, Spring AI)"]
-    diagnosis -. "PR 6" .-> temporal["Temporal"]
-    diagnosis -. "PR 8: propose_ticket" .-> ops["ops-agent (Go)"]
-    diagnosis -- "OpenAI-compatible<br/>(o LLM doble)" --> llm["LLM"]
+    delegate -- "A2A 1.0 JSON-RPC<br/>draft_notice (+ GetTask al reintentar)" --> comms["comms-agent<br/>(Java, Spring AI)"]
+    worker -. "PR 8: propose_ticket" .-> ops["ops-agent (Go)"]
+    worker -- "OpenAI-compatible<br/>(o LLM doble)" --> llm["LLM"]
     comms --> llm
 ```
 
-| Servicio | Imagen | Puerto local | Memoria (límite / en uso tras `make check`) |
+```mermaid
+sequenceDiagram
+    participant C as Cliente A2A
+    participant A as diagnosis-agent
+    participant T as Temporal
+    participant W as diagnosis-worker
+    participant S as Postgres (tareas)
+    participant M as comms-agent
+    C->>A: SendMessage(diagnose-incident-input.v1)
+    A->>S: tarea working (mesh.seq 0)
+    A->>T: start incident-<hash> (USE_EXISTING) + attach(tarea)
+    A-->>C: Task working
+    T->>W: gather_context, diagnose, plan_actions (actividades)
+    W->>S: publish_task_state "… finished" (seq 1, 2, 3)
+    T->>W: delegate_notice(acción)
+    W->>M: SendMessage messageId fijado por (workflow, acción)
+    W-->>T: latido con el id de la tarea remota
+    Note over W,M: si el worker muere, el reintento hace GetTask sobre ese id antes de reenviar
+    T->>W: report, publish_task_state completed + artefactos
+    W->>S: tarea completed (seq n)
+    C->>A: GetTask
+    A->>S: lee la tarea
+    A-->>C: Task completed con diagnóstico, plan, borradores, informe y mesh.usage
+```
+
+| Servicio | Imagen | Puerto local | Memoria (límite / en uso medido) |
 |---|---|---|---|
-| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 256 MiB / ~117 MiB |
+| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153 MiB |
+| `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163 MiB |
 | `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56 MiB |
-| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~242 MiB |
+| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~233 MiB |
+| `postgres` | `postgres:17.11-bookworm` | — | 256 MiB / ~120 MiB |
+| `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~106–140 MiB |
+| `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
+| `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 32 MiB (picos ~34 / ~16 MiB) |
 
-Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck, con el uid 10001 de sus
-imágenes. En local, `compose.local.yaml` cambia al uid del host solo `diagnosis-agent` y `comms-agent`, que leen sus claves
-0600 de `make keys` (y `diagnosis-agent`, el fichero de confianza); `mesh-tools` no lee secretos y sigue con el 10001.
+Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck. Postgres corre como su usuario
+(uid 999) sin pasar por root; Temporal, la UI y las herramientas, como el uid 1000 de sus imágenes; las imágenes Python y
+Java, con el uid 10001. En local, `compose.local.yaml` cambia al uid del host `diagnosis-agent`, `diagnosis-worker` y
+`comms-agent`, que leen sus claves 0600 de `make keys` (el worker solo el fichero de confianza).
 
-Flujo de una incidencia: `diagnose_incident` valida la entrada, `gather_context` consulta `mesh-tools`, `diagnose` y
-`plan_actions` piden JSON al LLM y lo validan contra los contratos, la política filtra el plan, `delegate_drafts` resuelve
+Postgres tiene un rol y una base por servicio (`temporal`, `temporal_visibility`, `mesh_diagnosis`), con las contraseñas
+que genera `make bootstrap` y sin privilegios de superusuario; `temporal-schema` crea o actualiza los dos esquemas de Temporal
+de forma idempotente y `temporal-namespace` registra el namespace `default` (retención de 72 h).
+
+Flujo de una incidencia: `diagnose_incident` valida la entrada, guarda la tarea en `working`, arranca el workflow (o se
+adjunta al de la misma incidencia) y responde al momento. En el worker, `gather_context` consulta `mesh-tools`, `diagnose` y
+`plan_actions` piden JSON al LLM y lo validan contra los contratos, la política filtra el plan, `delegate_notice` resuelve
 `comms` en el registro (solo tarjetas firmadas por claves fijadas) y le envía un `draft-notice-input.v1` con
-`A2A-Version: 1.0` y el presupuesto restante, y `report` cierra con el informe. La tarea A2A termina con cuatro tipos de
-artefacto (diagnóstico, plan, un borrador por idioma, informe) y `mesh.usage`.
+`A2A-Version: 1.0` y el presupuesto restante, y `report` cierra con el informe. Tras cada nodo el workflow publica el estado y
+al final la tarea A2A termina con cuatro tipos de artefacto (diagnóstico, plan, un borrador por idioma, informe) y
+`mesh.usage`. Si el worker muere, otro retoma el workflow desde su historial sin repetir nodos terminados.

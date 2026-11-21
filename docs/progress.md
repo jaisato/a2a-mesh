@@ -7,7 +7,7 @@
 | 1 Contratos y A2A | 3 `feat/contracts` | fusionada (#4) | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | fusionada (#5) | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | fusionada (#6) | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
-| 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
+| 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | en revisión | `make ci` verde en local: pytest 660 tests con 98,6 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check resume-check down` (con otro proyecto y puertos 28xxx porque el stack de la PR 8 ocupaba los suyos): los 5 escenarios por Temporal con el `comms` Java real, una segunda pasada deduplicada (10 envíos, 5 ejecuciones de `IncidentResponseWorkflow`) y el worker matado tras `diagnose`: `gather_context` y `diagnose` en el intento 1, `plan_actions` en el 2, libro de 4 llamadas al LLM y un solo juego de borradores ca/es en 25 s; un reinicio de `diagnosis-agent` sigue sirviendo las tareas terminadas desde Postgres |
 | 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
 | 3 Go, seguridad e integración | 8 `feat/ops-agent` | pendiente | — |
 | 3 Go, seguridad e integración | 9 `feat/security` | pendiente | — |
@@ -30,8 +30,9 @@ completa los 5 escenarios contra el agente Java real. Pendiente de la fase 2 en 
 de las URL permitidas en `DraftPolicy` (hoy la lista blanca está vacía por defecto).
 
 La fase 0 solo puso fundaciones: los servicios exponían salud y nada más. Desde la PR 4 del plan hay un servidor A2A
-(`comms`) y un primer `compose.yaml`, y desde la PR 5 una incidencia recorre `diagnosis` → `mesh-tools` → `comms` en
-Compose; todavía no hay Temporal ni ninguna cifra de evals, caos o coste con un LLM real.
+(`comms`) y un primer `compose.yaml`, desde la PR 5 una incidencia recorre `diagnosis` → `mesh-tools` → `comms` en
+Compose y desde la PR 6 lo hace como workflow durable de Temporal; todavía no hay ninguna cifra de evals, caos o coste con
+un LLM real.
 
 **CI (PR 2)**: `ci.yml` en PR y push a `main`, sin `schedule`, acciones fijadas por SHA y `permissions: {}`. Un job
 `changes` decide qué lenguajes corren; `audit` solo corre si cambia un lockfile o `docker/versions.env`; `repo-checks`
@@ -96,3 +97,23 @@ en producción `mesh-tools` se niega a servirlos hasta la PR 11. Las cifras de t
 modelo real. `propose_ticket` queda pendiente hasta `ops` (PR 8) y no hay aprobación humana todavía (PR 7). Tareas en
 memoria y sin deduplicar incidencias hasta la PR 6; sin OAuth2 hasta la PR 9. El modo JSON depende de que la pasarela
 acepte `response_format: json_object`; si no, actúa la alternativa determinista.
+
+**Temporal (PR 6 del plan)**: [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md). El spike descartó
+`temporalio-langgraph` 0.1.0 (no acepta nodos que son closures, un enrutado síncrono cuelga el workflow con
+`NotImplementedError`, desactiva el sandbox para LangGraph y es experimental) y `IncidentResponseWorkflow` es un ejecutor
+propio que recorre la misma topología con las mismas funciones de nodo como actividades y la misma `route_after_plan`; el
+test de equivalencia da el mismo estado final, libro y orden de pasos en los 5 escenarios. Tests de workflow con el servidor
+de pruebas de Temporal: deduplicación (dos envíos durante la ejecución y uno tras ella: 4 llamadas al LLM en total),
+suelo de presupuesto (0 llamadas), worker muerto tras `diagnose` y sustituido (el primero hizo `gather_context` ×2 y
+`diagnose`, el segundo solo `plan_actions`), delegación reanudada con `GetTask` (1 solo envío a `comms` en 2 intentos),
+error de contrato sin reintento, fallo transitorio reintentado y 6 historiales grabados que se repiten sin error (un cambio
+con un temporizador de más los rompe). Tareas A2A en Postgres con escrituras monótonas (`mesh.seq`). Memoria medida:
+`diagnosis-agent` 153 MiB de 320, `diagnosis-worker` 163 de 320, `postgres` 119 de 256, `temporal` 106 de 320,
+`temporal-ui` 8 de 96.
+
+Limitaciones de la PR 6 del plan: sin notificaciones push (el SDK tiene almacén en base de datos, pero sin OAuth2 sería un
+SSRF; llegan con la PR 9); el `ActiveTask` en memoria del SDK de cada tarea dura hasta el reinicio del servidor porque el
+estado terminal lo escribe el workflow; las contraseñas de Postgres se fijan al crear el volumen; el servidor de pruebas de
+Temporal (unos 85 MB) se descarga en `.local/temporal`; el frontend de Temporal no tiene autorizador (solo red de Compose y
+loopback en local) hasta la PR 9; dos stacks de worktrees distintos comparten las etiquetas de imagen
+`a2a-mesh/python:local` y `a2a-mesh/comms-agent:local`, así que no deben construirse a la vez.
