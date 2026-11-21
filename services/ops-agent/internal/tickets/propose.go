@@ -235,6 +235,19 @@ func DedupeKey(incidentID, category string) (string, error) {
 	return contracts.CanonicalSHA256(doc)
 }
 
+// ErrDedupeKeyMismatch: a proposal whose dedupe_key is not DedupeKey(incident_id, category), so it
+// could open one ticket per call or squat another incident's key.
+var ErrDedupeKeyMismatch = errors.New("proposal_dedupe_key_mismatch")
+
+// CheckDedupeKey recomputes the proposal's dedupe key: it is never trusted as sent.
+func CheckDedupeKey(p contracts.TicketProposal) error {
+	key, err := DedupeKey(p.IncidentID, p.Category)
+	if err != nil || key != p.DedupeKey {
+		return ErrDedupeKeyMismatch
+	}
+	return nil
+}
+
 // affectedLines is the incident's lines followed by the ones only the diagnosis names, in order and
 // without repeats, capped at the contract's 20.
 func affectedLines(incident, diagnosis []string) []string {

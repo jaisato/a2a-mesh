@@ -161,6 +161,22 @@ func fixture(t *testing.T, contract, name string) []byte {
 	return data
 }
 
+// proposalFixture is a ticket-proposal.v1 fixture with the dedupe_key the agent recomputes (the
+// contract fixtures carry arbitrary keys), byte layout otherwise untouched.
+func proposalFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data := fixture(t, "ticket-proposal.v1", name)
+	var p contracts.TicketProposal
+	if err := json.Unmarshal(data, &p); err != nil {
+		t.Fatal(err)
+	}
+	key, err := tickets.DedupeKey(p.IncidentID, p.Category)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Replace(data, []byte(p.DedupeKey), []byte(key), 1)
+}
+
 func TestCardJWKSAndProblems(t *testing.T) {
 	a := start(t, nil, false)
 	for _, path := range []string{"/.well-known/agent-card.json", "/.well-known/jwks.json"} {
@@ -375,7 +391,7 @@ func newJTI() string {
 
 func TestOpenTicketIsIdempotent(t *testing.T) {
 	a := start(t, nil, false)
-	proposal := fixture(t, "ticket-proposal.v1", "r2n-infrastructure-p2")
+	proposal := proposalFixture(t, "r2n-infrastructure-p2")
 	body := openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, nil))
 
 	first := a.sendRaw(t, card.SkillOpen, body)
@@ -412,8 +428,8 @@ func TestOpenTicketIsIdempotent(t *testing.T) {
 
 func TestOpenTicketVerificationMatrixOverTheWire(t *testing.T) {
 	a := start(t, nil, false)
-	proposal := fixture(t, "ticket-proposal.v1", "r2n-infrastructure-p2")
-	other := fixture(t, "ticket-proposal.v1", "r4-staff-p3")
+	proposal := proposalFixture(t, "r2n-infrastructure-p2")
+	other := proposalFixture(t, "r4-staff-p3")
 	stranger := approvaltest.NewKey(t)
 	now := time.Now()
 	header := func(edit func(map[string]any)) string {
@@ -427,7 +443,12 @@ func TestOpenTicketVerificationMatrixOverTheWire(t *testing.T) {
 		t.Fatalf("setup: %v", task)
 	}
 	tampered := bytes.Replace(proposal, []byte(`"P2"`), []byte(`"P1"`), 1)
-	conflicting := bytes.Replace(proposal, []byte(`"tkp-r2n-1"`), []byte(`"tkp-r2n-2"`), 1)
+	conflicting := bytes.Replace(proposal, []byte(`"Fallo de enclavamiento`), []byte(`"Avería de enclavamiento`), 1)
+	var parsed contracts.TicketProposal
+	_ = json.Unmarshal(proposal, &parsed)
+	otherKey, _ := tickets.DedupeKey("gtfsrt-R4-20261121-strike", "staff")
+	squatting := bytes.Replace(proposal, []byte(parsed.DedupeKey), []byte(otherKey), 1)
+	fresh := bytes.Replace(proposal, []byte(parsed.DedupeKey), []byte(strings.Repeat("e", 64)), 1)
 	if task := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, nil))); state(task) != "TASK_STATE_COMPLETED" {
 		t.Fatalf("setup: %v", task)
 	}
@@ -455,6 +476,8 @@ func TestOpenTicketVerificationMatrixOverTheWire(t *testing.T) {
 		{"wrong skill", "act-r2n-ticket", proposal, a.approve(t, proposal, func(c map[string]any) { c["act"].(map[string]any)["skill"] = "publish_notice" }), "approval_skill"},
 		{"proposal of another action", "act-r4-ticket", proposal, a.approve(t, proposal, func(c map[string]any) { c["act"].(map[string]any)["action_id"] = "act-r4-ticket" }), "proposal_action_mismatch"},
 		{"same dedupe key, other proposal", "act-r2n-ticket", conflicting, a.approve(t, conflicting, nil), "ticket_conflict"},
+		{"dedupe key of another incident", "act-r2n-ticket", squatting, a.approve(t, squatting, nil), "proposal_dedupe_key_mismatch"},
+		{"fresh dedupe key per call", "act-r2n-ticket", fresh, a.approve(t, fresh, nil), "proposal_dedupe_key_mismatch"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -481,7 +504,7 @@ func mustJSON(v any) []byte {
 
 func TestParallelDeliveriesOpenExactlyOneTicket(t *testing.T) {
 	a := start(t, nil, false)
-	proposal := fixture(t, "ticket-proposal.v1", "r2n-infrastructure-p2")
+	proposal := proposalFixture(t, "r2n-infrastructure-p2")
 	body := openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, nil))
 	const deliveries = 8
 	ids := make([]string, deliveries)
@@ -518,7 +541,7 @@ func TestStoreFailuresFailTheTask(t *testing.T) {
 	} {
 		t.Run(want, func(t *testing.T) {
 			a := start(t, port, false)
-			proposal := fixture(t, "ticket-proposal.v1", "r2n-infrastructure-p2")
+			proposal := proposalFixture(t, "r2n-infrastructure-p2")
 			task := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, nil)))
 			if state(task) != "TASK_STATE_FAILED" || reason(task) != want || strings.Contains(statusText(task), "refused") {
 				t.Fatalf("state %s reason %q text %q", state(task), reason(task), statusText(task))

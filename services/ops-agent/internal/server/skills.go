@@ -94,6 +94,9 @@ func (s *Skills) propose(data []byte) outcome {
 	if err != nil {
 		return failed(err.Error(), "the ticket rules cannot propose a ticket for this input")
 	}
+	if tickets.CheckDedupeKey(proposal) != nil {
+		return failed("output_off_contract", "the agent produced a proposal with a wrong dedupe_key")
+	}
 	return s.output("ticket-proposal.v1", proposal)
 }
 
@@ -120,6 +123,9 @@ func (s *Skills) open(ctx context.Context, data []byte) outcome {
 	}
 	if in.Proposal.ActionID != in.ActionID {
 		return rejected("proposal_action_mismatch")
+	}
+	if err := tickets.CheckDedupeKey(in.Proposal); err != nil {
+		return rejected(err.Error())
 	}
 	ref, err := s.Port.Open(ctx, tickets.OpenRequest{Proposal: in.Proposal, PayloadSHA256: payload, JTI: claims.JTI})
 	switch {

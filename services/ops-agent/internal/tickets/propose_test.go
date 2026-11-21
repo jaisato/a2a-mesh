@@ -337,3 +337,23 @@ func TestParsePolicyRejectsBrokenFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckDedupeKeyRecomputesTheKey(t *testing.T) {
+	got, err := defaultPolicy(t).Propose(input(t, "r2n-signalling-fault"))
+	if err != nil || CheckDedupeKey(got) != nil {
+		t.Fatalf("a proposal from the rules must pass: %v", err)
+	}
+	for name, edit := range map[string]func(*contracts.TicketProposal){
+		"key of another incident": func(p *contracts.TicketProposal) { p.DedupeKey, _ = DedupeKey("rp-other", p.Category) },
+		"key of another category": func(p *contracts.TicketProposal) { p.Category = "weather" },
+		"a fresh key per call":    func(p *contracts.TicketProposal) { p.DedupeKey = strings.Repeat("e", 64) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := got
+			edit(&p)
+			if err := CheckDedupeKey(p); err != ErrDedupeKeyMismatch {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
