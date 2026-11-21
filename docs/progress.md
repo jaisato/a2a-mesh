@@ -12,7 +12,7 @@
 | 3 Go, seguridad e integración | 8 `feat/ops-agent` | en revisión | `make ci` verde en local tras la revisión: pytest 652 tests, Maven 430 tests (1 omitido) con JaCoCo al 96,2 % de líneas y 92,9 % de ramas, Go 94,3 % de sentencias con `-race` (Postgres real con Testcontainers), `repo-checks` sin fugas; `make audit` y `govulncheck -test` sin vulnerabilidades; `make keys up check conformance down` completo (el TCK solo falla en lo esperado): tarjeta de `ops` verificada con `a2a-sdk`, `-32009` sin cabecera, `propose_ticket` → P2 `infrastructure`, `open_ticket` dos veces → el mismo `ticket_id`, propuesta alterada rechazada (`approval_payload`); TCK MUST contra `ops`: 55 en verde y solo el falso positivo DM-SERIAL-001; test de doble entrega: 16 entregas paralelas → 1 ticket en memoria y en Postgres, 8 por HTTP → 1 ticket; `dedupe_key` recalculada, conflictos solo por contenido, historial sin token ni entrada, tareas acotadas |
 | 3 Go, seguridad e integración | 9 `feat/security` | pendiente | — |
 | 3 Go, seguridad e integración | 10 legacy-to-ai `feat/support-tickets` | pendiente | — |
-| 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | pendiente | — |
+| 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | en revisión | `make ci` verde dos veces en local: pytest 780 tests con 98,7 % de ramas, Maven 440 tests (1 omitido) con JaCoCo al 96,1 % de líneas y 93,0 % de ramas, Go 94,2 % de sentencias con `-race` (el contrato de `TicketPort` contra memoria, Postgres y un P2 de prueba), `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down` con la configuración por defecto (sin red) completa los 5 escenarios; perfil `siblings` probado contra un P1 de prueba, no contra los hermanos; la verificación en vivo con los hermanos queda pendiente del usuario |
 | 4 Observabilidad, evals y caos | 12 `feat/observability` | pendiente | — |
 | 4 Observabilidad, evals y caos | 13 `feat/trajectory-evals` | pendiente | — |
 | 4 Observabilidad, evals y caos | 14 `feat/chaos-conformance` | pendiente | — |
@@ -156,3 +156,26 @@ reintento (idempotencia durable por acción en la PR 14); una ejecución termina
 `working` hasta el reconciliador de la PR 14; las contraseñas de Postgres se fijan al crear el volumen; el servidor de pruebas de
 Temporal (unos 85 MB) se descarga en `.local/temporal`; el frontend de Temporal no tiene autorizador (solo red de Compose y
 loopback en local) hasta la PR 9.
+
+**Hermanos (PR 11 del plan)**: [ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) y
+[`integracion-hermanos.md`](integracion-hermanos.md). Adaptadores reales a P1 (`rodalies-pulse`: mundo vivo de
+`mesh-tools` y fuente de `mesh-intake`), P2 (`legacy-to-ai`: `TicketPort` de `ops` contra su API de la PR #33) y P4
+(`pregunta-dades`: `list_metrics` y `query_metric` por MCP 2026-07-28), cada uno detrás de un puerto que ya existía y
+probado contra un doble derivado del código del hermano: el contrato compartido de `TicketPort` (8 casos, dos aperturas
+en paralelo incluidas) corre contra memoria, Postgres y un P2 en `httptest` construido a partir de su controlador, su
+servicio, su `Idempotency`, su seguridad y su `SupportTicketTest`; el mundo vivo, contra las filas reales de los marts
+de P1 (muestreadas con las consultas de su API sobre una copia de su `rodalies_gold.duckdb`); P4, contra un servidor MCP
+en proceso que exige el token, `X-Tenant-Id` y `MCP-Protocol-Version`. `ticket-proposal.v1` rechaza ahora títulos y
+descripciones en blanco, con fixtures que los tres lenguajes aceptan y rechazan igual. El perfil se probó en local sin
+tocar a ningún hermano: con un P1 de prueba en `127.0.0.1:28085` y el relé en ese puerto, `siblings-relay` escuchó solo
+en `172.17.0.1:28085`, `mesh-tools` respondió `get_line_status` desde el mundo vivo y ofreció las 7 herramientas (las
+dos de P4 fallaron cerrado con `pregunta-dades unavailable: unreachable`), `ops-agent` arrancó con el puerto
+`legacy-to-ai` y `mesh-intake` entregó las 2 incidencias del P1 de prueba, cuyos workflows terminaron `COMPLETED`.
+
+Limitaciones de la PR 11 del plan: **la verificación en vivo contra los hermanos queda pendiente del usuario** (los
+comandos están en `integracion-hermanos.md`); en esta PR no se levantó ni se escribió nada en ningún hermano. P1 no
+tiene parámetros de límite: sus rutas de incidencias y de puntualidad devuelven todo el histórico y el mundo vivo falla
+cerrado pasado 4 MiB; sus avisos no tienen fin ni efecto, así que «activas» son las más recientes y el efecto es
+`UNKNOWN_EFFECT`; el idioma de la descripción se etiqueta `ca` porque P1 no lo dice. `find_similar_tickets` sigue vacío
+(P2 no busca tickets). El token de P4 es de demostración y caduca en una hora hasta Keycloak (PR 9). `siblings-relay`
+deja los puertos de los hermanos al alcance de los contenedores del equipo en la dirección de `docker0`.
