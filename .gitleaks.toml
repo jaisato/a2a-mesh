@@ -27,3 +27,17 @@ regexes = ['''^[0-9a-f]{64}$''']
 [[allowlists]]
 description = "TEST-ONLY approver key and the approval tokens it signed: the interop vectors and verification matrix of scripts/gen-approval-vectors.py and the Go-minted vector, public by design"
 paths = ['''^contracts/fixtures/approval-signing/test-approver-key\.pem$''', '''^contracts/fixtures/approval-signing/(vectors|matrix|go-approval)\.json$''']
+
+[[allowlists]]
+description = "Contract fixtures that carry an approval token: the TEST-ONLY vector token of approval-signing/vectors.json, public by design (only the ES256 JWT shape is allowed)"
+condition = "AND"
+paths = ['''^contracts/fixtures/(review-submission|publish-notice-input|published-notice)\.v1/(valid|invalid)/[a-z0-9-]+\.json$''']
+regexTarget = "secret"
+regexes = ['''^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$''']
+
+[[allowlists]]
+description = "Review histories of tests/workflow/record_histories.py: SHA-256 hex of synthetic payloads (dedupe_key) and approvals signed by a throwaway key of the recording run, never stored"
+condition = "AND"
+paths = ['''^tests/workflow/histories/hitl-[a-z-]+\.json$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{64}$''', '''^eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$''']
