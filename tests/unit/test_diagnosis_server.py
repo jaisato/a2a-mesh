@@ -880,3 +880,71 @@ async def test_handler_and_executor_enforce_scopes_in_depth() -> None:
     await DiagnosisExecutor(starter).execute(req_ctx, queue)
     assert starter.started == []
     assert queue.events[-1].status.state == TaskState.TASK_STATE_REJECTED
+
+
+@pytest.mark.anyio
+async def test_conformance_scenarios_work_in_test_and_are_refused_in_production() -> None:
+    from a2a_mesh.security import ProductionGuardError
+
+    with pytest.raises(ProductionGuardError, match="MESH_A2A_CONFORMANCE_SCENARIOS"):
+        ServerSettings.from_env(
+            {
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+                "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+                "MESH_AUTH_JWKS_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
+                "MESH_TEMPORAL_CODEC_KEY": "a" * 64,
+                "MESH_A2A_CONFORMANCE_SCENARIOS": "true",
+            }
+        )
+
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    app = build_app(card, {"keys": [key.jwk]}, starter, store, conformance=True)
+    async with _client(app) as http:
+        for mid, expected_state in (
+            ("tck-complete-task-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-text-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-file-url-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-file-1", "TASK_STATE_COMPLETED"),
+            ("tck-artifact-data-1", "TASK_STATE_COMPLETED"),
+        ):
+            res = (await http.post("/", json=_send({"unused": 1}, mid))).json()
+            assert res["result"]["task"]["status"]["state"] == expected_state
+
+        msg_res = (await http.post("/", json=_send({"unused": 1}, "tck-message-response-1"))).json()
+        assert msg_res["result"]["message"]["parts"][0]["text"] == "Direct message response"
+
+        rej_res = (await http.post("/", json=_send({"unused": 1}, "tck-reject-task-1"))).json()
+        assert "error" in rej_res
+
+        # Multi-turn TCK input-required -> follow-up completes, and CancelTask cancels a TCK task.
+        inp_res = (await http.post("/", json=_send({"unused": 1}, "tck-input-required-1"))).json()
+        t_id = inp_res["result"]["task"]["id"]
+        ctx_id = inp_res["result"]["task"]["contextId"]
+        assert inp_res["result"]["task"]["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+
+        follow = _send({"follow": "up"}, "follow-up-1")
+        follow["params"]["message"] |= {"taskId": t_id, "contextId": ctx_id}
+        done = (await http.post("/", json=follow)).json()
+        assert done["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED"
+
+        inp2 = (await http.post("/", json=_send({"unused": 1}, "tck-input-required-2"))).json()
+        t2_id = inp2["result"]["task"]["id"]
+        canceled = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c-tck",
+                    "method": "CancelTask",
+                    "params": {"id": t2_id},
+                },
+            )
+        ).json()
+        assert canceled["result"]["status"]["state"] == "TASK_STATE_CANCELED"
+
+        # Non-tck message still delegates to DiagnosisExecutor and starts a real incident.
+        real = (await http.post("/", json=_send(_request(), "real-incident-1"))).json()
+        assert real["result"]["task"]["status"]["state"] == "TASK_STATE_WORKING"
+        assert len(starter.started) == 1

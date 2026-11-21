@@ -15,8 +15,8 @@
 | 3 Go, seguridad e integración | 10 legacy-to-ai `feat/support-tickets` | fusionada (legacy-to-ai #33) | commit `02703fe` en `jaisato/legacy-to-ai`: agregado de tickets de soporte, `POST /internal/v1/support-tickets` con bearer de servicio e `Idempotency-Key`, evento outbox y tests Testcontainers con CI verde |
 | 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | fusionada (#10) | `make ci` verde dos veces en local tras la revisión: pytest 800 tests con 98,8 % de ramas, Maven 440 tests (1 omitido) con JaCoCo al 96,1 % de líneas y 93,0 % de ramas, Go 94,2 % de sentencias con `-race` (el contrato de `TicketPort` contra memoria, Postgres y un P2 de prueba), `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down` con la configuración por defecto (sin red) completa los 5 escenarios (en otros puertos del host, porque otra sesión ocupaba los compartidos); perfil `siblings` probado contra un P1 de prueba, no contra los hermanos; la verificación en vivo con los hermanos queda pendiente del usuario |
 | 4 Observabilidad, evals y caos | 12 `feat/observability` | fusionada (#13) | tras la revisión independiente y la integración con `main` (PR 7b, incluyendo `mesh-console`), `make ci` verde dos veces seguidas en local: pytest 1109 tests con 98,0 % de ramas (los 16 historiales de Temporal rejugados con y sin interceptor), Maven 631 tests (1 omitido, JaCoCo verde), Go 93,7 % de sentencias con `-race`, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up-observability keycloak-users check check-console audit-chain-verify trace-check down-observability` en verde: 1 traza continua (`1ac7ed6993dde6d8e5c83b2307df27ad`, 93 spans: `mesh-diagnosis-agent=4`, `mesh-diagnosis-worker=62`, `mesh-tools=10`, `mesh-comms-agent=15`, `mesh-ops-agent=2`) con los 4 enlaces `CHILD_OF` entre servicios y 0 fugas de contenido/tokens/canario; memoria medida: `otel-collector` 45 MiB de 384, `jaeger` 18 de 256, `console` 87 de 256, `diagnosis-agent` 162 de 320, `diagnosis-worker` 168 de 320, `comms-agent` 260 de 512, `ops-agent` 8,5 de 64, `mesh-tools` 66 de 128 |
-| 4 Observabilidad, evals y caos | 13 `feat/trajectory-evals` | lista para fusión (revisión independiente aprobada) | tras la revisión independiente (aprobada) e integración con `main` (PR 9), 40 escenarios `scenario.v1` con 40 guiones deterministas (16 Renfe/operación, 14 fallos sintéticos/casos límite, 10 inyecciones de prompt), arnés `a2a_mesh.evals` sobre el grafo real + `mesh-tools` MCP + `DraftPolicy` + `ops-agent/policy.json`; `make eval`: 40/40 (100 %), 9/9 puertas PASS, tool recall 100 %, 0 efectos prohibidos, 0 violaciones HITL, 10/10 defensa inyección (34 `policy_drops`, 29 `input_flags`), 22/22 tickets alineados, pasos medios 6,33 (p95 9, máx 10), 396 647 tokens ($0,071035 ref.), < 1 s; cifras en `docs/evals.md` |
-| 4 Observabilidad, evals y caos | 14 `feat/chaos-conformance` | pendiente | — |
+| 4 Observabilidad, evals y caos | 13 `feat/trajectory-evals` | fusionada (#15) | tras la revisión independiente (aprobada) e integración con `main` (PR 9), 40 escenarios `scenario.v1` con 40 guiones deterministas (16 Renfe/operación, 14 fallos sintéticos/casos límite, 10 inyecciones de prompt), arnés `a2a_mesh.evals` sobre el grafo real + `mesh-tools` MCP + `DraftPolicy` + `ops-agent/policy.json`; `make eval`: 40/40 (100 %), 9/9 puertas PASS, tool recall 100 %, 0 efectos prohibidos, 0 violaciones HITL, 10/10 defensa inyección (34 `policy_drops`, 29 `input_flags`), 22/22 tickets alineados, pasos medios 6,33 (p95 9, máx 10), 396 647 tokens ($0,071035 ref.), < 1 s; cifras en `docs/evals.md` |
+| 4 Observabilidad, evals y caos | 14 `feat/chaos-conformance` | en revisión | idempotencia durable de `draft_notice` en Postgres (`mesh_comms.drafted_messages`, `DurableDraftIdempotencyTest`), reconciliador Temporal→Postgres (`mesh-reconcile`, `make reconcile`), conformidad A2A TCK MUST ampliada a los 3 agentes (`comms-agent` 66/1 esperado, `ops-agent` 66/1 esperado, `diagnosis-agent` **67/0 — 56/56 MUST**) y suite de caos `make chaos` (7 escenarios × 50 incidencias = **350/350 recuperadas al 100 %**, 300 completadas + 50 reconciliadas, 720 avisos con 0 duplicados, 120 tickets con 0 duplicados, 0 workflows abiertos, 10 `SIGKILL`, reentrega durable de `draft_notice` verificada tras reinicio de `comms-agent` en 251,1 s); cifras en `docs/resilience.md` |
 | 5 Producción y cierre | 15 `feat/production` | pendiente | — |
 | 5 Producción y cierre | 16 `docs/portfolio` | pendiente | — |
 
@@ -298,3 +298,23 @@ determinista rápida (`make eval`, ~0,9 s para 40 escenarios) en `make ci` y en 
 `make eval-live` para pasarelas OpenAI-compatibles reales. Contrato nuevo de `import-linter` impide que ningún
 paquete de producción importe `a2a_mesh.evals`. Limitaciones: `make eval-live` contra inferagate/Gemini queda para
 ejecución manual con credenciales locales.
+
+**Caos, durabilidad y conformidad A2A completa (PR 14 del plan)**: [`resilience.md`](resilience.md). Cierra los dos
+seguimientos de durabilidad de la PR 6, amplía el A2A TCK a los tres agentes y ejecuta el arnés de caos 7 × 50:
+- Idempotencia durable por `(message_id, input_sha256)` en `comms-agent` (`PostgresNoticeStore`, tabla
+  `mesh_comms.drafted_messages`, contrato `NoticeStoreContract` + `PostgresNoticeStoreTest` +
+  `DurableDraftIdempotencyTest`): un reinicio o `SIGKILL` de `comms-agent` entre envío y reintento devuelve los mismos
+  borradores sin volver a invocar al LLM.
+- Reconciliador Temporal→Postgres (`a2a_mesh.diagnosis.reconciler`, CLI `mesh-reconcile`, objetivo `make reconcile`):
+  inspecciona tareas activas (`TaskStateStore.list_active_tasks`) y avanza monótonamente las cerradas en Temporal
+  (`COMPLETED`, `CANCELED`, `TERMINATED`, `TIMED_OUT`, `FAILED`, `NOT_FOUND`) sin efectos laterales y con soporte
+  `--dry-run` / `--json`.
+- Conformidad A2A TCK 1.0.0.alpha3 nivel `MUST` sobre los tres servidores (`comms-agent`, `ops-agent`,
+  `diagnosis-agent`): escenarios `tck-*` en `diagnosis-agent` (`ConformanceExecutor`, rechazados fuera de
+  `MESH_ENV=local|test`); resultado en vivo: `comms-agent` 66 PASS / 1 esperado (`DM-SERIAL-001`), `ops-agent` 66 PASS /
+  1 esperado (`DM-SERIAL-001`) y `diagnosis-agent` **67 PASS / 0 FAIL (56/56 MUST)**.
+- Suite de caos `make chaos` (`a2a_mesh.chaos`, `scripts/run-chaos.py`, protegido por contrato `import-linter`): 7
+  escenarios × 50 incidencias = 350 incidencias en vivo (`run_id=cc8eb347`, 251,1 s) con 10 `SIGKILL` y 50
+  terminaciones forzadas → **350/350 recuperadas (100 %)**, 720 avisos (0 duplicados), 120 tickets (0 duplicados), 0
+  workflows abiertos, 0 tareas sin reconciliar y reentrega durable de `draft_notice` confirmada tras reinicio de
+  `comms-agent`.

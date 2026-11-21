@@ -89,6 +89,15 @@ class PostgresNoticeStoreTest extends NoticeStoreContract {
   void createsTheSchemaOnceAndKeepsWhatWasPublished() {
     NoticeStore first = store();
     first.publish(publication(notice("Delays on R2N."), jti(), FIRST));
+    List<NoticeService.Drafted> drafts =
+        List.of(
+            new NoticeService.Drafted(
+                notice("ntc-restart-ca", "Retards R2N."),
+                "llm",
+                null,
+                new com.jasato.mesh.comms.contracts.Usage(
+                    "fake-llm", 100, 40, new java.math.BigDecimal("0.0001"))));
+    first.saveDrafted("msg-restart-1", "sha-restart", drafts, FIRST);
     String database = "notices_" + DATABASES.get();
 
     PostgresNoticeStore again =
@@ -96,6 +105,7 @@ class PostgresNoticeStoreTest extends NoticeStoreContract {
     opened.add(again);
 
     assertThat(again.latest(20)).hasSize(1);
+    assertThat(again.findDrafted("msg-restart-1", "sha-restart")).contains(drafts);
   }
 
   @Test

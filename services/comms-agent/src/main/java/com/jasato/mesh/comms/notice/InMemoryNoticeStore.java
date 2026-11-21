@@ -1,5 +1,6 @@
 package com.jasato.mesh.comms.notice;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,9 +15,12 @@ final class InMemoryNoticeStore implements NoticeStore {
 
   private record Row(String payloadSha256, FeedEntry entry) {}
 
+  private record DraftKey(String messageId, String inputSha256) {}
+
   private final Map<String, Row> notices = new HashMap<>();
   private final Map<String, Row> rowByJti = new HashMap<>();
   private final List<FeedEntry> feed = new ArrayList<>();
+  private final Map<DraftKey, List<NoticeService.Drafted>> drafted = new HashMap<>();
 
   @Override
   public synchronized Published publish(Publication publication) {
@@ -48,6 +52,21 @@ final class InMemoryNoticeStore implements NoticeStore {
   @Override
   public synchronized List<FeedEntry> latest(int limit) {
     return feed.reversed().stream().limit(limit).toList();
+  }
+
+  @Override
+  public synchronized Optional<List<NoticeService.Drafted>> findDrafted(
+      String messageId, String inputSha256) {
+    return Optional.ofNullable(drafted.get(new DraftKey(messageId, inputSha256)));
+  }
+
+  @Override
+  public synchronized List<NoticeService.Drafted> saveDrafted(
+      String messageId, String inputSha256, List<NoticeService.Drafted> drafts, Instant createdAt) {
+    List<NoticeService.Drafted> copy = List.copyOf(drafts);
+    List<NoticeService.Drafted> existing =
+        drafted.putIfAbsent(new DraftKey(messageId, inputSha256), copy);
+    return existing == null ? copy : existing;
   }
 
   static FeedEntry entry(Publication publication) {

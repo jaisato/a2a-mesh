@@ -7,6 +7,24 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Caos, durabilidad, reconciliador y conformidad A2A en los tres agentes (PR 14 del plan, `docs/resilience.md`):
+  - Idempotencia durable de `draft_notice` en `comms-agent` (Java): nueva tabla `mesh_comms.drafted_messages` con clave
+    primaria `(message_id, input_sha256)` en `PostgresNoticeStore` e `InMemoryNoticeStore`, cableada en
+    `DraftNoticeExecutor` y `NoticeConfig` con tests de reinicio y concurrencia (`DurableDraftIdempotencyTest`,
+    `PostgresNoticeStoreTest`, `NoticeStoreContract`).
+  - Reconciliador Temporal→Postgres (`a2a_mesh.diagnosis.reconciler`, `TaskStateStore.list_active_tasks`, CLI
+    `mesh-reconcile`, objetivo `make reconcile`): avanza monótonamente tareas atascadas cuyos workflows ya cerraron en
+    Temporal (`COMPLETED`, `CANCELED`, `TERMINATED`, `TIMED_OUT`, `FAILED`, `NOT_FOUND`) sin ejecutar efectos laterales,
+    con `--dry-run`, `--json` y tests contra `WorkflowEnvironment` (`tests/workflow/test_reconciler.py`).
+  - Conformidad A2A TCK 1.0.0.alpha3 nivel `MUST` ampliada a los tres servidores: `ConformanceExecutor` (`tck-*`) en
+    `diagnosis-agent` (rechazado fuera de `MESH_ENV=local|test`), `compose.conformance.yaml`, `scripts/conformance.sh`,
+    `config/tck-expected-failures.json` y `make conformance` ejecutando `comms-agent` (66/1 esperado), `ops-agent`
+    (66/1 esperado) y `diagnosis-agent` (67/0 — 56/56 MUST).
+  - Suite de caos `make chaos` (`a2a_mesh.chaos`, `scripts/run-chaos.py`, protegida por `import-linter`): 7 escenarios
+    de fallo × 50 incidencias = 350 incidencias en vivo con 10 `SIGKILL`, reentrega durable de `draft_notice` tras
+    reinicio de `comms-agent` y reconciliación tras 50 terminaciones forzadas (100 % recuperación, 0 avisos duplicados,
+    0 tickets duplicados, 0 workflows abiertos).
+
 - Evaluaciones de trayectoria y puertas de calidad en CI (PR 13 del plan, `docs/evals.md`):
   - Ampliación de `evals/scenarios/` y `evals/scripts/` de 5 a **40 escenarios** validados contra `scenario.v1`
     (16 alertas reales de Renfe/operación, 14 fallos sintéticos/casos límite y 10 inyecciones de prompt adversarias),

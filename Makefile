@@ -27,7 +27,7 @@ LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
 	down logs keycloak-users check check-console audit-chain-verify security-check resume-check \
-	hitl-expiry-check conformance up-siblings down-siblings siblings-check \
+	hitl-expiry-check conformance reconcile chaos up-siblings down-siblings siblings-check \
 	up-observability down-observability logs-observability trace-check eval eval-live
 
 bootstrap:
@@ -201,14 +201,28 @@ hitl-expiry-check:
 	$(UV) python scripts/check-diagnosis.py --expiry; status=$$?; \
 		$(COMPOSE) up --detach --wait diagnosis-worker; exit $$status
 
-# The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent and
-# ops-agent run with the TCK scenarios only while the TCK runs, then are recreated as `make up`
-# left them. Both agents are always run; the target fails if either agent's failures differ from
-# config/tck-expected-failures.json (today only the false positive DM-SERIAL-001, a2a-tck#275).
+# The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent,
+# ops-agent and diagnosis-agent run with the TCK scenarios only while the TCK runs, then are
+# recreated as `make up` left them. All three agents are always run; the target fails if any
+# agent's failures differ from config/tck-expected-failures.json.
 conformance:
-	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 comms-agent ops-agent
-	status=0; scripts/conformance.sh comms-agent || status=$$?; scripts/conformance.sh ops-agent || status=$$?; \
-		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent ops-agent; exit $$status
+	$(COMPOSE) -f compose.conformance.yaml up --detach --wait --wait-timeout 300 \
+		comms-agent ops-agent diagnosis-agent
+	status=0; \
+		scripts/conformance.sh comms-agent || status=$$?; \
+		scripts/conformance.sh ops-agent || status=$$?; \
+		scripts/conformance.sh diagnosis-agent || status=$$?; \
+		$(COMPOSE) up --detach --wait --wait-timeout 300 comms-agent ops-agent diagnosis-agent; \
+		exit $$status
+
+# Reconcile stuck non-terminal diagnosis tasks in Postgres against Temporal workflow statuses.
+reconcile:
+	$(COMPOSE) exec -T diagnosis-agent mesh-reconcile --json
+
+# Chaos suite (docs/resilience.md): 7 failure scenarios x 50 incidents against `make up` (release
+# gate, not part of `make ci`). Proves 100% resumed/reconciled, 0 duplicates and 0 open workflows.
+chaos: sync
+	MESH_COMPOSE="$(COMPOSE)" $(UV) python scripts/run-chaos.py --json-out .local/chaos/latest.json
 
 # The siblings profile (docs/integracion-hermanos.md): the stack of `make up` wired to
 # rodalies-pulse, legacy-to-ai and pregunta-dades running on this host. Needs .local/siblings/

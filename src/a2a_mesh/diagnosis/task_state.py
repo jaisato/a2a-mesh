@@ -193,6 +193,33 @@ class TaskStateStore(DatabaseTaskStore):
 
         return await self._write(ref["task_id"], ref["owner"], build)
 
+    async def list_active_tasks(self) -> Sequence[tuple[Task, str]]:
+        """Return every non-terminal task and its stored owner (for the Temporal reconciler)."""
+        await self._ensure_initialized()
+        active_states = {
+            TaskState.Name(state)
+            for state in (
+                TaskState.TASK_STATE_SUBMITTED,
+                TaskState.TASK_STATE_WORKING,
+                TaskState.TASK_STATE_INPUT_REQUIRED,
+            )
+        } | {
+            to_compat_task_status(TaskStatus(state=state)).state.value
+            for state in (
+                TaskState.TASK_STATE_SUBMITTED,
+                TaskState.TASK_STATE_WORKING,
+                TaskState.TASK_STATE_INPUT_REQUIRED,
+            )
+        }
+        async with self.async_session_maker() as session:
+            stmt = (
+                select(self.task_model)
+                .where(self.task_model.status["state"].as_string().in_(sorted(active_states)))
+                .order_by(self.task_model.last_updated.asc(), self.task_model.id.asc())
+            )
+            rows = list((await session.execute(stmt)).scalars().all())
+            return [(self._from_orm(row), str(row.owner or "")) for row in rows]
+
     async def _write(
         self, task_id: str, owner: str, build: Callable[[Task | None], Task | None]
     ) -> bool:
