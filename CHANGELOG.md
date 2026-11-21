@@ -7,6 +7,29 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Observabilidad OpenTelemetry en los tres lenguajes (PR 12 del plan, ADR-0010, `docs/observability.md`):
+  - Python (`opentelemetry-api/sdk/exporter-otlp-proto-http` 1.45.2): `a2a_mesh.telemetry` con lista blanca estricta de
+    atributos/eventos/métricas, propagación W3C `traceparent` en A2A, MCP, Temporal, `mesh-intake` y adaptadores a P1/P4,
+    spans HITL (`open_review`, `publish_notice`, `open_ticket`) y métricas (`mesh.incidents.*`, `mesh.review.wait`,
+    `mesh.escalations`, `mesh.side_effects`, `gen_ai.client.token.usage`, `mesh.llm.cost`, `mesh.a2a.errors`). En
+    `siblings-relay` (seguimiento PR 11): avisos de conexiones rechazadas con limitación de ráfaga y contador
+    `mesh.relay.refused`.
+  - Java (`comms-agent`, `spring-boot-starter-opentelemetry` 4.1.2 / `io.opentelemetry` 1.62.0): extracción W3C
+    `traceparent`, puente de contexto entre hilos de `a2a-java` e hilos virtuales de `NoticeService`, spans `SendMessage`,
+    `GetTask`, `invoke_agent comms-agent`, `chat <modelo>` y `publish_notice`, captura de prompts/respuestas de Spring AI
+    desactivada y `RedactingSpanProcessor` por lista blanca + tests de privacidad con `InMemorySpanExporter`.
+  - Go (`ops-agent`, `go.opentelemetry.io/otel` v1.47.0): `internal/telemetry` con lista blanca estricta, extracción W3C
+    en la frontera HTTP, spans `SendMessage`/`GetTask`, `invoke_agent ops-agent` y `open_ticket`, inyección de
+    `traceparent` hacia `legacy-to-ai` y tests de privacidad con `tracetest.InMemoryExporter`.
+  - Contratos: `trace_id` opcional (`^[0-9a-f]{32}$`) en `incident-report.v1` e `incident-report.v2`, sincronizado con la
+    copia embebida de Go y poblado en los informes revisados.
+  - Infraestructura local y Observatory: `docker/observability/otel-collector.yaml` (`transform/redact` + `tail_sampling`
+    configurable + `spanmetrics`), `compose.observability.yaml` (OTel Collector 0.165.0 + Jaeger v2 2.23.0 fijados por
+    digest en `docker/versions.env`, UI en `127.0.0.1:18091`), `compose.observatory.yaml` (red externa
+    `observatory_default`), dashboard `docker/observability/grafana/a2a-mesh.json`, `scripts/check-traces.py` y objetivos
+    `up-observability`, `down-observability`, `logs-observability` y `trace-check` (integrado en `integration.yml` y
+    validado en `lint-compose`).
+
 - Revisión humana en el workflow (PR 7a del plan, ADR-0007): las ejecuciones nuevas (`workflow.patched("hitl-review")`)
   delegan `propose_ticket` en `ops`, publican la tarea en `TASK_STATE_INPUT_REQUIRED` con un `review-request.v1` y esperan
   el Update `review(review-submission.v1)`. Su validador rechaza, antes de que nada entre en el historial, una revisión

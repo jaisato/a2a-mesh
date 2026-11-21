@@ -8,8 +8,9 @@ con la clave de test. Las decisiones están en
 [ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP, Temporal),
 [ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`), [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
 (`diagnosis` y registro), [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable) y
-[ADR-0006](adr/0006-agente-de-operaciones-determinista.md) (`ops`) y [ADR-0007](adr/0007-revision-humana-en-el-workflow.md)
-(revisión humana).
+[ADR-0006](adr/0006-agente-de-operaciones-determinista.md) (`ops`), [ADR-0007](adr/0007-revision-humana-en-el-workflow.md)
+(revisión humana), [ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) (hermanos) y
+[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad).
 
 ```mermaid
 flowchart LR
@@ -117,6 +118,8 @@ sequenceDiagram
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
 | `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB (binario `temporal` ~120 MB) |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |
+| `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` (solo `compose.observability.yaml`) | — (4317/4318/8889 internos) | 192 MiB |
+| `jaeger` | `jaegertracing/jaeger:2.23.0` (solo `compose.observability.yaml`) | 127.0.0.1:18091 (UI y API `/api/traces`) | 256 MiB |
 
 Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck. Postgres corre como su usuario
 (uid 999) sin pasar por root; Temporal, la UI y las herramientas, como el uid 1000 de sus imágenes; las imágenes Python y
@@ -150,3 +153,10 @@ reentregada devuelve el mismo `ticket-ref.v1`, y el `jti` queda registrado con e
 Compose el almacén de `ops` está en Postgres (base `mesh_ops`, rol propio) y también se prueba con Testcontainers.
 `publish_notice` (`comms`) hace lo mismo con los avisos: verifica la aprobación, vuelve a aplicar la política de borradores y
 publica una vez por `notice_id` en la base `mesh_comms`; `GET /public/notices` sirve los publicados, sin datos de aprobación.
+
+Observabilidad ([ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md), [`observability.md`](observability.md)): los cinco
+servicios principales (`mesh-diagnosis-agent`, `mesh-diagnosis-worker`, `mesh-tools`, `mesh-comms-agent`, `mesh-ops-agent`)
+más `mesh-intake` y `siblings-relay` propagan W3C `traceparent` y aplican una lista blanca estricta antes de exportar spans o
+métricas (nunca prompts, respuestas, texto de incidencias ni tokens). Con `OTEL_EXPORTER_OTLP_ENDPOINT` vacío los
+exportadores quedan apagados; `compose.observability.yaml` añade `otel-collector` (`transform/redact` + `tail_sampling`) y
+Jaeger v2 en `127.0.0.1:18091` para `make trace-check`, y `compose.observatory.yaml` permite apuntar a Observatory (P3).

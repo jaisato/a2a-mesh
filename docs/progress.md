@@ -14,7 +14,7 @@
 | 3 Go, seguridad e integración | 9 `feat/security` | pendiente | — |
 | 3 Go, seguridad e integración | 10 legacy-to-ai `feat/support-tickets` | fusionada (legacy-to-ai #33) | commit `02703fe` en `jaisato/legacy-to-ai`: agregado de tickets de soporte, `POST /internal/v1/support-tickets` con bearer de servicio e `Idempotency-Key`, evento outbox y tests Testcontainers con CI verde |
 | 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | fusionada (#10) | `make ci` verde dos veces en local tras la revisión: pytest 800 tests con 98,8 % de ramas, Maven 440 tests (1 omitido) con JaCoCo al 96,1 % de líneas y 93,0 % de ramas, Go 94,2 % de sentencias con `-race` (el contrato de `TicketPort` contra memoria, Postgres y un P2 de prueba), `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down` con la configuración por defecto (sin red) completa los 5 escenarios (en otros puertos del host, porque otra sesión ocupaba los compartidos); perfil `siblings` probado contra un P1 de prueba, no contra los hermanos; la verificación en vivo con los hermanos queda pendiente del usuario |
-| 4 Observabilidad, evals y caos | 12 `feat/observability` | pendiente | — |
+| 4 Observabilidad, evals y caos | 12 `feat/observability` | en curso | Python verificado en local (`ruff`, `mypy`, `lint-imports`, `pytest` sin Postgres con los 16 historiales de Temporal y tests de privacidad + `scripts/check-traces.py`); `go mod tidy`, `make ci`, `make audit` y `make up-observability trace-check` en vivo pendientes de la verificación Docker del coordinador |
 | 4 Observabilidad, evals y caos | 13 `feat/trajectory-evals` | pendiente | — |
 | 4 Observabilidad, evals y caos | 14 `feat/chaos-conformance` | pendiente | — |
 | 5 Producción y cierre | 15 `feat/production` | pendiente | — |
@@ -242,3 +242,16 @@ devuelven todo el histórico sin límite. A 349–382 bytes por aviso (576 con t
 la malla llega entre unos 7 300 y 11 500 avisos y entonces `get_active_incidents` y `mesh-intake` fallan cerrado
 (`response_too_large`). Hace falta que P1 acepte `since` y `limit` (o pagine) en esas rutas; la malla pasará a pedirlas
 acotadas en cuanto existan.
+
+**Observabilidad (PR 12 del plan)**: [ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) y
+[`observability.md`](observability.md). Trazas y métricas OpenTelemetry en Python (`opentelemetry-*` 1.45.2), Java
+(`spring-boot-starter-opentelemetry` 4.1.2 / `io.opentelemetry` 1.62.0) y Go (`go.opentelemetry.io/otel` v1.47.0), con
+exportadores desactivados cuando `OTEL_EXPORTER_OTLP_ENDPOINT` está vacío, propagación W3C `traceparent` en A2A, MCP,
+Temporal y adaptadores a hermanos, `trace_id` opcional en `incident-report.v1` e `incident-report.v2`, y lista blanca
+estricta de atributos en código (`SpanProcessor` / `SpanExporter` + `View` de métricas) más `transform/redact` en el
+colector. Incluye `compose.observability.yaml` (colector 0.165.0 + Jaeger v2 2.23.0 fijados por digest, `make trace-check`
+en local y en `integration.yml`), `compose.observatory.yaml`, el dashboard `docker/observability/grafana/a2a-mesh.json`
+y el seguimiento de PR 11 en `siblings-relay` (avisos con limitación de ráfaga y contador `mesh.relay.refused`).
+
+Limitaciones de la PR 12: la conexión en vivo con Observatory (P3) queda para verificación manual del usuario (comandos en
+`docs/observability.md`); las convenciones semánticas GenAI/A2A siguen en estado *Development*.
