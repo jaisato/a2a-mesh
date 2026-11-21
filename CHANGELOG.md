@@ -40,6 +40,12 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   `published-notice.v1`. La tarjeta firmada anuncia la skill y se regeneran los vectores de tarjeta de Java y Python.
 - `GET /public/notices?limit=` (1–100, 20 por defecto) en `comms`: los últimos avisos publicados para el tablón de la PR 7b,
   sin datos de aprobación.
+- Revisión de la PR 7a: las entregas llegan al validador también con la tarea en `working`; `comms` y `ops` devuelven el
+  primer resultado a la reentrega de una aprobación caducada que ya se ejecutó (búsqueda de solo lectura por `jti` y hash);
+  una edición conserva `ai_disclosure` y `generated_by` y `comms` exige el texto exacto del art. 50 de su idioma; el
+  validador pide 120 s de vida restante (`approval_expiring`, `review.min_approval_seconds`) y una acción rechazada como
+  `approval_expired` vuelve a quedar pendiente; id de revisión por ejecución; cabecera JWS estricta e igual en los tres
+  lenguajes (matriz de 41 casos); test de propiedad con entregas de 1 a 3 decisiones mezcladas.
 - Servicio `postgres-init` (un solo uso en cada `up`, idempotente): crea los roles y bases que falten (`mesh_comms`,
   `mesh_ops`) y fija las contraseñas de `.env.local`; `make bootstrap` genera las dos nuevas.
 - Adaptadores a los proyectos hermanos (PR 11 del plan, ADR-0008), detrás de los puertos que ya existían y sin red por
