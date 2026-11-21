@@ -7,7 +7,9 @@ from typing import Any
 
 import httpx
 import pytest
+from a2a.server.context import ServerCallContext
 from a2a.server.tasks import InMemoryTaskStore
+from a2a.types import Task, TaskState
 from starlette.applications import Starlette
 
 from a2a_mesh.diagnosis.runner import own_usage
@@ -19,6 +21,7 @@ from a2a_mesh.diagnosis.server import (
     build_runtime,
 )
 from a2a_mesh.diagnosis.task_state import TaskRef
+from a2a_mesh.diagnosis.temporal_runner import ReviewRefused
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.registry import AgentConfig, AgentRegistry, RegistryConfig
 from a2a_mesh.security import generate_private_key_pem
@@ -230,3 +233,76 @@ async def test_runtime_wires_card_temporal_and_store_from_the_environment(
     assert card["name"] == "diagnosis-agent"
     assert card["signatures"]
     assert jwks["keys"][0]["kid"]
+
+
+class ReviewingStarter(RecordingStarter):
+    """Records the reviews it is handed; ``refusal`` makes it refuse them with that code."""
+
+    def __init__(self, refusal: str | None = None) -> None:
+        super().__init__()
+        self.reviews: list[tuple[str, Mapping[str, Any]]] = []
+        self.refusal = refusal
+
+    async def review(self, wid: str, submission: Mapping[str, Any]) -> dict[str, Any]:
+        self.reviews.append((wid, submission))
+        if self.refusal is not None:
+            raise ReviewRefused(self.refusal)
+        return {"review_id": submission["review_id"], "decided": [], "undecided": []}
+
+
+async def _waiting_task(store: InMemoryTaskStore, *, workflow: str | None) -> Task:
+    task = Task(id="task-r", context_id="ctx-r")
+    task.status.state = TaskState.TASK_STATE_INPUT_REQUIRED
+    if workflow is not None:
+        task.metadata.update({"mesh.workflow_id": workflow})
+    await store.save(task, ServerCallContext())
+    return task
+
+
+def _reply(data: Any) -> dict[str, Any]:
+    body = _send(data, "m-r")
+    body["params"]["message"] |= {"taskId": "task-r", "contextId": "ctx-r"}
+    return body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("data", "workflow", "refusal", "code"),
+    [
+        ("a text, not an object", "incident-1", None, "submission_malformed"),
+        ({"review_id": "rev-1-1", "decisions": []}, None, None, "review_closed"),
+        (
+            {"review_id": "rev-1-1", "decisions": []},
+            "incident-1",
+            "approval_payload",
+            "approval_payload",
+        ),
+    ],
+)
+async def test_a_refused_review_is_an_invalid_params_error_with_its_code_only(
+    data: Any, workflow: str | None, refusal: str | None, code: str
+) -> None:
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(refusal), TestKey()
+    await _waiting_task(store, workflow=workflow)
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    async with _client(build_app(card, {"keys": [key.jwk]}, starter, store)) as http:
+        error = (await http.post("/", json=_reply(data))).json()["error"]
+        stored = await store.get("task-r", ServerCallContext())
+    assert (error["code"], error["message"]) == (-32602, code)
+    assert [detail["reason"] for detail in error["data"]] == ["INVALID_PARAMS"]  # nothing echoed
+    assert stored is not None
+    assert stored.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+    assert not stored.history  # the submission, approvals and all, is never kept
+
+
+@pytest.mark.anyio
+async def test_an_accepted_review_answers_with_the_task() -> None:
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
+    await _waiting_task(store, workflow="incident-1")
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    submission = {"review_id": "rev-1-1", "decisions": []}
+    async with _client(build_app(card, {"keys": [key.jwk]}, starter, store)) as http:
+        task = (await http.post("/", json=_reply(submission))).json()["result"]["task"]
+    assert task["id"] == "task-r"
+    assert starter.reviews == [("incident-1", submission)]
+    assert starter.started == []

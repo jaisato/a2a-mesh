@@ -1,5 +1,6 @@
 """The human review of IncidentResponseWorkflow (PR 7, ADR-0007) on the time-skipping server."""
 
+import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -334,3 +335,49 @@ async def test_the_validator_refuses_every_bad_submission_before_it_enters_the_h
         await env.client.get_workflow_handle(wid).result()
     assert len(ops.open_calls) == 1
     assert comms.publish_calls == []
+
+
+@pytest.mark.anyio
+async def test_a_worker_lost_during_the_review_and_mid_side_effect_changes_nothing(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    """Killed while waiting, then right after sending a side effect: one notice, one ticket."""
+    comms, ops, queue = FakeComms(), FakeOps(), _queue()
+    deps = make_deps(comms, ops=ops)
+    async with running_worker(env.client, deps, store, task_queue=queue):
+        runner, wid, ref, review = await _open(env, store, comms, ops, queue)
+    # No worker while the review waits; the next one stops right after its first side effect.
+    async with running_worker(
+        env.client, deps, store, fault="side_effect.after_send", task_queue=queue
+    ):
+        await runner.review(wid, decide_all(review, "approve", now=await env_now(env)))
+        async with asyncio.timeout(30):
+            while not comms.publish_calls:  # noqa: ASYNC110 - the fake has no event to wait on
+                await asyncio.sleep(0.05)
+        await asyncio.sleep(0.3)  # let the worker heartbeat the remote task id
+    async with running_worker(env.client, deps, store, task_queue=queue):
+        await env.client.get_workflow_handle(wid).result()
+    report = await _report(store, ref["task_id"])
+    assert [d["status"] for d in report["review"]["decisions"]] == ["published"] * 2 + ["opened"]
+    assert [c["action_id"] for c in comms.publish_calls] == [
+        a["action_id"] for a in review["actions"][:2]
+    ]
+    assert len(ops.open_calls) == 1
+
+
+@pytest.mark.anyio
+async def test_a_task_attached_during_the_review_sees_the_review(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    comms, ops, queue = FakeComms(), FakeOps(), _queue()
+    deps = make_deps(comms, ops=ops)
+    runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
+    request, first, late = request_for(fresh_incident(R1)), task_ref(), task_ref()
+    async with running_worker(env.client, deps, store, task_queue=queue):
+        wid = await runner.start(request, first)
+        review = await review_of(store, first["task_id"])
+        assert await runner.start(request, late) == wid  # the same incident, mid-review
+        assert (await review_of(store, late["task_id"]))["review_id"] == review["review_id"]
+        await runner.review(wid, decide_all(review, now=await env_now(env)))
+        await env.client.get_workflow_handle(wid).result()
+    assert await _report(store, late["task_id"]) == await _report(store, first["task_id"])

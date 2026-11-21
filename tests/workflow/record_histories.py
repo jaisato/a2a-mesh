@@ -1,105 +1,123 @@
-"""Record the workflow histories ``test_replay.py`` replays; rerun after a deliberate change.
+"""Record the review histories ``test_replay.py`` replays; rerun after a deliberate change.
 
     uv run --frozen python -m tests.workflow.record_histories
 
 Runs ``IncidentResponseWorkflow`` on the time-skipping test server with the in-process doubles
-and writes each history as JSON to ``tests/workflow/histories/``: every eval scenario (two
-actions, one delegated and one pending, in several of them), a plan with no actions (plan ->
-report), a second A2A task attached before the run starts and another attached mid-run, a run
-failed by a contract error and a cancelled run. Commit the result: a workflow change that no
-longer replays these histories would break incidents in flight, so it needs ``workflow.patched``
-(see ADR-0005) instead.
+(comms and ops) and writes each history of the human-review path (PR 7) as JSON to
+``tests/workflow/histories/hitl-*.json``: everything approved, an edit, everything rejected,
+decisions in two parts, a review that expires after its reminder and escalation, and a stale
+submission the validator refuses (it leaves no trace) before the real one. The other histories
+were recorded by the code of PR 6 (b010b8a) and are frozen: they are runs started before the
+review existed, and they must keep replaying through ``workflow.patched``; never re-record them.
+Commit the result: a workflow change that no longer replays these histories would break
+incidents in flight, so it needs ``workflow.patched`` (see ADR-0005) instead.
 """
 
 import asyncio
-import contextlib
-import copy
 import json
 import tempfile
-import threading
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from langchain_core.callbacks import CallbackManagerForLLMRun
-from langchain_core.messages import BaseMessage
-from langchain_core.outputs import ChatResult
-from pydantic import Field
-from temporalio.client import WorkflowFailureError
 from temporalio.testing import WorkflowEnvironment
 
-from a2a_mesh.adapters.llm import ScriptedChatModel, load_scripts
-from a2a_mesh.contracts import validate
-from a2a_mesh.diagnosis.graph import GraphDeps
 from a2a_mesh.diagnosis.task_state import TaskStateStore
-from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
-from a2a_mesh.diagnosis.workflow import workflow_id
-from a2a_mesh.policies import load_policy
+from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from tests.support.fake_comms import FakeComms
-from tests.support.graph import SCENARIOS, SCRIPTS, make_deps, scenario
+from tests.support.fake_ops import FakeOps
+from tests.support.graph import make_deps, scenario
 from tests.support.temporal import (
+    APPROVER,
+    decide_all,
+    env_now,
     request_for,
+    review_of,
     running_worker,
     sqlite_store,
     start_environment,
     task_ref,
-    wait_for,
 )
 
 HISTORIES = Path(__file__).resolve().parent / "histories"
 R1 = "renfe-r1-infrastructure"
 
-
-class GatedModel(ScriptedChatModel):
-    """The scripted model, holding ``plan_actions`` until ``gate`` opens (for a mid-run attach)."""
-
-    gate: threading.Event = Field(default_factory=threading.Event)
-
-    def _generate(
-        self,
-        messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        metadata = run_manager.metadata if run_manager is not None else {}
-        if metadata.get("mesh_node") == "plan_actions":
-            self.gate.wait(30)
-        return super()._generate(messages, stop, run_manager, **kwargs)
+type Steer = Callable[[WorkflowEnvironment, TemporalRunner, str, dict[str, Any]], Awaitable[None]]
 
 
-def _incident(name: str, suffix: str = "") -> dict[str, Any]:
-    incident: dict[str, Any] = dict(scenario(name)["incident"])
-    if suffix:
-        incident["incident_id"] += f":{suffix}"
-    return incident
+async def _approve_all(
+    env: WorkflowEnvironment, runner: TemporalRunner, wid: str, review: Any
+) -> None:
+    await runner.review(wid, decide_all(review, "approve", now=await env_now(env)))
 
 
-type Steer = Callable[[TemporalRunner, str, dict[str, Any]], Awaitable[None]]
+async def _edit(env: WorkflowEnvironment, runner: TemporalRunner, wid: str, review: Any) -> None:
+    now = await env_now(env)
+    first, *rest = review["actions"]
+    edited = {**first["payload"], "title": f"{first['payload']['title'][:100]} (revisat)"}
+    item = {
+        "review": {"action_id": first["action_id"], "decision": "edit", "edited_payload": edited},
+        "approval": APPROVER.approve(review, first, edited, now=now),
+    }
+    others = decide_all({**review, "actions": rest}, "approve", now=now)["decisions"]
+    await runner.review(wid, {"review_id": review["review_id"], "decisions": [item, *others]})
+
+
+async def _reject(env: WorkflowEnvironment, runner: TemporalRunner, wid: str, review: Any) -> None:
+    await runner.review(wid, decide_all(review, now=await env_now(env)))
+
+
+async def _partial(env: WorkflowEnvironment, runner: TemporalRunner, wid: str, review: Any) -> None:
+    *notices, ticket = review["actions"]
+    await runner.review(
+        wid, decide_all({**review, "actions": [ticket]}, "approve", now=await env_now(env))
+    )
+    await runner.review(wid, decide_all({**review, "actions": notices}, now=await env_now(env)))
+
+
+async def _expire(
+    env: WorkflowEnvironment, _runner: TemporalRunner, _wid: str, _review: Any
+) -> None:
+    await env.sleep(timedelta(hours=4))  # WARNING: remind at 15 min, escalate at 45, cancel at 180
+
+
+async def _stale(env: WorkflowEnvironment, runner: TemporalRunner, wid: str, review: Any) -> None:
+    stale = {**decide_all(review, now=await env_now(env)), "review_id": "rev-0000000000000000-1"}
+    try:
+        await runner.review(wid, stale)
+    except ReviewRefused as refused:
+        if refused.code != "review_stale":
+            raise
+    else:
+        raise RuntimeError("a stale submission was accepted")
+    await _reject(env, runner, wid, review)
+
+
+VARIANTS: dict[str, Steer] = {
+    "approve-all": _approve_all,
+    "edit": _edit,
+    "reject": _reject,
+    "partial": _partial,
+    "expiry": _expire,
+    "stale-submission": _stale,
+}
 
 
 async def _record(
-    env: WorkflowEnvironment,
-    store: TaskStateStore,
-    name: str,
-    incident: dict[str, Any],
-    deps: GraphDeps,
-    *,
-    fault: str | None = None,
-    before: Steer | None = None,
-    during: Steer | None = None,
+    env: WorkflowEnvironment, store: TaskStateStore, variant: str, steer: Steer
 ) -> Path:
+    name = f"hitl-{variant}"
+    deps = make_deps(FakeComms(), ops=FakeOps())
     runner = TemporalRunner(env.client, store, deps.policy, task_queue=name)
-    request, first = request_for(incident), task_ref(f"task-{name}")
-    wid = await runner.start(request, first)
-    if before is not None:
-        await before(runner, first["task_id"], request)
-    async with running_worker(env.client, deps, store, fault=fault, task_queue=name):
-        if during is not None:
-            await during(runner, first["task_id"], request)
+    incident = {**scenario(R1)["incident"]}
+    incident["incident_id"] += f":{name}"
+    ref = task_ref(f"task-{name}")
+    async with running_worker(env.client, deps, store, task_queue=name):
+        wid = await runner.start(request_for(incident), ref)
+        await steer(env, runner, wid, await review_of(store, ref["task_id"]))
         handle = env.client.get_workflow_handle(wid)
-        with contextlib.suppress(WorkflowFailureError):  # failed and cancelled runs count too
-            await handle.result()
+        await handle.result()
         history = await handle.fetch_history()
     path = HISTORIES / f"{name}.json"
     document = {"workflow_id": wid, "history": json.loads(history.to_json())}
@@ -107,88 +125,12 @@ async def _record(
     return path
 
 
-async def _attach_second(runner: TemporalRunner, task_id: str, request: dict[str, Any]) -> None:
-    await runner.start(request, task_ref(f"{task_id}-second"))
-
-
-def _broken_policy() -> Any:
-    policy = load_policy()
-
-    def broken(actions: Any) -> Any:  # noqa: ARG001 - a node bug: the contract error escapes
-        validate("action-plan.v1", {})
-
-    policy.filter_actions = broken  # type: ignore[method-assign]
-    return policy
-
-
 async def record(directory: Path) -> list[Path]:
     written: list[Path] = []
     async with await start_environment() as env:
         store = await sqlite_store(directory)
-        for name in sorted(path.stem for path in SCENARIOS.glob("*.json")):
-            written.append(await _record(env, store, name, _incident(name), make_deps(FakeComms())))
-
-        attached = _incident(R1, "attached")
-        written.append(
-            await _record(
-                env,
-                store,
-                f"{R1}-attached",
-                attached,
-                make_deps(FakeComms()),
-                before=_attach_second,
-            )
-        )
-
-        gated = GatedModel(scripts=load_scripts(SCRIPTS))
-
-        async def attach_mid_run(runner: TemporalRunner, task_id: str, request: Any) -> None:
-            await wait_for(store, task_id, "diagnose finished")
-            await _attach_second(runner, task_id, request)
-            gated.gate.set()
-
-        written.append(
-            await _record(
-                env,
-                store,
-                f"{R1}-attached-mid-run",
-                _incident(R1, "mid-run"),
-                make_deps(FakeComms(), model=gated),
-                during=attach_mid_run,
-            )
-        )
-
-        scripts = load_scripts(SCRIPTS)
-        no_actions = copy.deepcopy(scripts[scenario(R1)["incident"]["incident_id"]])
-        no_actions["turns"]["plan_actions"] = [{"json": {"actions": []}}]
-        incident = _incident(R1, "no-actions")
-        scripts[incident["incident_id"]] = no_actions
-        model = ScriptedChatModel(scripts=scripts)
-        written.append(
-            await _record(
-                env, store, f"{R1}-no-actions", incident, make_deps(FakeComms(), model=model)
-            )
-        )
-
-        deps = make_deps(FakeComms(), policy=_broken_policy())
-        written.append(await _record(env, store, f"{R1}-failed", _incident(R1, "failed"), deps))
-
-        async def cancel_after_diagnose(_runner: TemporalRunner, task_id: str, req: Any) -> None:
-            await wait_for(store, task_id, "diagnose finished")
-            wid = workflow_id(req["incident"]["incident_id"])
-            await env.client.get_workflow_handle(wid).cancel()
-
-        written.append(
-            await _record(
-                env,
-                store,
-                f"{R1}-canceled",
-                _incident(R1, "canceled"),
-                make_deps(FakeComms()),
-                fault="worker.after:diagnose",
-                during=cancel_after_diagnose,
-            )
-        )
+        for variant, steer in VARIANTS.items():
+            written.append(await _record(env, store, variant, steer))
         await store.engine.dispose()
     return written
 
