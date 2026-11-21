@@ -33,7 +33,7 @@ class ApprovalVerifierTest {
 
   static Stream<Arguments> matrix() throws Exception {
     JsonNode matrix = fixture("matrix.json");
-    assertThat(matrix.path("cases")).hasSize(33);
+    assertThat(matrix.path("cases")).hasSize(41);
     return matrix.path("cases").valueStream().map(c -> Arguments.of(c.path("name").asString(), c));
   }
 
@@ -51,14 +51,17 @@ class ApprovalVerifierTest {
             sha256(matrix.path("payloads").path(c.path("payload").asString())));
 
     String outcome;
+    boolean lookup = false;
     try {
       verifier.verify(c.path("token").asString(), binding);
       outcome = "ok";
     } catch (ApprovalException e) {
       outcome = e.rejection().code();
+      lookup = e.claims().isPresent();
     }
 
     assertThat(outcome).isEqualTo(c.path("want").asString());
+    assertThat(lookup).as("lookup").isEqualTo(c.path("lookup").asBoolean());
   }
 
   @Test

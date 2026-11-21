@@ -19,7 +19,8 @@ import tools.jackson.databind.JsonNode;
  * segments, a JSON object header without {@code crit}, a 64-byte R || S signature), the header's
  * {@code jku}, {@code x5u} and {@code jwk} are ignored and nothing is fetched, and the ECDSA check
  * is the JDK's. The jti is returned unchecked: single use is the notice store's job, atomically
- * with the publication.
+ * with the publication. An approval whose one failure is expiry is still {@code approval_expired},
+ * but carries its claims ({@link ApprovalException#claims()}) for a read-only redelivery lookup.
  */
 public final class ApprovalVerifier {
 
@@ -94,33 +95,43 @@ public final class ApprovalVerifier {
 
   private void check(ApprovalClaims claims, Binding binding) {
     Instant now = clock.instant();
+    Rejection broken = broken(claims, binding, now);
     if (!now.isBefore(Instant.ofEpochSecond(claims.exp()).plus(MAX_CLOCK_SKEW))) {
-      throw reject(Rejection.EXPIRED);
+      // Bound but expired: only a read-only lookup of what this jti already did may follow.
+      throw new ApprovalException(Rejection.EXPIRED, broken == null ? claims : null);
     }
+    if (broken != null) {
+      throw reject(broken);
+    }
+  }
+
+  /** The first rule after expiry that {@code claims} break, or null. */
+  private Rejection broken(ApprovalClaims claims, Binding binding, Instant now) {
     if (Instant.ofEpochSecond(claims.iat()).isAfter(now.plus(MAX_CLOCK_SKEW))) {
-      throw reject(Rejection.NOT_YET_VALID);
+      return Rejection.NOT_YET_VALID;
     }
     if (claims.exp() <= claims.iat() || claims.exp() - claims.iat() > MAX_LIFETIME_SECONDS) {
-      throw reject(Rejection.LIFETIME);
+      return Rejection.LIFETIME;
     }
     if (!claims.aud().contains(audience)) {
-      throw reject(Rejection.AUDIENCE);
+      return Rejection.AUDIENCE;
     }
     if (!claims.roles().contains(APPROVER_ROLE)) {
-      throw reject(Rejection.ROLE);
+      return Rejection.ROLE;
     }
     if (!claims.act().skill().equals(binding.skill())) {
-      throw reject(Rejection.SKILL);
+      return Rejection.SKILL;
     }
     if (!claims.act().actionId().equals(binding.actionId())) {
-      throw reject(Rejection.ACTION);
+      return Rejection.ACTION;
     }
     if (!claims.act().incidentId().equals(binding.incidentId())) {
-      throw reject(Rejection.INCIDENT);
+      return Rejection.INCIDENT;
     }
     if (!claims.act().payloadSha256().equals(binding.payloadSha256())) {
-      throw reject(Rejection.PAYLOAD);
+      return Rejection.PAYLOAD;
     }
+    return null;
   }
 
   /** The header as a JSON object (strict parser: no duplicate member), or null. */
