@@ -73,6 +73,7 @@ from a2a_mesh.policies import load_policy
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
 from a2a_mesh.telemetry import configure
 from a2a_mesh.telemetry.a2a import TracedRequestHandler
+from a2a_mesh.telemetry.metrics import A2A_ERRORS
 
 __all__ = [
     "INPUT_CONTRACT",
@@ -247,6 +248,7 @@ def _require_version(
     async def guarded(request: Request) -> Response:
         if _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
             return await endpoint(request)
+        A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"})
         # The body is not read: refusing must not parse untrusted input, so the id is null.
         return JSONResponse(
             {

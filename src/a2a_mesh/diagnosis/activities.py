@@ -41,6 +41,7 @@ from a2a_mesh.diagnosis.workflow import (
     SIDE_EFFECT,
 )
 from a2a_mesh.security import require_test_env
+from a2a_mesh.telemetry.spans import span
 
 __all__ = ["FAULT_POINTS", "FAULT_POINT_ENV", "IncidentActivities", "fault_point"]
 
@@ -161,34 +162,35 @@ class IncidentActivities:
     async def open_review(self, request: dict[str, Any]) -> dict[str, Any]:
         """The ``review-request.v1`` to publish, its timers and the approver keys to pin."""
         await self._gate()
-        if self._approver_jwks is None:
-            raise ApplicationError("no approver JWKS is pinned", non_retryable=True)
-        incident = request["incident"]
-        agents = {
-            skill: self._deps.registry.agent_for(skill)
-            for skill, wanted in (("publish_notice", "drafts"), ("open_ticket", "proposals"))
-            if request[wanted]
-        }
-        timers = self._review_timers or self._deps.policy.review_timers(incident["severity"])
-        opened = datetime.fromisoformat(request["opened_at"])
-        at = [(opened + timedelta(seconds=s)).isoformat() for s in timers]
-        document = {
-            "review_id": request["review_id"],
-            "incident_id": incident["incident_id"],
-            "stage": "pending",
-            "opened_at": request["opened_at"],
-            "remind_at": at[0],
-            "escalate_at": at[1],
-            "deadline": at[2],
-            "actions": proposed_actions(request["drafts"], request["proposals"], agents),
-        }
-        validate("review-request.v1", document)
-        return {
-            "request": document,
-            "timers": list(timers),
-            "jwks": self._approver_jwks,
-            "min_approval_seconds": self._deps.policy.min_approval_seconds,
-        }
+        with span("open_review", attributes={"mesh.stage": "pending"}):
+            if self._approver_jwks is None:
+                raise ApplicationError("no approver JWKS is pinned", non_retryable=True)
+            incident = request["incident"]
+            agents = {
+                skill: self._deps.registry.agent_for(skill)
+                for skill, wanted in (("publish_notice", "drafts"), ("open_ticket", "proposals"))
+                if request[wanted]
+            }
+            timers = self._review_timers or self._deps.policy.review_timers(incident["severity"])
+            opened = datetime.fromisoformat(request["opened_at"])
+            at = [(opened + timedelta(seconds=s)).isoformat() for s in timers]
+            document = {
+                "review_id": request["review_id"],
+                "incident_id": incident["incident_id"],
+                "stage": "pending",
+                "opened_at": request["opened_at"],
+                "remind_at": at[0],
+                "escalate_at": at[1],
+                "deadline": at[2],
+                "actions": proposed_actions(request["drafts"], request["proposals"], agents),
+            }
+            validate("review-request.v1", document)
+            return {
+                "request": document,
+                "timers": list(timers),
+                "jwks": self._approver_jwks,
+                "min_approval_seconds": self._deps.policy.min_approval_seconds,
+            }
 
     @activity.defn(name=REPORT_REVIEWED)
     async def report_reviewed(self, state: IncidentState) -> IncidentState:

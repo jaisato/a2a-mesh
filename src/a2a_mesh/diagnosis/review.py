@@ -16,9 +16,11 @@ one approved side effect through the policy gate, ``reviewed_report`` writes inc
 
 import hashlib
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Final, cast
 
 from cryptography.hazmat.primitives.asymmetric import ec
+from opentelemetry import trace
 
 from a2a_mesh.adapters.a2a_client import AgentRejected, AgentUnavailable, InvalidAgentOutput
 from a2a_mesh.contracts import CanonicalizationError, ContractError, canonical_sha256, validate
@@ -27,6 +29,8 @@ from a2a_mesh.diagnosis.graph import used_tokens as _used_tokens
 from a2a_mesh.policies import ApprovalRequired
 from a2a_mesh.registry import UntrustedAgentError
 from a2a_mesh.security.approvals import ApprovalRejected, Binding, verify_approval
+from a2a_mesh.telemetry.metrics import INCIDENTS_COMPLETED, REVIEW_WAIT
+from a2a_mesh.telemetry.spans import current_trace_id, record_side_effect, side_effect
 
 __all__ = [
     "REVIEW_REASONS",
@@ -254,6 +258,20 @@ def _failure(error: Exception) -> dict[str, Any]:
     return failure
 
 
+def _result_code(error: Exception) -> str:
+    if isinstance(error, AgentRejected):
+        return error.reason or "rejected"
+    if isinstance(error, UntrustedAgentError):
+        return "untrusted_agent"
+    if isinstance(error, InvalidAgentOutput):
+        return "invalid_output"
+    if isinstance(error, ContractError):
+        return "contract_error"
+    if isinstance(error, ApprovalRequired):
+        return "approval_required"
+    return type(error).__name__
+
+
 async def execute_side_effect(
     deps: GraphDeps,
     record: Mapping[str, Any],
@@ -276,46 +294,54 @@ async def execute_side_effect(
         key: record["payload"],
         "approval": record["approval"],
     }
-    try:
-        endpoint = await deps.registry.resolve(skill)
-        if endpoint.name != record["agent"]:
-            raise UntrustedAgentError(endpoint.name, f"{skill} was approved for another agent")
-        _, result = await call_agent(
-            deps,
-            skill,
-            request,
-            input_contract=input_contract,
-            output_contract=output_contract,
-            message_id=message_id,
-            task_id=task_id,
-            on_task=on_task,
-            approval=record["approval"],
-        )
-        if len(result.outputs) != 1:
-            raise InvalidAgentOutput(f"{endpoint.name} must return exactly one {output_contract}")
-        output = result.outputs[0]
-        payload = record["payload"]
-        if skill == "publish_notice" and output["notice_id"] != payload["notice_id"]:
-            raise InvalidAgentOutput("the published notice is not the approved one")
-        if skill == "open_ticket" and output["external_ref"] != payload["dedupe_key"]:
-            raise InvalidAgentOutput("the ticket is not the approved proposal")
-    except AgentUnavailable as error:
-        if raise_unavailable:
-            raise
-        return _failure(error)
-    except (
-        UntrustedAgentError,
-        AgentRejected,
-        InvalidAgentOutput,
-        ContractError,
-        ApprovalRequired,
-    ) as error:
-        return _failure(error)
-    except Exception as error:  # noqa: BLE001 - the incident still reports every other action
-        return {"status": "failed", "error": type(error).__name__}
-    if skill == "publish_notice":
-        return {"status": "published", "notice_id": output["notice_id"], "output": output}
-    return {"status": "opened", "ticket_id": output["ticket_id"], "output": output}
+    with side_effect(skill) as current:
+        try:
+            endpoint = await deps.registry.resolve(skill)
+            if endpoint.name != record["agent"]:
+                raise UntrustedAgentError(endpoint.name, f"{skill} was approved for another agent")
+            _, result = await call_agent(
+                deps,
+                skill,
+                request,
+                input_contract=input_contract,
+                output_contract=output_contract,
+                message_id=message_id,
+                task_id=task_id,
+                on_task=on_task,
+                approval=record["approval"],
+            )
+            if len(result.outputs) != 1:
+                raise InvalidAgentOutput(
+                    f"{endpoint.name} must return exactly one {output_contract}"
+                )
+            output = result.outputs[0]
+            payload = record["payload"]
+            if skill == "publish_notice" and output["notice_id"] != payload["notice_id"]:
+                raise InvalidAgentOutput("the published notice is not the approved one")
+            if skill == "open_ticket" and output["external_ref"] != payload["dedupe_key"]:
+                raise InvalidAgentOutput("the ticket is not the approved proposal")
+        except AgentUnavailable as error:
+            record_side_effect(current, skill, "unavailable", failed=True)
+            if raise_unavailable:
+                raise
+            return _failure(error)
+        except (
+            UntrustedAgentError,
+            AgentRejected,
+            InvalidAgentOutput,
+            ContractError,
+            ApprovalRequired,
+        ) as error:
+            record_side_effect(current, skill, _result_code(error), failed=True)
+            return _failure(error)
+        except Exception as error:  # noqa: BLE001 - the incident still reports every other action
+            record_side_effect(current, skill, type(error).__name__, failed=True)
+            return {"status": "failed", "error": type(error).__name__}
+        if skill == "publish_notice":
+            record_side_effect(current, skill, "published")
+            return {"status": "published", "notice_id": output["notice_id"], "output": output}
+        record_side_effect(current, skill, "opened")
+        return {"status": "opened", "ticket_id": output["ticket_id"], "output": output}
 
 
 def _outcome(actions: Iterable[Mapping[str, Any]], review: Mapping[str, Any] | None) -> str:
@@ -356,5 +382,14 @@ def reviewed_report(state: IncidentState) -> IncidentState:
     }
     if review is not None:
         document["review"] = review
+    if (trace_id := current_trace_id()) is not None:
+        document["trace_id"] = trace_id  # the run's trace in Jaeger or Observatory
     validate("incident-report.v2", document)
+    outcome = document["outcome"]
+    trace.get_current_span().set_attribute("mesh.outcome", outcome)
+    INCIDENTS_COMPLETED.add(1, {"mesh.outcome": outcome})
+    if review is not None:
+        opened = datetime.fromisoformat(review["opened_at"])
+        closed = datetime.fromisoformat(review["closed_at"])
+        REVIEW_WAIT.record(max((closed - opened).total_seconds(), 0.0), {"mesh.outcome": outcome})
     return {"report": document, "report_contract": "incident-report.v2", "steps": ["report"]}

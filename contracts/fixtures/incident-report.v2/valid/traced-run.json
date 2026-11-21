@@ -1,0 +1,129 @@
+{
+  "incident_id": "rp-20261120-0742-r2n",
+  "outcome": "completed",
+  "diagnosis_source": "llm",
+  "plan_source": "llm",
+  "input_flags": [],
+  "steps": [
+    "gather_context",
+    "diagnose",
+    "plan_actions",
+    "delegate_drafts",
+    "review",
+    "report"
+  ],
+  "llm_calls": 4,
+  "tool_calls": [
+    {
+      "tool": "get_line_status",
+      "origin": "deterministic",
+      "ok": true
+    },
+    {
+      "tool": "get_active_incidents",
+      "origin": "deterministic",
+      "ok": true
+    },
+    {
+      "tool": "get_line_punctuality",
+      "origin": "llm",
+      "ok": true
+    }
+  ],
+  "policy_drops": [],
+  "actions": [
+    {
+      "action_id": "act-r2n-notice",
+      "skill": "draft_notice",
+      "agent": "comms-agent",
+      "status": "drafted",
+      "languages": [
+        "ca",
+        "es",
+        "en"
+      ],
+      "notice_ids": [
+        "ntc-r2n-notice-ca",
+        "ntc-r2n-notice-es",
+        "ntc-r2n-notice-en"
+      ]
+    },
+    {
+      "action_id": "act-r2n-ticket",
+      "skill": "propose_ticket",
+      "agent": "ops-agent",
+      "status": "proposed",
+      "languages": [],
+      "notice_ids": [],
+      "proposal_id": "tkp-r2n-1"
+    }
+  ],
+  "budget": {
+    "limit_tokens": 60000,
+    "used_tokens": 5230,
+    "remaining_tokens": 54770
+  },
+  "usage": [
+    {
+      "step": "gather_context",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1200,
+        "output_tokens": 60,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "diagnose",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1500,
+        "output_tokens": 300,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "plan_actions",
+      "agent": "diagnosis-agent",
+      "usage": {
+        "model": "fast",
+        "input_tokens": 1400,
+        "output_tokens": 250,
+        "cost_usd": 0.0012
+      }
+    },
+    {
+      "step": "delegate_drafts",
+      "agent": "comms-agent",
+      "usage": {
+        "model": "gemini-2.5-flash",
+        "input_tokens": 300,
+        "output_tokens": 220,
+        "cost_usd": 0.0012
+      }
+    }
+  ],
+  "review": {
+    "review_id": "rev-5f0c1d2e3a4b5c6d-1",
+    "opened_at": "2026-11-20T07:45:00Z",
+    "closed_at": "2026-11-20T07:52:40Z",
+    "reminded": false,
+    "escalated": false,
+    "decisions": [
+      {
+        "action_id": "act-r2n-notice-ca",
+        "skill": "publish_notice",
+        "agent": "comms-agent",
+        "decision": "approve",
+        "status": "published",
+        "payload_sha256": "d7971d4f65e88de91d29d1344b07dc1fc785911432d082600970914fbc869abc",
+        "approver": "approver-test",
+        "approval_jti_sha256": "6c1e3d0a54f6d9e4b8d1c8a1d3f0e2b6a9c7e5d3b1a0f8e6d4c2b0a9e8d7c6b5",
+        "notice_id": "ntc-r2n-ca-1"
+      }
+    ]
+  },
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
+}

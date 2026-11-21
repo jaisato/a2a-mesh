@@ -22,6 +22,7 @@ from typing import Any, Final, Protocol, cast
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from opentelemetry import propagate
 
 from a2a_mesh.adapters.mcp_client import MCP_PROTOCOL
 
@@ -93,6 +94,7 @@ class _Guard(httpx2.AsyncBaseTransport):
         self.rejected = False
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        propagate.inject(request.headers)
         response = await self._inner.handle_async_request(request)
         if response.status_code in {401, 403}:
             self.rejected = True

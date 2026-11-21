@@ -18,7 +18,7 @@ from opentelemetry.trace import Span, SpanKind, StatusCode
 from opentelemetry.util.types import AttributeValue
 
 from a2a_mesh import __version__
-from a2a_mesh.telemetry.metrics import A2A_ERRORS, LLM_COST, TOKEN_USAGE
+from a2a_mesh.telemetry.metrics import A2A_ERRORS, LLM_COST, SIDE_EFFECTS, TOKEN_USAGE
 
 __all__ = [
     "TRACER",
@@ -30,7 +30,9 @@ __all__ = [
     "fail",
     "inject_trace",
     "invoke_agent",
+    "record_side_effect",
     "record_usage",
+    "side_effect",
     "span",
 ]
 
@@ -131,10 +133,27 @@ def record_usage(
     LLM_COST.add(cost_usd, labels)
 
 
+def side_effect(skill: str) -> AbstractContextManager[Span]:
+    """A span for one approved side effect (``publish_notice`` or ``open_ticket``)."""
+    return span(skill, attributes={"mesh.skill": skill})
+
+
+def record_side_effect(current: Span, skill: str, result: str, *, failed: bool = False) -> None:
+    """Record a fixed ``mesh.result`` code on a side-effect span and in ``mesh.side_effects``."""
+    current.set_attribute("mesh.result", result)
+    if failed:
+        fail(current, result)
+    SIDE_EFFECTS.add(1, {"mesh.skill": skill, "mesh.result": result})
+
+
 @contextmanager
 def a2a_client(method: str, agent: str) -> Iterator[Span]:
     """An ``a2a.client`` span named after the A2A method; a failure also counts in A2A errors."""
-    attributes = {"a2a.method.name": method, "gen_ai.agent.name": agent}
+    attributes = {
+        "a2a.method.name": method,
+        "a2a.protocol.version": "1.0",
+        "gen_ai.agent.name": agent,
+    }
     with span(method, kind=SpanKind.CLIENT, attributes=attributes) as current:
         try:
             yield current

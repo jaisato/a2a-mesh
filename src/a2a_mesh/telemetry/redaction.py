@@ -116,8 +116,9 @@ METRIC_KEYS: Final = frozenset(
 _VALUE: Final = re.compile(r"[A-Za-z0-9_.:/@+-]{0,128}")
 # Span names add spaces ("chat fake-scripted", "tools/call get_weather") and nothing else.
 _NAME: Final = re.compile(r"[A-Za-z0-9_.:/@+ -]{1,128}")
-# The identity shapes Observatory scrubs (redact.py): NIF, NIE and Spanish IBAN.
-_IDENTITY: Final = re.compile(r"\d{8}[A-Z]|[XYZ]\d{7}[A-Z]|ES\d{22}", re.IGNORECASE)
+# The identity shapes Observatory scrubs (redact.py): NIF, NIE and Spanish IBAN (word-bounded so
+# random hex UUIDs like f52588672d68 do not collide with 8 digits + [a-f]).
+_IDENTITY: Final = re.compile(r"\b(?:\d{8}[A-Z]|[XYZ]\d{7}[A-Z]|ES\d{22})\b", re.IGNORECASE)
 
 
 def _value(value: AttributeValue) -> AttributeValue:

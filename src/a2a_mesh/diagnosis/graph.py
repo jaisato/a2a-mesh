@@ -25,6 +25,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from opentelemetry import trace
 
 from a2a_mesh.adapters.a2a_client import (
     A2AClient,
@@ -44,6 +45,7 @@ from a2a_mesh.contracts import (
 from a2a_mesh.diagnosis import prompts
 from a2a_mesh.policies import PolicyEngine, scan, wrap_untrusted
 from a2a_mesh.registry import AgentEndpoint, AgentRegistry, UntrustedAgentError
+from a2a_mesh.telemetry.metrics import INCIDENTS_COMPLETED
 from a2a_mesh.telemetry.spans import chat, current_trace_id, fail, record_usage
 
 __all__ = [
@@ -422,6 +424,9 @@ def nodes(deps: GraphDeps) -> dict[str, Node]:
         if (trace_id := current_trace_id()) is not None:
             document["trace_id"] = trace_id  # the run's trace in Jaeger or Observatory
         validate("incident-report.v1", document)
+        outcome = str(document["outcome"])
+        trace.get_current_span().set_attribute("mesh.outcome", outcome)
+        INCIDENTS_COMPLETED.add(1, {"mesh.outcome": outcome})
         return {"report": document, "steps": ["report"]}
 
     return {

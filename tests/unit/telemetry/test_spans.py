@@ -47,7 +47,8 @@ def test_agent_and_tool_spans_follow_the_genai_conventions(telemetry: Telemetry)
         "execute_tool get_weather",
         {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "get_weather"},
     )
-    assert tool.parent is not None and tool.parent.span_id == agent.context.span_id
+    assert tool.parent is not None
+    assert tool.parent.span_id == agent.context.span_id
 
 
 def test_a_chat_span_carries_usage_cost_and_feature(telemetry: Telemetry) -> None:
@@ -98,6 +99,7 @@ def test_a_failed_a2a_call_counts_by_method_and_error_class(telemetry: Telemetry
     assert (recorded.name, recorded.kind) == ("SendMessage", SpanKind.CLIENT)
     assert dict(recorded.attributes or {}) == {
         "a2a.method.name": "SendMessage",
+        "a2a.protocol.version": "1.0",
         "gen_ai.agent.name": "comms-agent",
         "error.type": "TimeoutError",
     }
@@ -111,7 +113,8 @@ def test_the_trace_id_is_known_inside_a_span_only() -> None:
     with span("run") as current:
         trace_id = current_trace_id()
     assert trace_id == trace.format_trace_id(current.get_span_context().trace_id)
-    assert trace_id is not None and len(trace_id) == 32
+    assert trace_id is not None
+    assert len(trace_id) == 32
 
 
 def test_requests_carry_the_w3c_traceparent() -> None:
@@ -120,7 +123,8 @@ def test_requests_carry_the_w3c_traceparent() -> None:
         inject_trace(request)
     context = current.get_span_context()
     assert request.headers["traceparent"] == (
-        f"00-{trace.format_trace_id(context.trace_id)}-{trace.format_span_id(context.span_id)}-01"
+        f"00-{trace.format_trace_id(context.trace_id)}-{trace.format_span_id(context.span_id)}"
+        f"-{context.trace_flags:02x}"
     )
 
 
@@ -147,9 +151,9 @@ def test_exporters_exist_only_with_an_endpoint(
     assert exports("TRACES", env) is traces
     assert exports("METRICS", env) is metrics
     tracer_provider, meter_provider = build_providers("mesh-tools", env)
-    processors = tracer_provider._active_span_processor._span_processors  # noqa: SLF001
+    processors = tracer_provider._active_span_processor._span_processors
     assert any(isinstance(p, BatchSpanProcessor) for p in processors) is traces
-    readers = meter_provider._sdk_config.metric_readers  # noqa: SLF001
+    readers = meter_provider._metric_readers
     assert any(isinstance(r, PeriodicExportingMetricReader) for r in readers) is metrics
     tracer_provider.shutdown()
     meter_provider.shutdown()

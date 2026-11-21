@@ -1,6 +1,7 @@
 """siblings-relay: per-port peer allowlist, connection cap, idle timeout, gateway-only listening."""
 
 import asyncio
+import logging
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from a2a_mesh.relay import (
     routes_from_env,
     serve,
 )
+from tests.support.telemetry import Telemetry
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -159,3 +161,56 @@ def test_compose_matches_the_relay_allowlist() -> None:
     }
     assert services["siblings-relay"]["network_mode"] == "host"
     assert "ports" not in str(services)  # nothing in the overlay publishes a port
+
+
+@pytest.mark.anyio
+async def test_refused_connections_are_counted_and_warnings_are_rate_limited(
+    caplog: pytest.LogCaptureFixture, telemetry: Telemetry
+) -> None:
+    upstream = Upstream()
+    target = ("127.0.0.1", await upstream.start())
+    clock = [100.0]
+    (relay,) = await serve(
+        "127.0.0.1",
+        {0: Route(target, frozenset({"10.217.61.4"}))},
+        refusal_burst=2,
+        refusal_window_seconds=60.0,
+        clock=lambda: clock[0],
+    )
+    port = _port(relay)
+    with caplog.at_level(logging.WARNING, logger="a2a_mesh.relay"):
+        for _ in range(7):
+            assert await _exchange(port) == b""
+        # Only the burst (2) warned during the window; the other 5 were suppressed.
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 2
+        clock[0] += 60.0
+        assert await _exchange(port) == b""
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 3
+        assert "5 earlier refusals suppressed" in warnings[-1].getMessage()
+    assert telemetry.points()["mesh.relay.refused"] == [({"mesh.reason": "peer_not_allowed"}, 8)]
+    relay.close()
+
+
+@pytest.mark.anyio
+async def test_connection_cap_refusals_count_with_connection_cap_reason(
+    telemetry: Telemetry,
+) -> None:
+    upstream = Upstream()
+    target = ("127.0.0.1", await upstream.start())
+    (relay,) = await serve(
+        "127.0.0.1",
+        {0: Route(target, frozenset({"127.0.0.1"}))},
+        max_connections=1,
+        idle_seconds=2.0,
+    )
+    port = _port(relay)
+    held_reader, held_writer = await asyncio.open_connection("127.0.0.1", port)
+    held_writer.write(b"first")
+    await held_writer.drain()
+    assert await asyncio.wait_for(held_reader.read(100), 5) == b"echo:first"
+    assert await _exchange(port, b"second") == b""
+    held_writer.close()
+    assert telemetry.points()["mesh.relay.refused"] == [({"mesh.reason": "connection_cap"}, 1)]
+    relay.close()

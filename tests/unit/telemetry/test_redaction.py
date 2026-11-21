@@ -119,6 +119,7 @@ def test_identity_and_kept_fields_are_preserved() -> None:
     ("value", "expected"),
     [
         ("incident-3f2a9c01b2d4e5f6", "incident-3f2a9c01b2d4e5f6"),
+        ("2859eab8-8458-4a3e-972e-f52588672d68", "2859eab8-8458-4a3e-972e-f52588672d68"),
         ("TASK_STATE_COMPLETED", "TASK_STATE_COMPLETED"),
         ("openai/gpt-4o-mini", "openai/gpt-4o-mini"),
         ("free text with spaces", REDACTED),
@@ -136,7 +137,7 @@ def test_attribute_values_are_codes_or_numbers(value: object, expected: object) 
 
 
 def test_unknown_value_types_are_redacted() -> None:
-    assert redact_attributes({"gen_ai.agent.id": {"a": 1}}) == {"gen_ai.agent.id": REDACTED}  # type: ignore[dict-item]
+    assert redact_attributes({"gen_ai.agent.id": {"a": 1}}) == {"gen_ai.agent.id": REDACTED}
 
 
 @pytest.mark.parametrize(

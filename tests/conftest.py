@@ -4,8 +4,6 @@ OpenTelemetry accepts one global tracer and meter provider per process, so they 
 before any test module is imported, and emptied before every test.
 """
 
-from collections.abc import Iterator
-
 import pytest
 
 from tests.support.telemetry import Telemetry, install
@@ -14,7 +12,7 @@ _TELEMETRY = install()
 
 
 @pytest.fixture(autouse=True)
-def telemetry() -> Iterator[Telemetry]:
+def telemetry() -> Telemetry:
     """The suite's exporters, emptied before every test (so spans never pile up)."""
     _TELEMETRY.clear()
-    yield _TELEMETRY
+    return _TELEMETRY

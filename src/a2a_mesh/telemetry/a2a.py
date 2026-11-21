@@ -31,7 +31,11 @@ def _server_span(method: str, call: ServerCallContext) -> Iterator[Span]:
     headers = call.state.get("headers")
     token = otel_context.attach(propagate.extract(headers if isinstance(headers, dict) else {}))
     try:
-        with span(method, kind=SpanKind.SERVER, attributes={"a2a.method.name": method}) as current:
+        with span(
+            method,
+            kind=SpanKind.SERVER,
+            attributes={"a2a.method.name": method, "a2a.protocol.version": "1.0"},
+        ) as current:
             try:
                 yield current
             except BaseException as error:
