@@ -1,0 +1,211 @@
+"""mesh-intake against a fake rodalies-pulse and a recording sender."""
+
+import asyncio
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from a2a_mesh.adapters.a2a_client import A2AClient, AgentUnavailable
+from a2a_mesh.adapters.rodalies import RodaliesPulse
+from a2a_mesh.contracts import validate
+from a2a_mesh.intake import (
+    MAX_PER_POLL,
+    SEEN_LIMIT,
+    Intake,
+    IntakeSettings,
+    a2a_sender,
+    diagnosis_registry,
+    settings_from_env,
+)
+from a2a_mesh.registry import AgentEndpoint, AgentRegistry, RegistryConfigError
+from tests.support.siblings import ALERTS, fake_p1
+
+NOW = datetime(2026, 11, 13, 20, 0, tzinfo=UTC)
+
+
+def settings(**changes: Any) -> IntakeSettings:
+    base = IntakeSettings(
+        rodalies_url="http://p1.test",
+        diagnosis_url="http://diagnosis-agent:8080",
+        interval_seconds=5,
+        max_age=timedelta(hours=12),
+        production=False,
+    )
+    return replace(base, **changes)
+
+
+class Recorder:
+    def __init__(self, fail: int = 0) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.fail = fail
+
+    async def __call__(self, incident: dict[str, Any]) -> str:
+        if self.fail:
+            self.fail -= 1
+            raise AgentUnavailable("diagnosis-agent unavailable")
+        validate("incident.v1", incident)
+        self.sent.append(incident)
+        return f"task-{len(self.sent)}"
+
+
+def intake(recorder: Recorder, **fake: Any) -> Intake:
+    p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(**fake)))
+    return Intake(p1, recorder, settings(), now=lambda: NOW)
+
+
+@pytest.mark.anyio
+async def test_new_incidents_are_sent_once_oldest_first() -> None:
+    recorder = Recorder()
+    loop = intake(recorder)
+    assert await loop.poll_once() == 2
+    assert [i["incident_id"] for i in recorder.sent] == ["SYN-R1-STORM", "AVISO_525910"]
+    assert recorder.sent[1]["source"] == "rodalies-pulse"
+    assert await loop.poll_once() == 0  # the seen-set: no re-send every poll
+    assert len(recorder.sent) == 2
+
+
+@pytest.mark.anyio
+async def test_old_incidents_are_not_sent() -> None:
+    recorder = Recorder()
+    old = dict(ALERTS[0], alert_id="AVISO_OLD", active_start_ts="2026-11-01 08:00:00+00")
+    loop = intake(recorder, alerts=[old, ALERTS[0]])
+    assert await loop.poll_once() == 1
+    assert recorder.sent[0]["incident_id"] == "AVISO_525910"
+
+
+@pytest.mark.anyio
+async def test_a_poll_is_capped_and_the_seen_set_is_bounded() -> None:
+    many = [
+        dict(ALERTS[0], alert_id=f"AVISO_{n}", active_start_ts=f"2026-11-13 18:{n % 60:02d}:00+00")
+        for n in range(MAX_PER_POLL + 5)
+    ]
+    recorder = Recorder()
+    loop = intake(recorder, alerts=many)
+    assert await loop.poll_once() == MAX_PER_POLL
+    assert await loop.poll_once() == 5
+    for n in range(SEEN_LIMIT + 10):
+        loop._remember(f"x-{n}")
+    assert len(loop._seen) == SEEN_LIMIT
+
+
+@pytest.mark.anyio
+async def test_a_failed_send_is_retried_on_the_next_poll() -> None:
+    recorder = Recorder(fail=1)
+    loop = intake(recorder)
+    with pytest.raises(AgentUnavailable):
+        await loop.poll_once()
+    assert await loop.poll_once() == 2
+
+
+@pytest.mark.anyio
+async def test_production_only_forwards_a_live_p1() -> None:
+    recorder = Recorder()
+    p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(mode="replay")))
+    replay = Intake(p1, recorder, settings(production=True), now=lambda: NOW)
+    assert await replay.poll_once() == 0
+    p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(mode="live")))
+    live = Intake(p1, recorder, settings(production=True), now=lambda: NOW)
+    assert await live.poll_once() == 2
+
+
+@pytest.mark.anyio
+async def test_run_backs_off_and_stops() -> None:
+    recorder = Recorder()
+    calls: list[str] = []
+    loop = intake(recorder, status=503)
+    original = loop.poll_once
+
+    async def counted() -> int:
+        calls.append("poll")
+        if len(calls) == 2:
+            stop.set()
+        return await original()
+
+    loop.poll_once = counted  # type: ignore[method-assign]
+    loop._settings = settings(interval_seconds=0.01)
+    stop = asyncio.Event()
+    await asyncio.wait_for(loop.run(stop), 5)
+    assert calls == ["poll", "poll"]
+    ok = intake(Recorder())
+    ok._settings = settings(interval_seconds=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(ok.run(stop))
+    await asyncio.sleep(0.05)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+
+
+def test_settings_from_env() -> None:
+    parsed = settings_from_env({"MESH_RODALIES_URL": "http://host.docker.internal:18085"})
+    assert parsed.interval_seconds == 60
+    assert parsed.max_age == timedelta(minutes=720)
+    assert parsed.production is True
+    assert parsed.diagnosis_url == "http://diagnosis-agent:8080"
+    local = settings_from_env(
+        {
+            "MESH_RODALIES_URL": "http://p1",
+            "MESH_ENV": "local",
+            "MESH_INTAKE_INTERVAL_SECONDS": "30",
+            "MESH_INTAKE_MAX_AGE_MINUTES": "60",
+        }
+    )
+    assert (local.production, local.interval_seconds, local.max_age) == (
+        False,
+        30,
+        timedelta(hours=1),
+    )
+    for broken in (
+        {},
+        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "1"},
+        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "soon"},
+        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_MAX_AGE_MINUTES": "0"},
+    ):
+        with pytest.raises(ValueError, match="MESH_"):
+            settings_from_env(broken)
+
+
+@pytest.mark.anyio
+async def test_the_sender_submits_diagnose_incident_input() -> None:
+    submitted: list[dict[str, Any]] = []
+    endpoint = cast("AgentEndpoint", object())
+
+    class Registry:
+        async def resolve(self, skill: str) -> AgentEndpoint:
+            assert skill == "diagnose_incident"
+            return endpoint
+
+    class Client:
+        async def submit(
+            self, target: AgentEndpoint, skill: str, payload: dict[str, Any], **kwargs: str
+        ) -> str:
+            assert target is endpoint
+            submitted.append({"skill": skill, "payload": payload, **kwargs})
+            return "task-1"
+
+    send = a2a_sender(cast("AgentRegistry", Registry()), cast("A2AClient", Client()))
+    incident = intake(Recorder())._p1.incidents()[0]
+    assert await send(incident) == "task-1"
+    (call,) = submitted
+    assert call["payload"] == {"incident": incident, "requested_by": "mesh-intake"}
+    assert call["input_contract"] == "diagnose-incident-input.v1"
+    assert call["message_id"].startswith("intake-")
+    validate("diagnose-incident-input.v1", call["payload"])
+
+
+@pytest.mark.anyio
+async def test_the_registry_pins_the_diagnosis_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MESH_TRUST_FILE", raising=False)
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(RegistryConfigError):
+            diagnosis_registry("http://diagnosis-agent:8080/", http)
+        trust = tmp_path / "trust.json"
+        trust.write_text(json.dumps({"diagnosis-agent": ["A" * 43]}), encoding="utf-8")
+        monkeypatch.setenv("MESH_TRUST_FILE", str(trust))
+        assert isinstance(diagnosis_registry("http://diagnosis-agent:8080/", http), AgentRegistry)
