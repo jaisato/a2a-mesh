@@ -12,9 +12,10 @@ import java.util.regex.Pattern;
 /**
  * Post-validation of LLM drafts. Removes what could exfiltrate data from a published notice or turn
  * it into a link (raw tags, markdown images and links, URLs of any scheme, protocol-relative
- * references, e-mail addresses and bare domains) unless an absolute URL is on the allowlist, and
- * rejects drafts that break the notice rules. The injection check is a simple phrase heuristic:
- * defence in depth on top of treating the alert text as data, not a guarantee.
+ * references, e-mail addresses and bare domains) unless an absolute URL is on the allowlist, of
+ * which only the scheme, host and path stay (no query or fragment), and rejects drafts that break
+ * the notice rules. The injection check is a simple phrase heuristic: defence in depth on top of
+ * treating the alert text as data, not a guarantee.
  *
  * <p>Allowlisted URLs are set aside as opaque placeholders first, so the strip passes can match a
  * domain glued to any punctuation ({@code Refunds:evil.com}, {@code _evil.com_}) without cutting
@@ -97,10 +98,11 @@ final class DraftPolicy {
         HIERARCHICAL
             .matcher(plain)
             .replaceAll(url -> {
-              if (!allowed(url.group())) {
+              String form = keptForm(url.group());
+              if (form == null) {
                 return "";
               }
-              kept.add(url.group());
+              kept.add(form);
               return OPEN + Integer.toString(kept.size() - 1) + CLOSE;
             });
     for (Pattern pattern : List.of(OPAQUE, EMAIL, PROTOCOL_RELATIVE, IPV4, BARE_DOMAIN)) {
@@ -114,19 +116,27 @@ final class DraftPolicy {
     return SPACES.matcher(plain).replaceAll(" ").strip();
   }
 
-  private boolean allowed(String url) {
+  /**
+   * What a draft keeps of {@code url}: its scheme, host (with the port) and path, without the query
+   * or fragment that could carry data out, or {@code null} if it is not allowlisted.
+   */
+  private String keptForm(String url) {
     URI candidate;
     try {
       candidate = new URI(url);
     } catch (URISyntaxException e) {
-      return false;
+      return null;
     }
     // A dot segment (plain or %2e-encoded) could climb out of the allowed path: never kept.
-    return candidate.getHost() != null
-        && candidate.getRawUserInfo() == null
-        && candidate.normalize().getRawPath().equals(candidate.getRawPath())
-        && !candidate.getRawPath().toLowerCase(Locale.ROOT).contains("%2e")
-        && urlAllowlist.stream().anyMatch(allowed -> within(allowed, candidate));
+    boolean allowed =
+        candidate.getHost() != null
+            && candidate.getRawUserInfo() == null
+            && candidate.normalize().getRawPath().equals(candidate.getRawPath())
+            && !candidate.getRawPath().toLowerCase(Locale.ROOT).contains("%2e")
+            && urlAllowlist.stream().anyMatch(entry -> within(entry, candidate));
+    return allowed
+        ? candidate.getScheme() + "://" + candidate.getRawAuthority() + candidate.getRawPath()
+        : null;
   }
 
   private static boolean within(URI allowed, URI candidate) {

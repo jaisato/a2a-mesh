@@ -106,14 +106,37 @@ class DraftPolicyTest {
     assertThat(policy.clean("a " + url + " b")).isEqualTo("a b");
   }
 
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "https://rodalies.gencat.cat/ca/avisos/r2n?utm_source=x&id=1",
+        "https://rodalies.gencat.cat/ca/avisos/r2n#evil",
+        "https://rodalies.gencat.cat/ca/avisos/r2n?q=1#frag",
+        "https://rodalies.gencat.cat/ca/avisos/r2n#"
+      })
+  void keepsOnlySchemeHostAndPathOfAnAllowlistedUrl(String url) {
+    var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat/ca/avisos"));
+
+    assertThat(policy.clean("See " + url + " now"))
+        .isEqualTo("See https://rodalies.gencat.cat/ca/avisos/r2n now");
+  }
+
+  @Test
+  void keepsTheAllowlistedPortOfAnAllowlistedUrl() {
+    var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat:8443/ca"));
+
+    assertThat(policy.clean("a https://rodalies.gencat.cat:8443/ca/r2n?x=1 b"))
+        .isEqualTo("a https://rodalies.gencat.cat:8443/ca/r2n b");
+  }
+
   @Test
   void keepsOnlyAllowlistedUrlsBelowTheAllowedPath() {
     var policy = new DraftPolicy(List.of("https://rodalies.gencat.cat/ca/avisos"));
 
     assertThat(policy.clean("a https://rodalies.gencat.cat/ca/avisos b"))
         .isEqualTo("a https://rodalies.gencat.cat/ca/avisos b");
-    assertThat(policy.clean("a https://RODALIES.gencat.cat/ca/avisos/r2n?x=1 b"))
-        .isEqualTo("a https://RODALIES.gencat.cat/ca/avisos/r2n?x=1 b");
+    assertThat(policy.clean("a https://RODALIES.gencat.cat/ca/avisos/r2n b"))
+        .isEqualTo("a https://RODALIES.gencat.cat/ca/avisos/r2n b");
     assertThat(policy.clean("a https://rodalies.gencat.cat/ca/avisos-falsos b")).isEqualTo("a b");
     assertThat(policy.clean("a https://rodalies.gencat.cat/es b")).isEqualTo("a b");
     assertThat(policy.clean("a https://rodalies.gencat.cat/%zz b")).isEqualTo("a b");
