@@ -29,6 +29,7 @@ import (
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/jose"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/server"
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/telemetry"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/tickets"
 )
 
@@ -156,7 +157,17 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 	if err != nil {
 		return err
 	}
-	handler, closeStore, err := build(ctx, cfg, logger)
+	tel, err := telemetry.Setup(ctx, card.Version, getenv)
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	tel.InstallGlobal()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = tel.Shutdown(shutdownCtx)
+	}()
+	handler, closeStore, err := buildWithTelemetry(ctx, cfg, logger, tel.Recorder())
 	if err != nil {
 		return err
 	}
@@ -174,6 +185,12 @@ func run(ctx context.Context, getenv func(string) string, logger *slog.Logger) e
 
 // build loads the keys, rules and ticket store and signs the card: anything missing fails startup.
 func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, func(), error) {
+	return buildWithTelemetry(ctx, cfg, logger, telemetry.Noop())
+}
+
+func buildWithTelemetry(
+	ctx context.Context, cfg config, logger *slog.Logger, rec *telemetry.Recorder,
+) (http.Handler, func(), error) {
 	key, err := jose.LoadPrivateKey(cfg.signingKey)
 	if err != nil {
 		return nil, nil, err
@@ -207,7 +224,7 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 		return nil, nil, err
 	}
 	skills := &server.Skills{Validator: validator, Policy: policy, Port: port, Now: time.Now, Logger: logger,
-		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now)}
+		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now), Telemetry: rec}
 	var executor a2asrv.AgentExecutor = skills
 	if cfg.conformance {
 		executor = &server.Conformance{Skills: skills, Now: time.Now}
@@ -215,7 +232,7 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 	logger.Info("ops-agent ready", "kid", jose.Thumbprint(&key.PublicKey), "approver_keys", len(approvers),
 		"ticket_port", cfg.ticketPort, "ticket_store", storeName,
 		"conformance_scenarios", cfg.conformance)
-	return server.New(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger), closeStore, nil
+	return server.NewWithTelemetry(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger, rec), closeStore, nil
 }
 
 // ticketPort builds the store (Postgres with a database URL, memory otherwise) and, for

@@ -18,9 +18,12 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/health"
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/telemetry"
 )
 
 // MaxRequestBytes caps every JSON-RPC body, as in comms-agent.
@@ -29,13 +32,27 @@ const MaxRequestBytes = 256 << 10
 // New mounts the signed card, its JWKS, the liveness probe and the JSON-RPC endpoint at "/", with
 // tasks kept in tasks (see Tasks: bounded, and owned by one anonymous caller until PR 9).
 func New(signed card.Signed, executor a2asrv.AgentExecutor, tasks taskstore.Store, logger *slog.Logger) http.Handler {
+	return NewWithTelemetry(signed, executor, tasks, logger, telemetry.Noop())
+}
+
+// NewWithTelemetry mounts the A2A server with OpenTelemetry spans, W3C propagation and metrics.
+func NewWithTelemetry(
+	signed card.Signed,
+	executor a2asrv.AgentExecutor,
+	tasks taskstore.Store,
+	logger *slog.Logger,
+	rec *telemetry.Recorder,
+) http.Handler {
+	if rec == nil {
+		rec = telemetry.Noop()
+	}
 	handler := a2asrv.NewHandler(executor, a2asrv.WithTaskStore(tasks),
 		a2asrv.WithCallInterceptors(a2asrv.NewErrorSanitizer()), a2asrv.WithLogger(logger))
 	mux := http.NewServeMux()
 	mux.Handle("/.well-known/agent-card.json", only(http.MethodGet, static(signed.Card)))
 	mux.Handle("/.well-known/jwks.json", only(http.MethodGet, static(signed.JWKS)))
 	mux.Handle("/healthz", only(http.MethodGet, health.Handler()))
-	mux.Handle("/{$}", only(http.MethodPost, gate(a2asrv.NewJSONRPCHandler(handler), MaxRequestBytes)))
+	mux.Handle("/{$}", only(http.MethodPost, gate(a2asrv.NewJSONRPCHandler(handler), MaxRequestBytes, rec)))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { problem(w, http.StatusNotFound) }))
 	return mux
 }
@@ -97,11 +114,86 @@ var messages = map[int]string{
 	-31403: "Unauthorized",
 }
 
+var allowedMethods = map[string]bool{
+	"SendMessage":          true,
+	"GetTask":              true,
+	"CancelTask":           true,
+	"ListTasks":            true,
+	"SendStreamingMessage": true,
+	"SubscribeToTask":      true,
+	"GetExtendedAgentCard": true,
+}
+
+func allowMethod(name string) string {
+	if allowedMethods[name] {
+		return name
+	}
+	return "unknown"
+}
+
+func rpcErrorType(code int) string {
+	switch code {
+	case -32001:
+		return "TaskNotFoundError"
+	case -32002:
+		return "TaskNotCancelableError"
+	case -32004:
+		return "UnsupportedOperationError"
+	case -32009:
+		return "VersionNotSupportedError"
+	case -32600:
+		return "InvalidRequestError"
+	case -32601:
+		return "MethodNotFoundError"
+	case -32602:
+		return "InvalidParamsError"
+	case -32700:
+		return "ParseError"
+	default:
+		return "JsonRpcError"
+	}
+}
+
+func recordRPCResponse(ctx context.Context, span trace.Span, rec *telemetry.Recorder, method string, body []byte) {
+	var envelope struct {
+		Error  *rpcErr `json:"error"`
+		Result struct {
+			ID     string `json:"id"`
+			Status struct {
+				State string `json:"state"`
+			} `json:"status"`
+			Task *struct {
+				ID     string `json:"id"`
+				Status struct {
+					State string `json:"state"`
+				} `json:"status"`
+			} `json:"task"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return
+	}
+	if envelope.Error != nil {
+		rec.RecordA2AError(ctx, span, method, rpcErrorType(envelope.Error.Code))
+		return
+	}
+	taskID, taskState := envelope.Result.ID, envelope.Result.Status.State
+	if envelope.Result.Task != nil {
+		taskID, taskState = envelope.Result.Task.ID, envelope.Result.Task.Status.State
+	}
+	if taskID != "" {
+		span.SetAttributes(attribute.String("a2a.task.id", taskID))
+	}
+	if taskState != "" {
+		span.SetAttributes(attribute.String("a2a.task.state", taskState))
+	}
+}
+
 // gate checks a JSON-RPC request before the SDK reads it: application/json, at most maxBytes
 // (declared or streamed), exactly one A2A-Version 1.0 (header, or query parameter as the SDK
 // allows) and no method the card does not offer (streaming, extended card). The body read here is handed to
 // the skills through the context so they hash the bytes as received.
-func gate(next http.Handler, maxBytes int64) http.Handler {
+func gate(next http.Handler, maxBytes int64, rec *telemetry.Recorder) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
 			problem(w, http.StatusUnsupportedMediaType)
@@ -129,25 +221,34 @@ func gate(next http.Handler, maxBytes int64) http.Handler {
 		if !validID(id) {
 			id = json.RawMessage("null")
 		}
+		method := allowMethod(envelope.Method)
+		ctx := rec.Extract(r.Context(), r.Header)
+		ctx, span := rec.StartA2AServer(ctx, method)
+		defer span.End()
+
 		versions := r.Header.Values("A2A-Version")
 		if query := r.URL.Query().Get("A2A-Version"); len(versions) == 0 && query != "" {
 			versions = []string{query}
 		}
 		switch {
 		case len(versions) != 1 || !v1.MatchString(strings.TrimSpace(versions[0])):
+			rec.RecordA2AError(ctx, span, method, "VersionNotSupportedError")
 			rpcError(w, id, -32009)
 			return
 		// The card declares neither streaming nor an extended card.
 		case envelope.Method == "SendStreamingMessage" || envelope.Method == "SubscribeToTask" ||
 			envelope.Method == "GetExtendedAgentCard":
+			rec.RecordA2AError(ctx, span, method, "UnsupportedOperationError")
 			rpcError(w, id, -32004)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		recorded := &recorder{header: w.Header(), status: http.StatusOK}
-		next.ServeHTTP(recorded, r.WithContext(context.WithValue(r.Context(), rawBodyKey{}, body)))
+		next.ServeHTTP(recorded, r.WithContext(context.WithValue(ctx, rawBodyKey{}, body)))
+		out := sanitize(recorded.body.Bytes())
+		recordRPCResponse(ctx, span, rec, method, out)
 		w.WriteHeader(recorded.status)
-		_, _ = w.Write(sanitize(recorded.body.Bytes()))
+		_, _ = w.Write(out)
 	})
 }
 
