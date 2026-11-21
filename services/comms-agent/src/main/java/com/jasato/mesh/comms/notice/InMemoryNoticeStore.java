@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * The {@link NoticeStore} rules under one lock. It forgets everything on restart, so it only runs
@@ -14,14 +15,14 @@ final class InMemoryNoticeStore implements NoticeStore {
   private record Row(String payloadSha256, FeedEntry entry) {}
 
   private final Map<String, Row> notices = new HashMap<>();
-  private final Map<String, String> payloadByJti = new HashMap<>();
+  private final Map<String, Row> rowByJti = new HashMap<>();
   private final List<FeedEntry> feed = new ArrayList<>();
 
   @Override
   public synchronized Published publish(Publication publication) {
     String payload = publication.payloadSha256();
-    String bound = payloadByJti.get(publication.jti());
-    if (bound != null && !bound.equals(payload)) {
+    Row bound = rowByJti.get(publication.jti());
+    if (bound != null && !bound.payloadSha256().equals(payload)) {
       throw new Rejected(JTI_REUSED);
     }
     Row row = notices.get(publication.notice().noticeId());
@@ -33,8 +34,15 @@ final class InMemoryNoticeStore implements NoticeStore {
       notices.put(publication.notice().noticeId(), row);
       feed.add(row.entry());
     }
-    payloadByJti.putIfAbsent(publication.jti(), payload);
+    rowByJti.putIfAbsent(publication.jti(), row);
     return row.entry().published();
+  }
+
+  @Override
+  public synchronized Optional<Published> redelivered(String jti, String payloadSha256) {
+    return Optional.ofNullable(rowByJti.get(jti))
+        .filter(row -> row.payloadSha256().equals(payloadSha256))
+        .map(row -> row.entry().published());
   }
 
   @Override

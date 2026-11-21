@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import org.postgresql.Driver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -140,6 +141,22 @@ final class PostgresNoticeStore implements NoticeStore, AutoCloseable {
             PostgresNoticeStore::entry,
             notice.noticeId())
         .published();
+  }
+
+  @Override
+  public Optional<Published> redelivered(String jti, String payloadSha256) {
+    return jdbc
+        .query(
+            "SELECT "
+                + COLUMNS
+                + " FROM used_jti JOIN published_notices USING (notice_id)"
+                + " WHERE jti = ? AND used_jti.payload_sha256 = ?",
+            PostgresNoticeStore::entry,
+            jti,
+            payloadSha256)
+        .stream()
+        .findFirst()
+        .map(FeedEntry::published);
   }
 
   @Override

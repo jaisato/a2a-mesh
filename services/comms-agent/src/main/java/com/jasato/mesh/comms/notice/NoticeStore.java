@@ -5,6 +5,7 @@ import com.jasato.mesh.comms.contracts.NoticeDraft;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Where approved notices are published, once per {@code notice_id}, together with the jti that
@@ -26,6 +27,13 @@ interface NoticeStore {
    * @throws Rejected with {@code approval_jti_reused} or {@code notice_conflict}
    */
   Published publish(Publication publication);
+
+  /**
+   * The read-only half of the jti rule, for an approval that has expired since it was used: what
+   * {@code jti} published when it approved exactly {@code payloadSha256}, else empty. It never
+   * publishes or binds anything.
+   */
+  Optional<Published> redelivered(String jti, String payloadSha256);
 
   /** The {@code limit} most recently published notices, newest first. */
   List<FeedEntry> latest(int limit);

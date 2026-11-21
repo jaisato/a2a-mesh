@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.jasato.mesh.comms.approval.TestApprovals;
 import com.jasato.mesh.comms.contracts.ContractValidator;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -118,6 +119,40 @@ class PublishNoticeSkillTest {
 
     assertThat(state(task)).isEqualTo("TASK_STATE_REJECTED");
     assertThat(reason(task)).isEqualTo("approval_jti_reused");
+  }
+
+  @Test
+  void anApprovalThatExpiredAfterPublishingGetsTheFirstResultAndAuthorisesNothingElse()
+      throws Exception {
+    ObjectNode notice = notice();
+    Map<String, Object> claims = claims(notice);
+    JsonNode first = a2a.send(input(notice, TestApprovals.sign(claims)), SKILL);
+    ObjectNode other = notice();
+    Map<String, Object> reused = claims(other);
+    reused.put("jti", claims.get("jti"));
+
+    JsonNode redelivery = a2a.send(input(notice, TestApprovals.sign(expired(claims))), SKILL);
+    JsonNode neverUsed =
+        a2a.send(input(notice, TestApprovals.sign(expired(claims(notice)))), SKILL);
+    JsonNode another = a2a.send(input(other, TestApprovals.sign(expired(reused))), SKILL);
+
+    assertThat(state(first)).isEqualTo("TASK_STATE_COMPLETED");
+    assertThat(state(redelivery)).isEqualTo("TASK_STATE_COMPLETED");
+    assertThat(redelivery.path("artifacts")).isEqualTo(first.path("artifacts"));
+    for (JsonNode refused : List.of(neverUsed, another)) {
+      assertThat(state(refused)).isEqualTo("TASK_STATE_REJECTED");
+      assertThat(reason(refused)).isEqualTo("approval_expired");
+      assertThat(refused.path("artifacts").isEmpty()).isTrue();
+    }
+  }
+
+  /** {@code claims} issued an hour ago with a 600 s lifetime: expiry is their one failure. */
+  private static Map<String, Object> expired(Map<String, Object> claims) {
+    Map<String, Object> expired = new LinkedHashMap<>(claims);
+    long past = Instant.now().getEpochSecond() - 3600;
+    expired.put("iat", past);
+    expired.put("exp", past + 600);
+    return expired;
   }
 
   @Test

@@ -90,6 +90,28 @@ abstract class NoticeStoreContract {
   }
 
   @Test
+  void aRedeliveryLookupFindsOnlyWhatAJtiPublishedAndWritesNothing() {
+    NoticeStore store = store();
+    String jti = jti();
+    NoticeStore.Publication publication = publication(notice("Delays on R2N."), jti, FIRST);
+    String payload = publication.payloadSha256();
+
+    assertThat(store.redelivered(jti, payload)).isEmpty();
+    NoticeStore.Published first = store.publish(publication);
+
+    assertThat(store.redelivered(jti, payload)).contains(first);
+    String edited = publication(notice("Edited: R2N."), jti, LATER).payloadSha256();
+    assertThat(store.redelivered(jti, edited)).isEmpty();
+    String unused = jti();
+    assertThat(store.redelivered(unused, payload)).isEmpty();
+    // Nothing was written: one notice, and the jti looked up can still approve another notice.
+    assertThat(store.latest(100)).hasSize(1);
+    NoticeDraft other = notice("ntc-r2n-es-1", "Retrasos en la R2N.");
+    assertThat(store.publish(publication(other, unused, LATER)).noticeId())
+        .isEqualTo("ntc-r2n-es-1");
+  }
+
+  @Test
   void parallelDeliveriesOfOneApprovalPublishOnce() throws Exception {
     NoticeStore store = store();
     NoticeDraft notice = notice("Delays on R2N.");

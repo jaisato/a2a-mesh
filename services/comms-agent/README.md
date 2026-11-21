@@ -86,6 +86,10 @@ El único efecto lateral del agente: publica en el tablón un aviso **exactament
 - **Una vez por `notice_id`**: el almacén publica en una sola transacción el aviso y el `jti`. El mismo `jti` con el
   mismo hash (una reentrega) o una segunda aprobación del mismo aviso reciben el primer `published-notice.v1`; el `jti`
   con otro payload es `approval_jti_reused` y otro payload con un `notice_id` ya publicado es `notice_conflict`.
+- **Aprobación caducada tras usarse**: si la caducidad es el único fallo (firma, claims, vida, `aud`, rol y `act`
+  válidos), el almacén se consulta **solo en lectura** por `jti` y hash: si ese `jti` ya publicó exactamente este aviso,
+  la reentrega recibe el primer `published-notice.v1` sin escribir nada; si no, `approval_expired`
+  ([ADR-0006](../../docs/adr/0006-agente-de-operaciones-determinista.md)).
 - **Salida**: tarea `TASK_STATE_COMPLETED` con un artefacto `published-notice` (`published-notice.v1`, validado antes de
   salir: `notice_id`, `incident_id`, `language`, `published_at` RFC 3339 UTC y `channels`).
 - **Fallos**: la aprobación o la política terminan en `TASK_STATE_REJECTED`; la entrada fuera de contrato

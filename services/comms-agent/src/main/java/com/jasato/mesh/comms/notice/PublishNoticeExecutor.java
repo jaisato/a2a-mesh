@@ -4,6 +4,7 @@ import com.jasato.mesh.comms.approval.ApprovalClaims;
 import com.jasato.mesh.comms.approval.ApprovalException;
 import com.jasato.mesh.comms.approval.ApprovalVerifier;
 import com.jasato.mesh.comms.approval.Binding;
+import com.jasato.mesh.comms.approval.Rejection;
 import com.jasato.mesh.comms.contracts.CanonicalJson;
 import com.jasato.mesh.comms.contracts.ContractValidator;
 import com.jasato.mesh.comms.contracts.ContractViolationException;
@@ -16,6 +17,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
@@ -41,7 +43,8 @@ import tools.jackson.databind.json.JsonMapper;
  * input's {@code action_id}, the notice's incident and the JCS SHA-256 of the notice as received;
  * the {@code action_id} is the notice's action followed by its language; {@link DraftPolicy} would
  * keep the notice exactly as it is; and the {@link NoticeStore} publishes it once per {@code
- * notice_id}.
+ * notice_id}. A token whose one failure is expiry gets, read-only, what its jti already published
+ * for exactly this notice (a redelivery, ADR-0006), and {@code approval_expired} otherwise.
  *
  * <p>Every task carries {@code mesh.usage} (rules, zero tokens). An approval or policy failure is
  * {@code TASK_STATE_REJECTED} and a broken input or an unavailable store {@code TASK_STATE_FAILED},
@@ -91,6 +94,11 @@ final class PublishNoticeExecutor implements AgentExecutor {
 
     static Outcome rejected(String reason) {
       return new Outcome(TaskState.TASK_STATE_REJECTED, null, reason, null);
+    }
+
+    static Outcome storeUnavailable() {
+      return failed(
+          "notice_store_unavailable", "the notice store did not answer; retrying is safe");
     }
   }
 
@@ -154,7 +162,9 @@ final class PublishNoticeExecutor implements AgentExecutor {
           verifier.verify(
               in.approval(), new Binding(SKILL, in.actionId(), notice.incidentId(), payload));
     } catch (ApprovalException e) {
-      return Outcome.rejected(e.rejection().code());
+      return e.claims()
+          .map(expired -> redelivered(expired.jti(), payload))
+          .orElseGet(() -> Outcome.rejected(e.rejection().code()));
     }
     if (!in.actionId().equals(notice.actionId() + "-" + notice.language())) {
       return Outcome.rejected("notice_action_mismatch");
@@ -176,9 +186,30 @@ final class PublishNoticeExecutor implements AgentExecutor {
       return Outcome.rejected(e.reason());
     } catch (RuntimeException e) {
       LOG.error("notice store failed", e);
-      return Outcome.failed(
-          "notice_store_unavailable", "the notice store did not answer; retrying is safe");
+      return Outcome.storeUnavailable();
     }
+    return completed(published);
+  }
+
+  /**
+   * An approval that expired after it was used: the first result when its jti published exactly
+   * this payload, read-only (nothing new is published or bound), otherwise {@code
+   * approval_expired}.
+   */
+  private Outcome redelivered(String jti, String payload) {
+    Optional<NoticeStore.Published> published;
+    try {
+      published = store.redelivered(jti, payload);
+    } catch (RuntimeException e) {
+      LOG.error("notice store failed", e);
+      return Outcome.storeUnavailable();
+    }
+    return published
+        .map(this::completed)
+        .orElseGet(() -> Outcome.rejected(Rejection.EXPIRED.code()));
+  }
+
+  private Outcome completed(NoticeStore.Published published) {
     try {
       validator.validate(OUTPUT, SNAKE.valueToTree(published));
     } catch (ContractViolationException e) {
