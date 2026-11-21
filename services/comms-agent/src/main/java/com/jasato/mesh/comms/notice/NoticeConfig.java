@@ -5,6 +5,7 @@ import com.jasato.mesh.comms.a2a.ConformanceExecutor;
 import com.jasato.mesh.comms.approval.ApprovalVerifier;
 import com.jasato.mesh.comms.approval.PinnedKeys;
 import com.jasato.mesh.comms.contracts.ContractValidator;
+import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Set;
@@ -70,8 +71,10 @@ public class NoticeConfig {
       AgentProperties agent,
       LlmProperties llm,
       NoticeProperties notice,
-      ContractValidator validator) {
-    return new NoticeService(ChatClient.create(chatModel), agent, llm, notice, validator);
+      ContractValidator validator,
+      CommsTelemetry telemetry) {
+    return new NoticeService(
+        ChatClient.create(chatModel), agent, llm, notice, validator, telemetry);
   }
 
   /**
@@ -118,12 +121,14 @@ public class NoticeConfig {
    */
   @Bean
   AgentExecutor agentExecutor(
+      AgentProperties agent,
       ContractValidator validator,
       NoticeService notices,
       NoticeProperties notice,
       ApprovalVerifier verifier,
       NoticeStore store,
       Clock clock,
+      CommsTelemetry telemetry,
       @Value("${mesh.a2a.conformance-scenarios:false}") boolean conformanceScenarios,
       @Value("${mesh.a2a.repeat-timeout:45s}") Duration repeatTimeout,
       @Value("${mesh.env:production}") String env) {
@@ -140,7 +145,11 @@ public class NoticeConfig {
                         Collectors.toUnmodifiableMap(
                             LanguagePack::language, LanguagePack::disclosure)),
                 store,
-                clock));
+                clock,
+                telemetry),
+            agent == null ? null : agent.name(),
+            agent == null ? null : agent.version(),
+            telemetry);
     if (!conformanceScenarios) {
       return skill;
     }

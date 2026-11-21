@@ -3,6 +3,16 @@ spring:
     name: comms-agent
   main:
     banner-mode: "off"
+  ai:
+    chat:
+      observations:
+        include-prompt: false
+        include-completion: false
+        log-prompt: false
+        log-completion: false
+      client:
+        observations:
+          log-prompt: false
 server:
   port: ${MESH_AGENT_PORT:8080}
 mesh:
@@ -56,6 +66,16 @@ a2a:
   authorization:
     required: false
 management:
+  # TelemetryConfig builds the OpenTelemetry SDK directly and enables OTLP exporters only when
+  # OTEL_EXPORTER_OTLP_ENDPOINT (or a signal-specific endpoint) is set, after the allowlist.
+  opentelemetry:
+    enabled: false
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    enabled: false
   endpoints:
     web:
       exposure:

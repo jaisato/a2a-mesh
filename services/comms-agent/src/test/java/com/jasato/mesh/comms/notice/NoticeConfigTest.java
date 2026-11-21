@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import com.jasato.mesh.comms.AgentProperties;
+import com.jasato.mesh.comms.telemetry.CommsTelemetry;
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +16,8 @@ import org.springframework.ai.openai.OpenAiChatModel;
 class NoticeConfigTest {
 
   private static final Duration WAIT = Duration.ofSeconds(45);
+  private static final AgentProperties AGENT =
+      new AgentProperties("comms-agent", URI.create("http://localhost"), "0.1.0", "unused");
 
   private static final NoticeProperties NOTICE =
       new NoticeProperties(
@@ -87,13 +92,48 @@ class NoticeConfigTest {
           .withMessageContaining("MESH_LLM_PROVIDER=fake");
       assertThatIllegalStateException()
           .isThrownBy(
-              () -> config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, env))
+              () ->
+                  config.agentExecutor(
+                      AGENT,
+                      null,
+                      null,
+                      NOTICE,
+                      null,
+                      null,
+                      null,
+                      CommsTelemetry.noop(),
+                      true,
+                      WAIT,
+                      env))
           .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
     }
     assertThat(
-            config.agentExecutor(null, null, NOTICE, null, null, null, false, WAIT, "production"))
+            config.agentExecutor(
+                AGENT,
+                null,
+                null,
+                NOTICE,
+                null,
+                null,
+                null,
+                CommsTelemetry.noop(),
+                false,
+                WAIT,
+                "production"))
         .isInstanceOf(SkillRouter.class);
-    assertThat(config.agentExecutor(null, null, NOTICE, null, null, null, true, WAIT, "local"))
+    assertThat(
+            config.agentExecutor(
+                AGENT,
+                null,
+                null,
+                NOTICE,
+                null,
+                null,
+                null,
+                CommsTelemetry.noop(),
+                true,
+                WAIT,
+                "local"))
         .isInstanceOf(com.jasato.mesh.comms.a2a.ConformanceExecutor.class);
   }
 

@@ -11,6 +11,9 @@ import com.jasato.mesh.comms.contracts.ContractViolationException;
 import com.jasato.mesh.comms.contracts.NoticeDraft;
 import com.jasato.mesh.comms.contracts.PublishNoticeInput;
 import com.jasato.mesh.comms.contracts.Usage;
+import com.jasato.mesh.comms.telemetry.CommsTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Scope;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.temporal.ChronoUnit;
@@ -72,6 +75,7 @@ final class PublishNoticeExecutor implements AgentExecutor {
   private final Map<String, String> disclosures;
   private final NoticeStore store;
   private final Clock clock;
+  private final CommsTelemetry telemetry;
 
   PublishNoticeExecutor(
       ContractValidator validator,
@@ -80,12 +84,24 @@ final class PublishNoticeExecutor implements AgentExecutor {
       Map<String, String> disclosures,
       NoticeStore store,
       Clock clock) {
+    this(validator, verifier, policy, disclosures, store, clock, CommsTelemetry.noop());
+  }
+
+  PublishNoticeExecutor(
+      ContractValidator validator,
+      ApprovalVerifier verifier,
+      DraftPolicy policy,
+      Map<String, String> disclosures,
+      NoticeStore store,
+      Clock clock,
+      CommsTelemetry telemetry) {
     this.validator = validator;
     this.verifier = verifier;
     this.policy = policy;
     this.disclosures = Map.copyOf(disclosures);
     this.store = store;
     this.clock = clock;
+    this.telemetry = telemetry == null ? CommsTelemetry.noop() : telemetry;
   }
 
   /** How the skill ended: the published notice, or a reason code with a short human text. */
@@ -108,7 +124,19 @@ final class PublishNoticeExecutor implements AgentExecutor {
 
   @Override
   public void execute(RequestContext context, AgentEmitter emitter) {
-    Outcome outcome = publish(context.getMessage());
+    Span span = telemetry.startSideEffect(SKILL);
+    Outcome outcome;
+    try (Scope ignored = span.makeCurrent()) {
+      outcome = publish(context.getMessage());
+      boolean failed = outcome.state() != TaskState.TASK_STATE_COMPLETED;
+      String result = failed ? outcome.reason() : "published";
+      telemetry.recordSideEffect(span, SKILL, result, failed);
+    } catch (RuntimeException e) {
+      telemetry.recordSideEffect(span, SKILL, e.getClass().getSimpleName(), true);
+      throw e;
+    } finally {
+      span.end();
+    }
     Map<String, Object> metadata = new LinkedHashMap<>();
     metadata.put(DraftNoticeExecutor.USAGE_KEY, SNAKE.convertValue(RULES, OBJECT));
     if (outcome.reason() != null) {
