@@ -1,7 +1,7 @@
 {
   "card": {
     "name": "comms-agent",
-    "description": "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50). Drafts only: publishing needs human approval.",
+    "description": "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50), and publishes a notice only with a human approval token bound to its exact text.",
     "supportedInterfaces": [
       {
         "url": "https://comms.test.invalid",
@@ -40,12 +40,32 @@
         "outputModes": [
           "application/json"
         ]
+      },
+      {
+        "id": "publish_notice",
+        "name": "Publish approved passenger notice",
+        "description": "Side effect: publishes one notice exactly as a human approved it. Input: one data part with a publish-notice-input.v1 payload, whose approval is a human approval token (ES256 JWS, approval-claims.v1) bound to that exact notice, its action and its incident. Output: a completed task with one published-notice.v1 data part; a rejected task carries the reason code in mesh.reason. Publishes once per notice_id, so a retry is safe.",
+        "tags": [
+          "notice",
+          "passenger-information",
+          "rodalies",
+          "side-effect"
+        ],
+        "examples": [
+          "Publish the approved ca notice ntc-r2n-ca-1 of action act-r2n-notice, sent as a publish-notice-input.v1 data part with its approval token"
+        ],
+        "inputModes": [
+          "application/json"
+        ],
+        "outputModes": [
+          "application/json"
+        ]
       }
     ],
     "signatures": [
       {
         "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vY29tbXMudGVzdC5pbnZhbGlkLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Ikg1dU5HTDBNVTMwcnh2TjdPTmlTaDkxYmxRMkxUQk82R1J1OTE2cDRDcU0iLCJ0eXAiOiJKT1NFIn0",
-        "signature": "Qk_X93TYB4yh022kS1S6dY-f07zneLsi4HGi_Fcvv9hLF9FAlxT1v7gStw9cTGR_SP9XO2ybEkiDX769cFTMfg"
+        "signature": "Wd42R007Nq9rJhOiuHdwg7odewzz70R10v_tS4c-l4h67_iIBHDTscgc7bLATydd03s7U8zlnPUpmshMme-LLw"
       }
     ]
   },
