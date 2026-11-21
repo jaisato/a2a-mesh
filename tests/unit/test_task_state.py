@@ -145,7 +145,7 @@ async def test_concurrent_writes_on_postgres_keep_the_highest_sequence(postgres:
     store = TaskStateStore(create_async_engine(postgres))
     try:
         await store.initialize()
-        await _concurrent_writes(store, rounds=30)
+        await _concurrent_writes(store, rounds=60)
         await _late_sdk_save(store)
     finally:
         await store.engine.dispose()

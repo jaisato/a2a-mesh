@@ -122,7 +122,12 @@ class TaskStateStore(DatabaseTaskStore):
                     task = build(self._from_orm(row) if row is not None else None)
                     if task is None:
                         return False
-                    await session.merge(self._to_orm(task, owner))
+                    if row is None:
+                        # A plain INSERT: merge() would look again, find a row another writer
+                        # committed meanwhile and update it unlocked; this conflicts instead.
+                        session.add(self._to_orm(task, owner))
+                    else:
+                        await session.merge(self._to_orm(task, owner))
                     return True
             except IntegrityError:
                 if attempt:
