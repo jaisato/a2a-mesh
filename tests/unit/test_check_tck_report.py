@@ -63,7 +63,6 @@ def test_a_broken_run_or_report_fails(tmp_path: Path) -> None:
     broken = _run(tmp_path, {"DM-SERIAL-001": "FAIL"}, "--pytest-status", "2")
     assert broken.returncode == 1
     assert "the TCK run broke" in broken.stderr
-    (tmp_path / "compatibility.json").write_text("[]", encoding="utf-8")
     missing = subprocess.run(
         [
             sys.executable,
