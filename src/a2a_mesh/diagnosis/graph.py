@@ -1,7 +1,8 @@
 """The incident graph: gather_context -> diagnose -> plan_actions -> delegate_drafts -> report.
 
-Built for PR 6, where ``temporalio-langgraph`` runs the graph inside a Temporal workflow and each
-node as an activity: the state is plain JSON, nodes are idempotent functions of their input state
+Built for durable execution (PR 6, ADR-0005): ``IncidentResponseWorkflow`` walks this topology with
+each node as a Temporal activity and the same routing function, and ``delegate_all`` is shared by
+both executors. The state is plain JSON, nodes are idempotent functions of their input state
 (their only side effects are read-only tool calls, LLM calls and an idempotent delegation keyed by
 ``action_id``), the routing function is pure, every message carries an explicit id, nothing relies
 on a checkpointer and nothing calls ``interrupt()``.
@@ -16,9 +17,9 @@ than the policy floor remains, and the remainder is passed on to the comms agent
 
 import hashlib
 import operator
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Annotated, Any, Final, Literal, TypedDict, cast
+from typing import Annotated, Any, Final, Literal, Protocol, TypedDict, cast
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -46,11 +47,16 @@ from a2a_mesh.registry import AgentRegistry, UntrustedAgentError
 __all__ = [
     "AGENT_NAME",
     "MAX_EXTRA_TOOL_CALLS",
+    "DelegateOne",
     "GraphDeps",
     "IncidentState",
+    "Node",
     "action_id",
     "build_graph",
+    "delegate_all",
+    "delegate_notice",
     "initial_state",
+    "nodes",
     "remaining_tokens",
     "route_after_plan",
 ]
@@ -112,7 +118,7 @@ def used_tokens(ledger: Iterable[Mapping[str, Any]]) -> int:
     return sum(entry["usage"]["input_tokens"] + entry["usage"]["output_tokens"] for entry in ledger)
 
 
-def remaining_tokens(state: IncidentState, extra: Sequence[Mapping[str, Any]] = ()) -> int:
+def remaining_tokens(state: IncidentState, extra: Iterable[Mapping[str, Any]] = ()) -> int:
     return max(state["budget_limit"] - used_tokens([*state.get("usage", []), *extra]), 0)
 
 
@@ -237,10 +243,16 @@ async def _structured(
     return None
 
 
-def build_graph(
-    deps: GraphDeps,
-) -> CompiledStateGraph[IncidentState, None, IncidentState, IncidentState]:
-    """The compiled graph; PR 6 runs the same nodes as Temporal activities."""
+class Node(Protocol):
+    def __call__(self, state: IncidentState) -> Awaitable[IncidentState]: ...
+
+
+# One draft_notice delegation, given the delegation usage so far: {"action", "drafts", "usage"}.
+type DelegateOne = Callable[[dict[str, Any], list[dict[str, Any]]], Awaitable[dict[str, Any]]]
+
+
+def nodes(deps: GraphDeps) -> dict[str, Node]:
+    """The graph's LLM and tool nodes; the Temporal workflow runs each one as an activity."""
 
     async def deterministic_calls(session: McpSession, lines: list[str]) -> list[dict[str, Any]]:
         results = []
@@ -359,63 +371,7 @@ def build_graph(
             "llm_calls": llm.calls,
         }
 
-    async def delegate_drafts(state: IncidentState) -> IncidentState:
-        incident = _incident(state)
-        actions: list[dict[str, Any]] = []
-        drafts: list[dict[str, Any]] = []
-        usage: list[dict[str, Any]] = []
-        for action in state["plan"]["actions"]:
-            if action["skill"] != "draft_notice":
-                actions.append(
-                    _action(action, _PENDING_AGENT[action["skill"]], "pending_agent", [])
-                )
-                continue
-            languages = list(deps.policy.languages_for(incident["lines"]))
-            request = {
-                "action_id": action["action_id"],
-                "incident": incident,
-                "diagnosis": state["diagnosis"],
-                "languages": languages,
-                "channels": _channels(action["params"], deps.policy.channels),
-                "budget": {"remaining_tokens": remaining_tokens(state, usage)},
-            }
-            try:
-                endpoint = await deps.registry.resolve("draft_notice")
-                result = await deps.a2a.call(
-                    endpoint,
-                    "draft_notice",
-                    request,
-                    input_contract="draft-notice-input.v1",
-                    output_contract="notice-draft.v1",
-                    message_id=f"msg-{action['action_id']}",
-                )
-                _check_drafts(
-                    result.outputs, incident["incident_id"], action["action_id"], languages
-                )
-            except (
-                UntrustedAgentError,
-                AgentUnavailable,
-                AgentRejected,
-                InvalidAgentOutput,
-                ContractError,
-            ) as error:
-                actions.append(_failed(action, languages, f"{type(error).__name__}: {error}"))
-                continue
-            except Exception as error:  # noqa: BLE001 - keep diagnosis and plan; report partial
-                actions.append(_failed(action, languages, f"{type(error).__name__}"))
-                continue
-            drafts += result.outputs
-            if result.usage is not None:
-                usage.append(
-                    {"step": "delegate_drafts", "agent": endpoint.name, "usage": result.usage}
-                )
-            ids = [draft["notice_id"] for draft in result.outputs]
-            actions.append(
-                {**_action(action, endpoint.name, "drafted", languages), "notice_ids": ids}
-            )
-        return {"actions": actions, "drafts": drafts, "steps": ["delegate_drafts"], "usage": usage}
-
-    def report(state: IncidentState) -> IncidentState:
+    async def report(state: IncidentState) -> IncidentState:
         actions = state.get("actions") or [
             _action(a, _PENDING_AGENT.get(a["skill"], "comms-agent"), "pending_agent", [])
             for a in state["plan"]["actions"]
@@ -446,12 +402,32 @@ def build_graph(
         validate("incident-report.v1", document)
         return {"report": document, "steps": ["report"]}
 
+    return {
+        "gather_context": gather_context,
+        "diagnose": diagnose,
+        "plan_actions": plan_actions,
+        "report": report,
+    }
+
+
+def build_graph(
+    deps: GraphDeps,
+) -> CompiledStateGraph[IncidentState, None, IncidentState, IncidentState]:
+    """The compiled graph, run in process; the Temporal workflow walks the same topology."""
+    node = nodes(deps)
+
+    async def delegate_drafts(state: IncidentState) -> IncidentState:
+        async def one(action: dict[str, Any], usage: list[dict[str, Any]]) -> dict[str, Any]:
+            message_id = f"msg-{action['action_id']}"
+            return await delegate_notice(deps, state, action, usage, message_id=message_id)
+
+        return await delegate_all(state, one)
+
     graph = StateGraph(IncidentState)
-    graph.add_node("gather_context", gather_context)
-    graph.add_node("diagnose", diagnose)
-    graph.add_node("plan_actions", plan_actions)
+    for name in ("gather_context", "diagnose", "plan_actions"):
+        graph.add_node(name, node[name])
     graph.add_node("delegate_drafts", delegate_drafts)
-    graph.add_node("report", report)
+    graph.add_node("report", node["report"])
     graph.add_edge(START, "gather_context")
     graph.add_edge("gather_context", "diagnose")
     graph.add_edge("diagnose", "plan_actions")
@@ -459,6 +435,82 @@ def build_graph(
     graph.add_edge("delegate_drafts", "report")
     graph.add_edge("report", END)
     return graph.compile()
+
+
+async def delegate_all(state: IncidentState, delegate_one: DelegateOne) -> IncidentState:
+    """The ``delegate_drafts`` update: no I/O of its own, so the workflow runs it as is."""
+    actions: list[dict[str, Any]] = []
+    drafts: list[dict[str, Any]] = []
+    usage: list[dict[str, Any]] = []
+    for action in state["plan"]["actions"]:
+        if action["skill"] != "draft_notice":
+            actions.append(_action(action, _PENDING_AGENT[action["skill"]], "pending_agent", []))
+            continue
+        outcome = await delegate_one(action, usage)
+        actions.append(outcome["action"])
+        drafts += outcome["drafts"]
+        usage += outcome["usage"]
+    return {"actions": actions, "drafts": drafts, "steps": ["delegate_drafts"], "usage": usage}
+
+
+async def delegate_notice(
+    deps: GraphDeps,
+    state: IncidentState,
+    action: Mapping[str, Any],
+    usage: Sequence[Mapping[str, Any]],
+    *,
+    message_id: str,
+    task_id: str | None = None,
+    on_task: Callable[[str], Awaitable[None]] | None = None,
+    raise_unavailable: bool = False,
+) -> dict[str, Any]:
+    """One ``draft_notice`` delegation to comms; any failure becomes a failed action.
+
+    ``raise_unavailable`` lets a Temporal activity retry an unreachable agent instead (its last
+    attempt reports the failure); ``task_id`` and ``on_task`` resume a remote task already sent.
+    """
+    incident = _incident(state)
+    languages = list(deps.policy.languages_for(incident["lines"]))
+    request = {
+        "action_id": action["action_id"],
+        "incident": incident,
+        "diagnosis": state["diagnosis"],
+        "languages": languages,
+        "channels": _channels(action["params"], deps.policy.channels),
+        "budget": {"remaining_tokens": remaining_tokens(state, usage)},
+    }
+    try:
+        endpoint = await deps.registry.resolve("draft_notice")
+        result = await deps.a2a.call(
+            endpoint,
+            "draft_notice",
+            request,
+            input_contract="draft-notice-input.v1",
+            output_contract="notice-draft.v1",
+            message_id=message_id,
+            task_id=task_id,
+            on_task=on_task,
+        )
+        _check_drafts(result.outputs, incident["incident_id"], action["action_id"], languages)
+    except AgentUnavailable as error:
+        if raise_unavailable:
+            raise
+        return _undelivered(action, languages, f"{type(error).__name__}: {error}")
+    except (UntrustedAgentError, AgentRejected, InvalidAgentOutput, ContractError) as error:
+        return _undelivered(action, languages, f"{type(error).__name__}: {error}")
+    except Exception as error:  # noqa: BLE001 - keep diagnosis and plan; report partial
+        return _undelivered(action, languages, type(error).__name__)
+    entries = [{"step": "delegate_drafts", "agent": endpoint.name, "usage": result.usage}]
+    ids = [draft["notice_id"] for draft in result.outputs]
+    return {
+        "action": {**_action(action, endpoint.name, "drafted", languages), "notice_ids": ids},
+        "drafts": list(result.outputs),
+        "usage": entries if result.usage is not None else [],
+    }
+
+
+def _undelivered(action: Mapping[str, Any], languages: list[str], error: str) -> dict[str, Any]:
+    return {"action": _failed(action, languages, error), "drafts": [], "usage": []}
 
 
 def _result(
