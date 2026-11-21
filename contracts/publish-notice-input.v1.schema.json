@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/publish-notice-input.v1.schema.json",
+  "title": "PublishNoticeInput",
+  "description": "Input of the comms agent's publish_notice skill, a side effect: the exact notice the human approved (possibly edited) and the approval token the console signed over it. action_id is the notice's action_id followed by '-' and its language. comms verifies the token against a pinned key, binds its claims (approval-claims.v1, aud comms-agent, skill publish_notice) to action_id, to the notice's incident and to the JCS SHA-256 of `notice` as received, re-applies its draft policy to the text and publishes once per notice_id.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action_id",
+    "notice",
+    "approval"
+  ],
+  "properties": {
+    "action_id": {
+      "$ref": "action-plan.v1.schema.json#/$defs/action_id"
+    },
+    "notice": {
+      "$ref": "notice-draft.v1.schema.json"
+    },
+    "approval": {
+      "$ref": "review-submission.v1.schema.json#/$defs/compact_jws"
+    }
+  }
+}

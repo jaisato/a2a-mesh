@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/published-notice.v1.schema.json",
+  "title": "PublishedNotice",
+  "description": "Output of publish_notice: the notice is on the public board. A redelivery with the same approval and the same notice returns the first result.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notice_id",
+    "incident_id",
+    "language",
+    "published_at",
+    "channels"
+  ],
+  "properties": {
+    "notice_id": {
+      "$ref": "notice-draft.v1.schema.json#/properties/notice_id"
+    },
+    "incident_id": {
+      "$ref": "incident.v1.schema.json#/$defs/incident_id"
+    },
+    "language": {
+      "$ref": "incident.v1.schema.json#/$defs/language"
+    },
+    "published_at": {
+      "$ref": "incident.v1.schema.json#/$defs/timestamp"
+    },
+    "channels": {
+      "$ref": "draft-notice-input.v1.schema.json#/$defs/channels"
+    }
+  }
+}

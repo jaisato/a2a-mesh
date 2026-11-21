@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/review-submission.v1.schema.json",
+  "title": "ReviewSubmission",
+  "description": "A human's decisions on some or all of the actions of one review, sent to the workflow's review Update through the diagnosis agent. Every approve or edit carries the approval token (compact JWS, ES256) the console signed over the exact payload; a reject carries none. The Update's validator rejects, before anything enters the workflow history, a stale review_id, an unknown or repeated action, an action already decided otherwise and any approval that does not verify against the pinned approver key or does not bind this incident, action, skill, agent and payload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "review_id",
+    "decisions"
+  ],
+  "properties": {
+    "review_id": {
+      "$ref": "review-request.v1.schema.json#/$defs/review_id"
+    },
+    "decisions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/decision"
+      }
+    }
+  },
+  "$defs": {
+    "compact_jws": {
+      "description": "Compact JWS (RFC 7515): base64url header, payload and an 86-character ES256 signature (64 bytes, R || S).",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$"
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "review"
+      ],
+      "properties": {
+        "review": {
+          "$ref": "review-decision.v1.schema.json"
+        },
+        "approval": {
+          "$ref": "#/$defs/compact_jws"
+        }
+      },
+      "if": {
+        "properties": {
+          "review": {
+            "properties": {
+              "decision": {
+                "const": "reject"
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          }
+        },
+        "required": [
+          "review"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "approval"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "approval"
+        ]
+      }
+    }
+  }
+}

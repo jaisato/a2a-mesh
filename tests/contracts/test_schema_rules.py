@@ -1,6 +1,7 @@
 """House rules every contract must follow; they guard the untrusted-input and portability rules."""
 
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -48,7 +49,7 @@ def test_schema_declares_draft_2020_12_and_its_own_id(path: Path) -> None:
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert schema["$id"] == BASE_URI + path.name
-    assert path.name.endswith(".v1.schema.json")
+    assert re.fullmatch(r"[a-z0-9-]+\.v[1-9][0-9]*\.schema\.json", path.name)
 
 
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda path: path.name)
