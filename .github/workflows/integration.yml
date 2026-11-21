@@ -1,8 +1,9 @@
 name: integration
 
-# The Compose stack end to end: keys, images, the five diagnosis scenarios through the real Java
-# comms-agent (`make keys up check down`). Pushes to main that touch the services and manual runs
-# only; it is not a required check (ci-ok is). Same hardening as ci.yml.
+# The Compose stack end to end: keys, images, the five diagnosis scenarios through Temporal and the
+# real Java comms-agent, then a worker killed mid-incident (`make keys up check resume-check down`).
+# Pushes to main that touch the services and manual runs only; it is not a required check (ci-ok
+# is). Same hardening as ci.yml.
 on:
   workflow_dispatch:
   push:
@@ -44,7 +45,7 @@ jobs:
         with:
           version: "0.13.7"
           enable-cache: true
-      - run: make keys up check
+      - run: make keys up check resume-check
       # Same Compose files and env files as `make up`; before `make down` removes the containers.
       - if: failure()
         run: make logs

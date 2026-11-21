@@ -89,6 +89,13 @@ jobs:
         with:
           version: "0.13.7"
           enable-cache: true
+      # The workflow tests' Temporal test server (about 85 MB), downloaded by the SDK into
+      # MESH_TEMPORAL_TEST_DIR; its file name carries the temporalio version, as does the lock.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/temporal
+          key: temporal-test-server-${{ hashFiles('uv.lock') }}
+          restore-keys: temporal-test-server-
       - run: make lint-python
       - run: make test-python
 
