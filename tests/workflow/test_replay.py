@@ -13,9 +13,11 @@ PATHS = sorted(HISTORIES.glob("*.json"))
 DOCUMENTS = {path.stem: json.loads(path.read_text(encoding="utf-8")) for path in PATHS}
 
 
-def test_there_is_a_history_per_scenario_and_one_with_an_attached_task() -> None:
-    assert len(PATHS) == 6
-    assert any(path.stem.endswith("-attached") for path in PATHS)
+def test_the_histories_cover_every_path_of_the_workflow() -> None:
+    """Each scenario, plan -> report, attach before and mid-run, contract failure, cancellation."""
+    variants = {"attached", "attached-mid-run", "no-actions", "failed", "canceled"}
+    assert {f"renfe-r1-infrastructure-{v}" for v in variants} <= set(DOCUMENTS)
+    assert len(DOCUMENTS) == 5 + len(variants)
 
 
 @pytest.mark.anyio

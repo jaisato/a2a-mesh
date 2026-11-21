@@ -438,7 +438,12 @@ def build_graph(
 
 
 async def delegate_all(state: IncidentState, delegate_one: DelegateOne) -> IncidentState:
-    """The ``delegate_drafts`` update: no I/O of its own, so the workflow runs it as is."""
+    """The ``delegate_drafts`` update: no I/O of its own, so the workflow runs it as is.
+
+    Workflow code: this function, ``route_after_plan``, ``_action`` and ``_PENDING_AGENT`` run
+    inside ``IncidentResponseWorkflow``, so changing what they decide is a workflow change that
+    must keep the recorded histories replaying (``workflow.patched``, ADR-0005).
+    """
     actions: list[dict[str, Any]] = []
     drafts: list[dict[str, Any]] = []
     usage: list[dict[str, Any]] = []
@@ -637,7 +642,7 @@ def _channels(params: Mapping[str, Any], allowed: Sequence[str]) -> list[str]:
     return list(allowed)
 
 
-def _action(
+def _action(  # workflow code too (see delegate_all)
     action: Mapping[str, Any], agent: str, status: str, languages: list[str]
 ) -> dict[str, Any]:
     return {
