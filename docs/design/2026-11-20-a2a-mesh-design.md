@@ -40,9 +40,10 @@ Cada decisión tiene o tendrá su ADR en [`../adr/`](../adr/).
    autoaprobación: al vencer el plazo se escala y, al vencer el segundo, se cancelan los efectos.
 4. **Dos credenciales para cada efecto lateral**: token de servicio (Keycloak, `aud` = agente destino, scope = skill) y
    token de aprobación JWS ES256 que firma la consola tras el login OIDC del humano. Liga incidencia, acción, skill y
-   `sha256` del payload exacto, caduca a los 15 min y su `jti` es de un solo uso. Lo verifican el validador del Update y
-   el agente destino, de modo que un orquestador comprometido no puede aprobarse a sí mismo. Patrón heredado de
-   `agentmesh` ADR-0004 (el HMAC firma el mensaje, no el borrador).
+   `sha256` del payload exacto, caduca a los 15 min y su `jti` liga un solo payload (la reentrega con el mismo payload
+   recibe el primer resultado; con otro, se rechaza: [ADR-0006](../adr/0006-agente-de-operaciones-determinista.md)). Lo
+   verifican el validador del Update y el agente destino, de modo que un orquestador comprometido no puede aprobarse a
+   sí mismo. Patrón heredado de `agentmesh` ADR-0004 (el HMAC firma el mensaje, no el borrador).
 5. **Versión A2A explícita**: cabecera `A2A-Version: 1.0` en todos los clientes; sin ella un servidor cae a 0.3 sin
    error. Test de regresión en los tres lenguajes.
 6. **Java**: Spring Boot 4.1 + Spring AI 2.0 + `spring-ai-a2a` 0.4.0 (solo servidor, que es lo que necesita `comms`).

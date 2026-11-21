@@ -97,30 +97,39 @@ Antes de tocar el almacén comprueba, en este orden y con un código fijo por fa
 | `act.incident_id` es el de la propuesta | `approval_incident` |
 | `act.payload_sha256` es el SHA-256 JCS de la propuesta recibida | `approval_payload` |
 | el `action_id` de la propuesta es el de la entrada | `proposal_action_mismatch` |
-| el `jti` no autorizó otra propuesta (lo comprueba el almacén) | `approval_jti_reused` |
-| no hay otro ticket con esa `dedupe_key` y otra propuesta | `ticket_conflict` |
+| la `dedupe_key` es la que da la regla para su `incident_id` y `category` (se recalcula, nunca se confía en la recibida: si no, un productor podría usar una clave por llamada o la de otra incidencia) | `proposal_dedupe_key_mismatch` |
+| el `jti` no autorizó otro payload (lo comprueba el almacén) | `approval_jti_reused` |
+| no hay otro ticket con esa `dedupe_key` y otro contenido | `ticket_conflict` |
 
 Cualquier fallo de la aprobación termina en **`TASK_STATE_REJECTED`** («el agente decidió no hacerlo»), con el código en
 `metadata["mesh.reason"]` y en el mensaje de estado, sin repetir claims, token ni propuesta. Una entrada que no cumple su
 contrato es `TASK_STATE_FAILED` con puntero y palabra clave (como en `comms`), y un fallo del almacén es `TASK_STATE_FAILED`
 `ticket_store_unavailable`, que se puede reintentar sin riesgo.
 
-### Idempotencia y `jti` de un solo uso
+### Idempotencia y regla del `jti`
 
-`TicketPort.Open` es idempotente por `dedupe_key`. Un `jti` autoriza **una propuesta**: si vuelve con esa misma propuesta
-es una reentrega (el orquestador reintenta tras un corte) y devuelve el mismo `ticket-ref.v1` sin abrir nada; si vuelve
-con otra, es una reutilización y se rechaza. Rechazar también la reentrega rompería la idempotencia que el plan exige, y
-no autoriza ningún efecto nuevo: el token está ligado al hash exacto. Una segunda aprobación de la misma propuesta (otro
-`jti`) también devuelve el mismo ticket, y una propuesta distinta con la misma `dedupe_key` es `ticket_conflict`.
+**Un `jti` liga un payload**: si vuelve con el mismo payload es una reentrega (el orquestador reintenta tras un corte) y
+recibe el primer resultado, el mismo `ticket-ref.v1`, sin abrir nada; con otro payload se rechaza
+(`approval_jti_reused`). Rechazar también la reentrega rompería la idempotencia que el plan exige, y no autoriza ningún
+efecto nuevo: el token está ligado al hash exacto. Es la regla de toda la malla: la aplican igual el validador del
+Update (PR 7), `comms` y `ops`.
 
-- **Postgres**: `tickets` con `UNIQUE(external_ref)` (la `dedupe_key`) y `used_jti(jti PRIMARY KEY, external_ref, payload_sha256)`,
+`TicketPort.Open` es idempotente por `dedupe_key` y compara **solo el contenido** (`incident_id`, `category`, `priority`,
+`title`, `description` y `affected_lines`, como deduplica `legacy-to-ai` desde su PR #33), no `proposal_id` ni
+`action_id`: el mismo contenido, reentregado, aprobado otra vez (otro `jti`) o propuesto por otra acción, es el mismo
+ticket, y otro contenido con la misma `dedupe_key` es `ticket_conflict`. `TicketPort.Get` recupera un `ticket-ref.v1`
+por su `external_ref` (la `dedupe_key`), y el estado que se devuelve es siempre el guardado.
+
+- **Postgres**: `tickets` con `UNIQUE(external_ref)` (la `dedupe_key`) y `content_sha256`, y `used_jti(jti PRIMARY KEY, external_ref, payload_sha256)`,
   escritos en una sola transacción READ COMMITTED: los dos `INSERT ... ON CONFLICT DO NOTHING` hacen que una entrega
   concurrente espere a que la primera confirme y luego lea sus filas; un `jti` reutilizado deshace también el ticket que
   la transacción acabase de insertar. El esquema se crea al arrancar.
 - **En memoria**: las mismas reglas bajo un mutex. Pierde los tickets al reiniciar, así que el arranque lo rechaza salvo
   con `MESH_ENV=local` o `test`; sin `MESH_ENV` hace falta `MESH_TICKET_DATABASE_URL`.
 - **`legacy-to-ai`**: el puerto existe como esqueleto (`tickets.Legacy`, siempre `ticket_port_unavailable`); el adaptador
-  real (`POST /internal/v1/support-tickets` con `Idempotency-Key` = `dedupe_key`) llega en la PR 11.
+  real (`POST /internal/v1/support-tickets` con `Idempotency-Key` = `dedupe_key`) llega en la PR 11. `legacy-to-ai` solo
+  guarda una referencia de la aprobación (`approval_ref`), así que ese adaptador debe mantener `used_jti` en local, con
+  la misma regla, antes de llamar.
 - `ticket_id` = `tkt-` + 26 caracteres aleatorios; `opened_at` en segundos UTC, para que el ticket leído de Postgres sea
   idéntico al primero que se devolvió.
 
@@ -138,8 +147,14 @@ Los mismos ajustes que `comms`, implementados alrededor de `a2asrv`:
   se conserva.
 - No se usa `NewAgentCardEnforcer`: además de las capacidades, rechaza las partes cuyo tipo no esté en `inputModes`
   (`application/json`), y los escenarios del TCK envían texto; los skills ya exigen una única parte de datos.
-- Almacén de tareas en memoria con un único dueño, `anonymous`: sin usuario autenticado el del SDK rechaza `ListTasks`.
-  **TODO de la PR 9**: dueños reales con client credentials de Keycloak.
+- Almacén de tareas propio (`server.Tasks`, la interfaz `taskstore.Store` del SDK) con un único dueño, `anonymous`: sin
+  usuario autenticado el del SDK rechaza `ListTasks`. **TODO de la PR 9**: dueños reales con client credentials de
+  Keycloak. Mientras cualquiera puede leer las tareas, el historial guarda la entrada solo como `input_sha256` e
+  `input_bytes`, y el token de aprobación como `approval_sha256`: nunca el token ni la propuesta. Está acotado: al crear
+  una tarea se descartan las terminales de más de `MESH_A2A_TASK_TTL` (1 h por defecto) y después las más antiguas por
+  encima de `MESH_A2A_MAX_TASKS` (1000); si las que quedan siguen en curso, la nueva se rechaza en vez de crecer. Cada
+  tarea ocupa unos pocos KiB, así que 1000 caben de sobra en los 64 MiB del contenedor aunque las peticiones lleguen a
+  256 KiB.
 - La tarjeta se firma al arrancar con `a2acrypto.Signer` (clave ES256 de `MESH_AGENT_SIGNING_KEY_PATH`, `kid` = huella RFC
   7638, `jku` anunciado y nunca seguido) sobre `json.Marshal` de la tarjeta, que es justo lo que se sirve sin
   `signatures`. `open_ticket` se declara como efecto lateral en su descripción y con las etiquetas `side-effect` y
@@ -150,9 +165,22 @@ Los mismos ajustes que `comms`, implementados alrededor de `a2asrv`:
 ### Contenedor
 
 Binario estático sobre `scratch` (sin shell ni gestor de paquetes), uid 10001, raíz de solo lectura y `ops-agent
--healthcheck` como healthcheck. La clave del aprobador es, hasta la PR 7, una **clave de test** que genera `make keys`
-(`.local/keys/approver-test.pem`, con su JWKS público montado como `MESH_APPROVAL_JWKS_FILE`); la PR 7 la sustituye por la
-clave de firma de la consola.
+-healthcheck` como healthcheck. En `compose.yaml` el JWKS del aprobador es el de la consola
+(`.local/keys/console-approver.jwks.json`, que trae la PR 7): si falta, la pila no arranca y nunca cae a una clave de
+test. Solo `compose.local.yaml` monta la **clave de test** de `make keys` (`.local/keys/approver-test.pem` y su JWKS).
+
+**Marca de clave de test.** `ops` rechaza al arrancar un `MESH_APPROVAL_JWKS_FILE` marcado como de test salvo con
+`MESH_ENV=local` o `test`. Hay dos marcas: una clave del JWKS con el miembro `"mesh_test_only": true` (lo escribe
+`scripts/write-jwks.py --test-only`, como hace `make keys`, y lo lleva el vector de `contracts/fixtures/approval-signing/`),
+y un nombre de fichero con el término `test` separado por `-`, `_` o `.` (`approver-test.jwks.json`). En un contenedor
+el secreto se monta como `/run/secrets/ops_approval_jwks`, así que allí cuenta la marca de la clave; un `kid` no puede
+llevar la marca porque es la huella RFC 7638.
+
+**Testcontainers.** Los tests del almacén de Postgres levantan un Postgres desechable (`POSTGRES_IMAGE`, fijado por
+digest) con Testcontainers. Para eso `scripts/test-go.sh test`, y solo ese modo, da al contenedor de Go el socket de
+Docker, que equivale a root en el host, y la red del host; `lint`, `audit` y cualquier otra orden corren sin ninguno de
+los dos. Es la misma confianza que se da al resto del código de test del repositorio (en CI, al runner efímero), y
+`testcontainers-go` es una dependencia solo de tests que `govulncheck -test` también revisa.
 
 ## Alternativas
 
@@ -171,8 +199,14 @@ clave de firma de la consola.
 - El primer efecto lateral queda tras una aprobación verificada en el propio agente: un orquestador comprometido no
   puede abrir un ticket sin un token firmado por la clave fijada y ligado a esa propuesta exacta.
 - La PR 6 trae el primer Postgres de Compose; mientras no esté en `main`, `ops` corre en Compose con el almacén en memoria
-  (`MESH_ENV=local`) y el de Postgres se prueba con Testcontainers. Para los tests, `scripts/test-go.sh` da al contenedor
-  de Go el socket de Docker y la red del host.
+  (`MESH_ENV=local`) y el de Postgres se prueba con Testcontainers.
+- Vector de interoperabilidad de la aprobación: `scripts/gen-approval-vectors.py` acuña con PyJWT, como hará la consola,
+  una aprobación de una propuesta de las fixtures con una clave solo de test (`contracts/fixtures/approval-signing/`);
+  Go la verifica con el reloj del vector y rechaza las copias alteradas, y Python la vuelve a leer.
 - Imagen de unos 22 MB; el contenedor usa unos 8 MiB de sus 64.
 - TCK (`make conformance`): mismo resultado que `comms`, con el mismo falso positivo DM-SERIAL-001 sobre las claves de
-  `mesh.usage` ([a2aproject/a2a-tck#275](https://github.com/a2aproject/a2a-tck/issues/275)).
+  `mesh.usage` ([a2aproject/a2a-tck#275](https://github.com/a2aproject/a2a-tck/issues/275)). `make conformance` pasa
+  cuando los requisitos fallidos de cada agente son exactamente los de `config/tck-expected-failures.json`: falla con un
+  fallo nuevo y también cuando un fallo esperado deja de fallar (hay que quitarlo del fichero).
+- `COMPOSE_PROJECT_NAME` (por defecto `a2a-mesh`) da nombre al proyecto de Compose y a la etiqueta de las imágenes, para
+  que dos worktrees no reconstruyan ni tumben la pila del otro; los puertos del host siguen siendo los mismos.

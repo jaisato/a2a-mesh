@@ -26,13 +26,18 @@ los errores.
 | `MESH_ENV` | sin definir es producción; `local` o `test` permiten el almacén en memoria y los escenarios del TCK |
 | `MESH_AGENT_PUBLIC_URL` | URL de la interfaz JSON-RPC que anuncia la tarjeta (`http://ops-agent:8080`) |
 | `MESH_AGENT_SIGNING_KEY_PATH` | clave EC P-256 PKCS#8 que firma la tarjeta (`make keys`) |
-| `MESH_APPROVAL_JWKS_FILE` | JWKS fijado de los aprobadores; cada `kid` es la huella RFC 7638 de su clave; nunca se descarga nada |
+| `MESH_APPROVAL_JWKS_FILE` | JWKS fijado de los aprobadores; cada `kid` es la huella RFC 7638 de su clave; nunca se descarga nada. Si está marcado como de test (una clave con `"mesh_test_only": true` o el término `test` en el nombre del fichero), solo se acepta con `MESH_ENV=local` o `test` |
 | `MESH_TICKET_DATABASE_URL` | Postgres del almacén de tickets; vacío usa memoria (solo `local` y `test`) |
 | `MESH_A2A_CONFORMANCE_SCENARIOS` | `true` añade los escenarios del TCK (solo `local` y `test`) |
+| `MESH_A2A_MAX_TASKS` | tope de tareas A2A guardadas (1000 por defecto); al crear una se descartan antes las terminales más antiguas |
+| `MESH_A2A_TASK_TTL` | vida de una tarea terminal (duración de Go, `1h` por defecto) |
 
-Hasta la PR 7 el aprobador es una **clave de test**: `make keys` crea `.local/keys/approver-test.pem` y su JWKS público
-`.local/keys/approver-test.jwks.json`, que Compose monta como `MESH_APPROVAL_JWKS_FILE`. La PR 7 lo sustituye por la clave
-de la consola.
+`compose.yaml` monta como `MESH_APPROVAL_JWKS_FILE` el JWKS de la consola (`.local/keys/console-approver.jwks.json`, PR 7):
+sin él la pila no arranca. En local, `compose.local.yaml` monta la **clave de test** de `make keys`
+(`.local/keys/approver-test.pem` y su JWKS, marcado `mesh_test_only`).
+
+El historial de las tareas guarda la entrada solo como `input_sha256`/`input_bytes` y el token como `approval_sha256`:
+hasta la PR 9 cualquiera puede leer las tareas.
 
 ## Desarrollo
 
@@ -40,14 +45,14 @@ No hay Go en el host: todo corre en la imagen fijada por digest de `docker/versi
 
 ```sh
 scripts/test-go.sh lint            # gofmt y go vet
-scripts/test-go.sh test            # go test -race con cobertura (mínimo 85 %); arranca Postgres con Testcontainers
+scripts/test-go.sh test            # go test -race con cobertura (mínimo 85 %); el único modo con acceso a Docker
 scripts/test-go.sh audit           # govulncheck
 make contracts-sync                # copia contracts/*.schema.json a internal/contracts/schemas/
 make keys up check conformance down
 ```
 
-`scripts/test-go.sh` da al contenedor el socket de Docker y la red del host para que Testcontainers levante un Postgres
-desechable (`POSTGRES_IMAGE`). `make check` verifica la tarjeta servida con `a2a-sdk`, comprueba que una petición sin
+Solo `scripts/test-go.sh test` da al contenedor el socket de Docker y la red del host, para que Testcontainers levante un
+Postgres desechable (`POSTGRES_IMAGE`); el resto de órdenes corre sin ellos. `make check` verifica la tarjeta servida con `a2a-sdk`, comprueba que una petición sin
 `A2A-Version` recibe `-32009`, pide una propuesta, la aprueba con la clave de test, abre el ticket dos veces (mismo
 `ticket_id`) y envía una propuesta alterada tras la aprobación (rechazada con `approval_payload`).
 
@@ -57,6 +62,10 @@ Python y Java la verifican en sus suites. Tras cambiar la tarjeta se regenera co
 ```sh
 scripts/test-go.sh sh -c 'MESH_VECTORS_WRITE=true go test -run TestGoSignedVector ./internal/card/'
 ```
+
+`contracts/fixtures/approval-signing/vectors.json` es una aprobación acuñada en Python con PyJWT (como hará la consola)
+con una clave solo de test; `internal/approval` la verifica con el reloj del vector. Se regenera con
+`uv run --frozen python scripts/gen-approval-vectors.py`.
 
 ## Paquetes
 

@@ -92,8 +92,11 @@ La consola lo calcula al firmar y el agente destino lo recalcula sobre lo que re
   `1.50E+2`, `-0` o `5e-324`, enteros en el límite y listas anidadas) y `{"payload": …, "expect": "reject"}` para los que
   los tres deben rechazar. La biblioteca de Python se comprueba además byte a byte contra la sección 3.2.4 del RFC con los
   números originales de la muestra (que este proyecto rechaza: `1E30` y `333333333.33333329`).
-- El esquema no puede expresar todo: los verificadores exigen además `exp − iat ≤ 900 s`, `exp` en el futuro, `jti` de un
-  solo uso, el rol `incident-approver` y un `aud` que nombre al agente que verifica.
+- El esquema no puede expresar todo: los verificadores exigen además `exp − iat ≤ 900 s`, `exp` en el futuro, el rol
+  `incident-approver`, un `aud` que nombre al agente que verifica y esta regla del `jti`: **un `jti` liga un payload**;
+  si vuelve con el mismo payload es una reentrega y recibe el primer resultado (sin efecto nuevo), y con otro payload se
+  rechaza ([ADR-0006](../docs/adr/0006-agente-de-operaciones-determinista.md)). La aplican igual el validador del Update
+  (PR 7), `comms` y `ops`.
 
 ## Fixtures
 
@@ -118,6 +121,11 @@ ES256 sobre JCS, [ADR-0003](../docs/adr/0003-servidor-a2a-java.md)), que las sui
   (`AgentCardInteropTest`), y Go verifica las otras dos y los cinco vectores oficiales; se regenera con el comando de
   [`services/ops-agent/README.md`](../services/ops-agent/README.md). Se regeneran con `scripts/test-java.sh test -Dtest='AgentCardInteropTest#writeVectors'
   -Dmesh.vectors.write=true` y luego el script de Python (el comando está en su cabecera).
+- `../approval-signing/` (PR 8 del plan): `test-approver-key.pem`, clave de aprobador **solo para tests** (gitleaks la
+  exime por su ruta exacta), y `vectors.json`, una aprobación `approval-claims.v1` acuñada con PyJWT por
+  `scripts/gen-approval-vectors.py` para la propuesta `r2n-infrastructure-p2`, con su JWKS marcado `mesh_test_only`. Go
+  la verifica con el reloj del vector y rechaza las copias alteradas; Python la vuelve a leer
+  (`tests/contracts/test_approval_vectors.py`).
 - `a2a-python-interop-vectors.json`: copia literal de `tests/utils/signing_interop_vectors.json` de
   [a2a-python](https://github.com/a2aproject/a2a-python) v1.3.0 (commit `0d9dafb`, licencia Apache-2.0): cinco tarjetas
   firmadas por los SDK de Python, JS y Go y por un firmante de referencia. Java las canonicaliza byte a byte y acepta las

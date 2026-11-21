@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://mesh.jasato.com/contracts/approval-claims.v1.schema.json",
   "title": "ApprovalClaims",
-  "description": "Claims of the approval token (JWS ES256) the console signs after the human's OIDC login. `act.payload_sha256` is always SHA-256 over the RFC 8785 (JCS) canonical form of the exact payload the human approved. Verifiers also enforce what a schema cannot express: exp - iat <= 900 s, exp in the future, a single-use jti, the incident-approver role and an aud that names the verifying agent.",
+  "description": "Claims of the approval token (JWS ES256) the console signs after the human's OIDC login. `act.payload_sha256` is always SHA-256 over the RFC 8785 (JCS) canonical form of the exact payload the human approved. Verifiers also enforce what a schema cannot express: exp - iat <= 900 s, exp in the future, the incident-approver role, an aud that names the verifying agent, and that one jti binds one payload: re-presenting it with the same payload returns the first result, with another payload it is rejected.",
   "type": "object",
   "additionalProperties": false,
   "required": ["iss", "sub", "aud", "iat", "exp", "jti", "roles", "act"],
@@ -13,7 +13,7 @@
     "iat": { "$ref": "#/$defs/numeric_date" },
     "exp": { "$ref": "#/$defs/numeric_date" },
     "jti": {
-      "description": "Lowercase canonical UUID; single use.",
+      "description": "Lowercase canonical UUID; binds one payload (see the schema description).",
       "type": "string",
       "maxLength": 36,
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"

@@ -17,9 +17,16 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 - `open_ticket`: verificación del token de aprobación contra un JWKS fijado (`MESH_APPROVAL_JWKS_FILE`, sin descargas ni
   `jku`), claims `approval-claims.v1` ligados a acción, incidencia y SHA-256 JCS de la propuesta tal como llega,
   caducidad con 60 s de margen, vida ≤ 900 s y rol `incident-approver`; rechazo con código fijo en
-  `TASK_STATE_REJECTED`. `TicketPort` idempotente por `dedupe_key` con `jti` de un solo uso registrado con el ticket:
+  `TASK_STATE_REJECTED`. `TicketPort` idempotente por `dedupe_key` con el `jti` ligado a un payload y registrado con el ticket:
   en memoria (solo `MESH_ENV=local|test`) y en Postgres (`UNIQUE(external_ref)` y `used_jti` en una transacción,
   probado con Testcontainers), más el esqueleto del puerto `legacy-to-ai` (PR 11).
+- Revisión de la PR 8: `open_ticket` recalcula la `dedupe_key` (`proposal_dedupe_key_mismatch`); el almacén de tickets
+  compara solo el contenido, como `legacy-to-ai`, devuelve el estado guardado y busca por `external_ref`; tareas A2A en
+  un almacén acotado (`MESH_A2A_MAX_TASKS`, `MESH_A2A_TASK_TTL`) cuyo historial guarda digests de la entrada y del token;
+  `ops` rechaza un JWKS de aprobador marcado de test fuera de `local`/`test` y `compose.yaml` monta el de la consola;
+  solo `scripts/test-go.sh test` accede a Docker; `make conformance` compara con `config/tck-expected-failures.json`;
+  `COMPOSE_PROJECT_NAME` nombra proyecto e imágenes; vector de aprobación acuñado en Python que Go verifica; la regla
+  del `jti` («un `jti` liga un payload») queda igual en contratos, plan, diseño y ADR-0006.
 - Contrato `open-ticket-input.v1` con 3 fixtures válidas y 10 inválidas en los tres lenguajes, y el vector
   `go-signed-card.json`, que Python y Java verifican (Go verifica también los de Java y Python y los cinco oficiales).
 - Imagen `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, uid 10001, `-healthcheck`), servicio
