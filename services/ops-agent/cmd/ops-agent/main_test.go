@@ -96,6 +96,8 @@ func files(t *testing.T) map[string]string {
 	return map[string]string{
 		addrEnv: "127.0.0.1:0", envEnv: "test", publicURLEnv: "http://ops-agent:8080/",
 		signingKeyEnv: keyPath, approvalEnv: jwksPath, "token": tokenPath,
+		authIssuerEnv:  "https://auth.mesh.jasato.com/realms/mesh",
+		authJWKSURLEnv: "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
 	}
 }
 
@@ -130,8 +132,11 @@ func TestLoadConfig(t *testing.T) {
 	if cfg, err := loadConfig(env(with(base, conformanceEnv, "true"))); err != nil || !cfg.conformance {
 		t.Fatalf("conformance in test env: %+v, %v", cfg, err)
 	}
+	if cfg, err := loadConfig(env(with(with(with(base, authDisabledEnv, "true"), authIssuerEnv, "\x00"), authJWKSURLEnv, "\x00"))); err != nil || !cfg.authDisabled {
+		t.Fatalf("auth disabled in test env: %+v, %v", cfg, err)
+	}
 	production := with(base, envEnv, "\x00")
-	if cfg, err := loadConfig(env(with(production, databaseEnv, "postgres://ops@db/ops"))); err != nil || cfg.databaseURL == "" {
+	if cfg, err := loadConfig(env(with(production, databaseEnv, "postgres://ops@db/ops"))); err != nil || cfg.databaseURL == "" || cfg.authAudience != "ops-agent" {
 		t.Fatalf("production with a database: %v", err)
 	}
 	for name, values := range map[string]map[string]string{
@@ -144,6 +149,11 @@ func TestLoadConfig(t *testing.T) {
 		"no signing key":                 with(base, signingKeyEnv, "\x00"),
 		"no approver jwks":               with(base, approvalEnv, "\x00"),
 		"conformance not a boolean":      with(base, conformanceEnv, "yes"),
+		"auth disabled not a boolean":    with(base, authDisabledEnv, "yes"),
+		"auth disabled in production":    with(with(production, databaseEnv, "postgres://ops@db/ops"), authDisabledEnv, "true"),
+		"missing auth issuer":            with(base, authIssuerEnv, "\x00"),
+		"missing auth jwks url":          with(base, authJWKSURLEnv, "\x00"),
+		"bad auth issuer url":            with(base, authIssuerEnv, "ftp://auth.invalid"),
 		"memory store in production":     production,
 		"memory store in staging":        with(base, envEnv, "staging"),
 		"conformance in production":      with(with(production, databaseEnv, "postgres://ops@db/ops"), conformanceEnv, "true"),
