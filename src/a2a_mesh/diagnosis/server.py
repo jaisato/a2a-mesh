@@ -91,6 +91,14 @@ INPUT_CONTRACT: Final = "diagnose-incident-input.v1"
 _JSON: Final = "application/json"
 _VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
 _VERSION_NOT_SUPPORTED: Final = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]
+_FINISHED: Final = frozenset(
+    {
+        TaskState.TASK_STATE_COMPLETED,
+        TaskState.TASK_STATE_FAILED,
+        TaskState.TASK_STATE_CANCELED,
+        TaskState.TASK_STATE_REJECTED,
+    }
+)
 _log = logging.getLogger(__name__)
 
 
@@ -189,7 +197,14 @@ class DiagnosisExecutor(AgentExecutor):
 
 
 class DiagnosisRequestHandler(DefaultRequestHandler):
-    """The SDK's handler, with reviews of ``input-required`` tasks routed to the run's Update."""
+    """The SDK's handler, with reviews routed to the run's Update before the SDK sees them.
+
+    A message to a task waiting for its review, or any review-shaped data part (an object with a
+    ``review_id``) sent to a task that follows a run, goes to the Update whatever the task's state:
+    the validator decides, so a submission that arrives while the run is applying an earlier one is
+    not lost. A finished task refuses it (``review_closed``); nothing is ever answered as a success
+    without the Update having accepted it.
+    """
 
     def __init__(self, runner: IncidentStarter, store: TaskStore, card: AgentCard) -> None:
         super().__init__(
@@ -203,16 +218,19 @@ class DiagnosisRequestHandler(DefaultRequestHandler):
     ) -> Message | Task:
         task_id = params.message.task_id
         task = await self._store.get(task_id, context) if task_id else None
-        if task is None or task.status.state != TaskState.TASK_STATE_INPUT_REQUIRED:
+        submission = _data(params.message)
+        review_shaped = isinstance(submission, dict) and "review_id" in submission
+        if task is None or not (
+            review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+        ):
             answer: Message | Task = await super().on_message_send(params, context)
             return answer
         workflow = from_struct(task.metadata).get(WORKFLOW_METADATA_KEY)
-        submission = _data(params.message)
         try:
+            if task.status.state in _FINISHED or not isinstance(workflow, str):
+                raise ReviewRefused("review_closed")
             if not isinstance(submission, dict):
                 raise ReviewRefused("submission_malformed")
-            if not isinstance(workflow, str):
-                raise ReviewRefused("review_closed")
             await self._runner.review(workflow, submission)
         except ReviewRefused as refused:
             raise InvalidParamsError(message=refused.code) from None

@@ -250,9 +250,14 @@ class ReviewingStarter(RecordingStarter):
         return {"review_id": submission["review_id"], "decided": [], "undecided": []}
 
 
-async def _waiting_task(store: InMemoryTaskStore, *, workflow: str | None) -> Task:
+async def _waiting_task(
+    store: InMemoryTaskStore,
+    *,
+    workflow: str | None,
+    state: "TaskState" = TaskState.TASK_STATE_INPUT_REQUIRED,
+) -> Task:
     task = Task(id="task-r", context_id="ctx-r")
-    task.status.state = TaskState.TASK_STATE_INPUT_REQUIRED
+    task.status.state = state
     if workflow is not None:
         task.metadata.update({"mesh.workflow_id": workflow})
     await store.save(task, ServerCallContext())
@@ -306,3 +311,27 @@ async def test_an_accepted_review_answers_with_the_task() -> None:
     assert task["id"] == "task-r"
     assert starter.reviews == [("incident-1", submission)]
     assert starter.started == []
+
+
+@pytest.mark.anyio
+async def test_a_review_sent_while_the_run_applies_another_still_reaches_the_update() -> None:
+    """A task is ``working`` while approved side effects run: the review must not be dropped."""
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
+    await _waiting_task(store, workflow="incident-1", state=TaskState.TASK_STATE_WORKING)
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    submission = {"review_id": "rev-1-1", "decisions": []}
+    async with _client(build_app(card, {"keys": [key.jwk]}, starter, store)) as http:
+        task = (await http.post("/", json=_reply(submission))).json()["result"]["task"]
+    assert task["status"]["state"] == "TASK_STATE_WORKING"
+    assert starter.reviews == [("incident-1", submission)]
+
+
+@pytest.mark.anyio
+async def test_a_review_of_a_finished_task_is_refused_and_never_answered_as_done() -> None:
+    store, starter, key = InMemoryTaskStore(), ReviewingStarter(), TestKey()
+    await _waiting_task(store, workflow="incident-1", state=TaskState.TASK_STATE_COMPLETED)
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    async with _client(build_app(card, {"keys": [key.jwk]}, starter, store)) as http:
+        answer = (await http.post("/", json=_reply({"review_id": "rev-1-1"}))).json()
+    assert (answer["error"]["code"], answer["error"]["message"]) == (-32602, "review_closed")
+    assert starter.reviews == []
