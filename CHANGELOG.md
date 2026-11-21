@@ -7,6 +7,30 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Ejecución durable del diagnóstico (PR 6 del plan, ADR-0005): `IncidentResponseWorkflow` en Temporal (cola
+  `diagnosis`) recorre la topología del grafo con cada nodo como actividad, la misma función de enrutado y el mismo bucle
+  de delegación; workflow `incident-<sha256(incident_id)[:16]>` con `USE_EXISTING` (una incidencia repetida se adjunta por
+  la señal `attach` o se completa con el resultado ya terminado), reintentos con backoff, latidos, errores de contrato no
+  reintentables y el libro de presupuesto en el estado del workflow. Spike de `temporalio-langgraph` 0.1.0 descartado con
+  evidencia.
+- Delegación durable en `comms`: `messageId` fijado por (workflow, acción), latido con el id de la tarea remota y
+  reanudación con `GetTask` antes de reenviar (`A2AClient.call(task_id=..., on_task=...)`).
+- Estado de las tareas A2A en Postgres (`DatabaseTaskStore` de `a2a-sdk` con SQLAlchemy async y asyncpg, base
+  `mesh_diagnosis`) con escrituras monótonas por `mesh.seq`; `SendMessage` devuelve la tarea en `working` al instante y
+  `GetTask` lee del almacén, así que un reinicio de `diagnosis-agent` no pierde tareas.
+- Servicio `diagnosis-worker` (misma imagen) y en Compose `postgres` 17.11 (un rol y una base por servicio),
+  `temporal-schema`, Temporal Server 1.32.2 con visibilidad SQL, `temporal-namespace` y, solo en local, `temporal-ui` 2.58.1
+  en 127.0.0.1:18088 y el frontend en 127.0.0.1:18090; `make bootstrap` genera las tres contraseñas nuevas.
+- `MESH_FAULT_POINT` (`worker.after:<nodo>`, `delegation.after_send`), rechazado fuera de `MESH_ENV=local|test`, y
+  `make resume-check` (también en `integration.yml`): mata el worker tras `diagnose` y exige que la incidencia termine con
+  un solo juego de borradores y sin repetir ninguna actividad con LLM.
+- `comms-agent` responde a un `messageId` repetido con la misma entrada con los borradores de su primera entrega, sin
+  volver a llamar al LLM (`RepeatedMessages`, últimos 256 mensajes; una repetición en curso espera a la primera).
+- Tests de workflow con el servidor de pruebas de Temporal: equivalencia de trayectorias con el ejecutor en proceso en los
+  cinco escenarios, deduplicación, suelo de presupuesto, worker muerto y sustituido, delegación reanudada por `GetTask`,
+  error de contrato sin reintento, cancelación publicada a los seguidores, id de la tarea remota en el servidor en menos de
+  1,5 s y repetición determinista de 10 historiales grabados en `tests/workflow/histories/` (plan sin acciones, tarea
+  adjunta a mitad, fallo y cancelación incluidos); escrituras del almacén en carrera contra Postgres 17.11.
 - `ops-agent` (PR 8 del plan): servidor A2A v1.0 en Go con `a2a-go` v2.8.0 (JSON-RPC, solo `A2A-Version: 1.0`, errores
   RFC 9457 y mensajes JSON-RPC fijos sin eco, tope de 256 KiB), tarjeta firmada al arrancar con `a2acrypto` (ES256,
   `kid` RFC 7638, JWKS pública) y skills `propose_ticket` y `open_ticket`, este marcado como efecto lateral; sin LLM
@@ -113,6 +137,9 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Changed
 
+- `make check` espera la tarea en `working` y sondea `GetTask` hasta que termina; `make up` ejecuta antes `make bootstrap`.
+- El LLM doble reproduce el guion de `<id>` para una incidencia `<id>:<sufijo>`, para repetir un escenario como incidencia
+  nueva.
 - `MESH_ENV` también en Python: sin definir es producción y `diagnosis-agent` y `mesh-tools` niegan el LLM doble y el
   mundo grabado; solo `local` y `test` los permiten.
 - `ci.yml` ejecuta el job de Python también cuando cambian `config/` o `data/`; `check-comms.py` y

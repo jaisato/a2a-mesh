@@ -23,7 +23,7 @@ if [[ $(git -C "$tck" rev-parse HEAD) != "$TCK_SHA" ]]; then
   git -C "$tck" checkout --quiet --detach "$TCK_SHA"
 fi
 network=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
-  "$(docker compose --env-file docker/versions.env -f compose.yaml ps -q "$service")")
+  "$(docker compose --env-file docker/versions.env --env-file .env.local -f compose.yaml ps -q "$service")")
 rm -rf "$tck/reports"
 status=0
 docker run --rm --network "$network" --user "$(id -u):$(id -g)" \

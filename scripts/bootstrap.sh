@@ -32,7 +32,9 @@ has_value() {
   grep -q "^$1=" .env.local
 }
 
-for key in POSTGRES_PASSWORD KEYCLOAK_ADMIN_PASSWORD; do
+# POSTGRES_PASSWORD is the Postgres superuser's; each service gets its own role and password.
+for key in POSTGRES_PASSWORD KEYCLOAK_ADMIN_PASSWORD TEMPORAL_DB_PASSWORD \
+  TEMPORAL_VISIBILITY_DB_PASSWORD MESH_DIAGNOSIS_DB_PASSWORD; do
   has_value "$key" && continue
   secret=$(random_secret)
   [[ ${#secret} -eq 64 ]] || { echo "Could not generate $key from /dev/urandom." >&2; exit 1; }

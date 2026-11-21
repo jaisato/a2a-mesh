@@ -4,9 +4,10 @@
 UV := uv run --frozen
 AUDIT_DIR := .local/audit
 GO_CONTRACTS := services/ops-agent/internal/contracts/schemas
-# Compose reads image references from docker/versions.env and optional overrides from .env.local;
-# the local file runs services as you so they can read the 0600 keys of `make keys`.
-COMPOSE := docker compose --env-file docker/versions.env $(if $(wildcard .env.local),--env-file .env.local) \
+# Compose reads image references from docker/versions.env and the passwords and overrides of
+# .env.local (`make bootstrap`); the local file runs services as you so they can read the 0600 keys
+# of `make keys`. Expanded on use (=), so `make up` sees the .env.local its bootstrap just created.
+COMPOSE = docker compose --env-file docker/versions.env $(if $(wildcard .env.local),--env-file .env.local) \
 	-f compose.yaml -f compose.local.yaml
 # One Compose project (and image tag) per stack, so parallel worktrees neither rebuild nor tear down
 # each other's stack: `make up COMPOSE_PROJECT_NAME=a2a-mesh-pr8`. Host ports are still shared.
@@ -21,7 +22,7 @@ APPROVER_JWKS := .local/keys/approver-test.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs check conformance
+	down logs check resume-check conformance
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -91,9 +92,13 @@ repo-checks: sync lint-compose
 	scripts/lint-workflows.sh
 	$(UV) pre-commit run --all-files --show-diff-on-failure
 
-# Validates the Compose files without secrets or keys: .env.example stands in for .env.local.
+# Validates the Compose files without secrets or keys: .env.example stands in for .env.local and
+# the passwords `make bootstrap` generates get an obviously fake value, so no real one is needed.
+BOOTSTRAP_PASSWORDS := POSTGRES_PASSWORD TEMPORAL_DB_PASSWORD TEMPORAL_VISIBILITY_DB_PASSWORD \
+	MESH_DIAGNOSIS_DB_PASSWORD
 lint-compose:
-	docker compose --env-file docker/versions.env --env-file .env.example \
+	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
+		docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.conformance.yaml config --quiet
 
 # Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten; then the trust
@@ -113,7 +118,7 @@ $(APPROVER_JWKS): .local/keys/approver-test.pem
 	@umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out $@
 	@chmod 600 $@ && echo "created $@ (0600)"
 
-up: keys
+up: bootstrap keys
 	$(COMPOSE) up --build --detach --wait --wait-timeout 300
 
 down:
@@ -125,11 +130,21 @@ logs:
 
 # Against `make up`: comms-agent's signed card and one draft_notice round trip; ops-agent's signed
 # card, propose_ticket and an open_ticket sent twice (one ticket) with a test approval; then the
-# five eval scenarios through diagnosis-agent, which delegates the drafts to the real comms-agent.
+# five eval scenarios through diagnosis-agent and its Temporal workflow, which delegates the drafts
+# to the real comms-agent.
 check:
 	$(UV) python scripts/check-comms.py
 	$(UV) python scripts/check-ops.py
 	$(UV) python scripts/check-diagnosis.py
+
+# Against `make up`: durable execution. diagnosis-worker is recreated with a fault point that stops
+# it after the diagnose activity; the check kills it, starts it again without the fault point and
+# expects the incident to finish with one set of drafts and no LLM activity run twice. The worker is
+# left as `make up` started it whatever the outcome.
+resume-check:
+	MESH_FAULT_POINT=worker.after:diagnose $(COMPOSE) up --detach --wait diagnosis-worker
+	MESH_COMPOSE="$(COMPOSE)" $(UV) python scripts/check-diagnosis.py --resume; status=$$?; \
+		$(COMPOSE) up --detach --wait diagnosis-worker; exit $$status
 
 # The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent and
 # ops-agent run with the TCK scenarios only while the TCK runs, then are recreated as `make up`

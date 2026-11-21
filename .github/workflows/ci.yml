@@ -89,6 +89,16 @@ jobs:
         with:
           version: "0.13.7"
           enable-cache: true
+      # The workflow tests' Temporal test server (about 85 MB), downloaded by the SDK into
+      # MESH_TEMPORAL_TEST_DIR (.local/temporal) and named after the temporalio version.
+      - id: temporalio
+        run: >-
+          echo "version=$(sed -n '/^name = "temporalio"$/{n;s/^version = "\(.*\)"$/\1/p;}' uv.lock)"
+          >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/temporal
+          key: temporal-test-server-${{ steps.temporalio.outputs.version }}
       - run: make lint-python
       - run: make test-python
 
