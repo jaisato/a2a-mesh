@@ -1,0 +1,57 @@
+# Optional Observatory (P3) overlay (docs/observability.md, ADR-0010): joins Observatory's
+# external Docker network (`observatory_default`, created by `docker compose up` in P3) and
+# exports OTLP/HTTP directly to Observatory's `otel-collector` without starting a second collector
+# or Jaeger. Requires Observatory to be running first; never started in CI.
+services:
+  comms-agent:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-comms-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  ops-agent:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-ops-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  mesh-tools:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-tools
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  diagnosis-agent:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-diagnosis-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  diagnosis-worker:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-diagnosis-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  console:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-console
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+networks:
+  observatory:
+    external: true
+    name: observatory_default

@@ -50,6 +50,8 @@ from a2a_mesh.registry import (
     load_trust,
 )
 from a2a_mesh.security import TEST_ENVIRONMENTS, mesh_env
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.spans import ainject_trace, span
 
 __all__ = [
     "Intake",
@@ -132,12 +134,15 @@ class Intake:
 
     async def poll_once(self) -> int:
         """Send the new incidents; returns how many were sent. P1 or agent failures raise."""
-        if self._settings.production:
-            mode = await asyncio.to_thread(self._p1.ingestion_mode)
-            if mode != "live":
-                _LOG.warning("rodalies-pulse is not live (ingestion_mode %s): nothing sent", mode)
-                return 0
-        incidents = await asyncio.to_thread(self._p1.incidents)
+        with span("intake.poll"):
+            if self._settings.production:
+                mode = await asyncio.to_thread(self._p1.ingestion_mode)
+                if mode != "live":
+                    _LOG.warning(
+                        "rodalies-pulse is not live (ingestion_mode %s): nothing sent", mode
+                    )
+                    return 0
+            incidents = await asyncio.to_thread(self._p1.incidents)
         now = self._now()
         fresh = sorted(
             (
@@ -158,7 +163,8 @@ class Intake:
             )
             fresh = fresh[: max(budget, 0)]
         for incident in fresh:
-            task_id = await self._send(incident)
+            with span("intake.submit"):
+                task_id = await self._send(incident)
             self._remember(incident["incident_id"])
             self._sent_at.append(now)
             _LOG.info(
@@ -216,7 +222,9 @@ async def _serve(settings: IntakeSettings) -> None:  # pragma: no cover - wired 
     for stop_signal in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(stop_signal, stop.set)
     p1 = RodaliesPulse(settings.rodalies_url)
-    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as http:
+    async with httpx.AsyncClient(
+        timeout=5.0, follow_redirects=False, event_hooks={"request": [ainject_trace]}
+    ) as http:
         client = A2AClient(timeout_seconds=30.0)
         try:
             intake = Intake(
@@ -236,4 +244,5 @@ async def _serve(settings: IntakeSettings) -> None:  # pragma: no cover - wired 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per poll and send otherwise
+    configure("mesh-intake")
     asyncio.run(_serve(settings_from_env(os.environ)))

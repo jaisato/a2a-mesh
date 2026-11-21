@@ -1,17 +1,19 @@
 # Arquitectura
 
-Estado tras la PR 7b del plan: la pila completa de la fase 2 incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX
+Estado tras la PR 12 del plan: la pila incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX
 con login OIDC + PKCE contra `keycloak` 26.8.2 en modo producción), el tablón público `/avisos`, la auditoría encadenada
 en Postgres (`mesh_console`), `diagnosis-agent` y `diagnosis-worker` sobre Temporal + Postgres, `mesh-tools`,
-`comms-agent` y `ops-agent`. La consola es el único proceso con la clave privada de aprobación real
+`comms-agent`, `ops-agent` y la observabilidad OpenTelemetry en los tres lenguajes (con `otel-collector` y Jaeger v2
+locales o exportación directa a Observatory). La consola es el único proceso con la clave privada de aprobación real
 (`.local/keys/console-approver.pem`); los agentes y el validador del workflow verifican sus firmas contra el JWKS fijado.
 Las decisiones están en [ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP,
 Temporal), [ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`), [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
 (`diagnosis` y registro), [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable),
 [ADR-0006](adr/0006-agente-de-operaciones-determinista.md) (`ops`),
 [ADR-0007](adr/0007-revision-humana-en-el-workflow.md) (revisión humana),
-[ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) (hermanos) y
-[ADR-0009](adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md) (consola HITL, Keycloak OIDC y auditoría encadenada).
+[ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) (hermanos),
+[ADR-0009](adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md) (consola HITL, Keycloak OIDC y auditoría encadenada) y
+[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad).
 
 ```mermaid
 flowchart LR
@@ -126,6 +128,8 @@ sequenceDiagram
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
 | `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |
+| `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` (solo `compose.observability.yaml`) | — (4317/4318/8889 internos) | 384 MiB / ~45 MiB |
+| `jaeger` | `jaegertracing/jaeger:2.23.0` (solo `compose.observability.yaml`) | 127.0.0.1:18091 (UI y API `/api/traces`) | 256 MiB / ~18 MiB |
 
 Todos corren con la raíz de solo lectura, sin capacidades, `no-new-privileges` y healthcheck. Postgres corre como su usuario
 (uid 999) sin pasar por root; Keycloak y Temporal, como el uid 1000 de sus imágenes; las imágenes Python, Java y Go, con
@@ -137,4 +141,14 @@ marcada `mesh_test_only` en `compose.local.yaml`).
 
 Postgres tiene un rol y una base por servicio (`temporal`, `temporal_visibility`, `mesh_diagnosis`, `mesh_comms`,
 `mesh_ops`, `keycloak`, `mesh_console`), con las contraseñas que genera `make bootstrap` y sin privilegios de superusuario;
-`postgres-init` crea en cada `up` los que falten y fija sus contraseñas de forma idempotente.
+`postgres-init` crea en cada `up` los que falten y fija sus contraseñas de forma idempotente; `temporal-schema` crea o
+actualiza los dos esquemas de Temporal de forma idempotente y `temporal-namespace` registra el namespace `default`
+(retención de 72 h).
+
+Observabilidad ([ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md), [`observability.md`](observability.md)): la
+consola (`mesh-console`) y los cinco servicios principales (`mesh-diagnosis-agent`, `mesh-diagnosis-worker`, `mesh-tools`,
+`mesh-comms-agent`, `mesh-ops-agent`), más `mesh-intake` y `siblings-relay`, propagan W3C `traceparent` y aplican una lista
+blanca estricta antes de exportar spans o métricas (nunca prompts, respuestas, texto de incidencias ni tokens). Con
+`OTEL_EXPORTER_OTLP_ENDPOINT` vacío los exportadores quedan apagados; `compose.observability.yaml` añade `otel-collector`
+(`transform/redact` + `tail_sampling`) y Jaeger v2 en `127.0.0.1:18091` para `make trace-check`, y
+`compose.observatory.yaml` permite apuntar a Observatory (P3).

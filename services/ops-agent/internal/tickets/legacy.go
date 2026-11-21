@@ -15,6 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
 )
 
@@ -171,6 +174,7 @@ func (l *Legacy) getRaw(ctx context.Context, externalRef string) ([]byte, error)
 func (l *Legacy) sendRaw(req *http.Request, notFound error) ([]byte, error) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+l.token)
+	otel.GetTextMapPropagator().Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 	resp, err := l.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("legacy-to-ai unreachable: %w", err)

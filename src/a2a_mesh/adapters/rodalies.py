@@ -27,6 +27,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from a2a_mesh.contracts import ContractError, validate
+from a2a_mesh.telemetry.spans import inject_trace
 
 __all__ = [
     "DEFAULT_MAX_AGE",
@@ -252,6 +253,7 @@ class RodaliesPulse:
             follow_redirects=False,
             headers={"Accept": "application/json"},
             transport=transport,
+            event_hooks={"request": [inject_trace]},
         )
 
     def close(self) -> None:

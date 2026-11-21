@@ -31,7 +31,6 @@ from a2a.helpers.proto_helpers import new_task
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import TaskStore, TaskUpdater
 from a2a.types import (
@@ -72,6 +71,9 @@ from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.a2a import TracedRequestHandler
+from a2a_mesh.telemetry.metrics import A2A_ERRORS
 
 __all__ = [
     "INPUT_CONTRACT",
@@ -197,14 +199,14 @@ class DiagnosisExecutor(AgentExecutor):
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
-class DiagnosisRequestHandler(DefaultRequestHandler):
-    """The SDK's handler, with reviews routed to the run's Update before the SDK sees them.
+class DiagnosisRequestHandler(TracedRequestHandler):
+    """The traced SDK handler, with reviews routed to the run's Update before the SDK sees them.
 
     A message to a task waiting for its review, or any review-shaped data part (an object with a
-    ``review_id``) sent to a task that follows a run, goes to the Update whatever the task's state:
-    the validator decides, so a submission that arrives while the run is applying an earlier one is
-    not lost. A finished task refuses it (``review_closed``); nothing is ever answered as a success
-    without the Update having accepted it.
+    ``review_id`` or ``decisions``) sent to a task that follows a run, goes to the Update whatever
+    the task's state: the validator decides, so a submission that arrives while the run is applying
+    an earlier one is not lost. A finished task refuses it (``review_closed``); nothing is ever
+    answered as a success without the Update having accepted it.
     """
 
     def __init__(self, runner: IncidentStarter, store: TaskStore, card: AgentCard) -> None:
@@ -214,7 +216,7 @@ class DiagnosisRequestHandler(DefaultRequestHandler):
         self._runner = runner
         self._store = store
 
-    async def on_message_send(
+    async def _dispatch_message(
         self, params: SendMessageRequest, context: ServerCallContext
     ) -> Message | Task:
         task_id = params.message.task_id
@@ -226,8 +228,7 @@ class DiagnosisRequestHandler(DefaultRequestHandler):
         if task is None or not (
             review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
         ):
-            answer: Message | Task = await super().on_message_send(params, context)
-            return answer
+            return await super()._dispatch_message(params, context)
         workflow = from_struct(task.metadata).get(WORKFLOW_METADATA_KEY)
         try:
             if task.status.state in _FINISHED or not isinstance(workflow, str):
@@ -248,6 +249,7 @@ def _require_version(
     async def guarded(request: Request) -> Response:
         if _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
             return await endpoint(request)
+        A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"})
         # The body is not read: refusing must not parse untrusted input, so the id is null.
         return JSONResponse(
             {
@@ -327,4 +329,5 @@ async def _serve(settings: ServerSettings) -> None:  # pragma: no cover - exerci
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO)
+    configure("mesh-diagnosis-agent")
     asyncio.run(_serve(ServerSettings.from_env()))

@@ -15,6 +15,8 @@ from typing import Any, Final
 from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
+from a2a_mesh.telemetry.spans import execute_tool, fail
+
 __all__ = ["MCP_PROTOCOL", "McpSession", "McpToolbox", "ToolOutcome", "ToolSpec", "compact"]
 
 MCP_PROTOCOL: Final = "2026-07-28"
@@ -69,13 +71,19 @@ class McpSession:
         ]
 
     async def call(self, name: str, arguments: Mapping[str, Any]) -> ToolOutcome:
-        try:
-            result = await self._client.call_tool(
-                name, dict(arguments), read_timeout_seconds=self._timeout
-            )
-        except Exception as error:  # noqa: BLE001 - any tool failure is an outcome, never a crash
-            return ToolOutcome(False, {"error": f"{name} unavailable: {type(error).__name__}"})
-        return _outcome(result)
+        # The SDK's client span inside this one carries the W3C context in params._meta.
+        with execute_tool(name) as span:
+            try:
+                result = await self._client.call_tool(
+                    name, dict(arguments), read_timeout_seconds=self._timeout
+                )
+            except Exception as error:  # noqa: BLE001 - a tool failure is an outcome, not a crash
+                fail(span, type(error).__name__)
+                return ToolOutcome(False, {"error": f"{name} unavailable: {type(error).__name__}"})
+            outcome = _outcome(result)
+            if not outcome.ok:
+                fail(span, "tool_error")
+            return outcome
 
 
 class McpToolbox:

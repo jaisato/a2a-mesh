@@ -18,6 +18,7 @@ import (
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/approval"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/telemetry"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/tickets"
 )
 
@@ -38,6 +39,14 @@ type Skills struct {
 	Port      tickets.Port
 	Now       func() time.Time
 	Logger    *slog.Logger
+	Telemetry *telemetry.Recorder
+}
+
+func (s *Skills) telemetry() *telemetry.Recorder {
+	if s.Telemetry == nil {
+		return telemetry.Noop()
+	}
+	return s.Telemetry
 }
 
 var _ a2asrv.AgentExecutor = (*Skills)(nil)
@@ -60,11 +69,16 @@ func rejected(reason string) outcome { return outcome{state: a2a.TaskStateReject
 // Execute implements a2asrv.AgentExecutor.
 func (s *Skills) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
 	return func(yield func(a2a.Event, error) bool) {
+		rec := s.telemetry()
+		ctx, agentSpan := rec.StartInvokeAgent(ctx, card.Name, card.Version)
+		defer agentSpan.End()
+
 		skill, _ := ec.Message.Metadata[SkillKey].(string)
 		var result outcome
 		data, ok := dataPart(ctx, ec.Message)
 		switch {
 		case skill != card.SkillPropose && skill != card.SkillOpen:
+			telemetry.Fail(agentSpan, "skill_unknown")
 			result = failed("skill_unknown", SkillKey+" must be "+card.SkillPropose+" or "+card.SkillOpen)
 		case !ok:
 			result = failed("input_not_one_data_part", "send exactly one data part with the skill's input")
@@ -103,6 +117,21 @@ func (s *Skills) propose(data []byte) outcome {
 }
 
 func (s *Skills) open(ctx context.Context, data []byte) outcome {
+	rec := s.telemetry()
+	ctx, span := rec.StartSideEffect(ctx, card.SkillOpen)
+	defer span.End()
+
+	result := s.openTicket(ctx, data)
+	isFailed := result.state != a2a.TaskStateCompleted
+	code := "opened"
+	if isFailed {
+		code = result.reason
+	}
+	rec.RecordSideEffect(ctx, span, card.SkillOpen, code, isFailed)
+	return result
+}
+
+func (s *Skills) openTicket(ctx context.Context, data []byte) outcome {
 	in, err := contracts.Decode[contracts.OpenTicketInput](s.Validator, "open-ticket-input.v1", data)
 	if err != nil {
 		return invalid(err)

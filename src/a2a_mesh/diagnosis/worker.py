@@ -41,6 +41,9 @@ from a2a_mesh.policies import load_policy
 from a2a_mesh.registry import AgentRegistry, load_registry_config, load_trust
 from a2a_mesh.security import require_test_env
 from a2a_mesh.security.approvals import JwksError, is_test_only, parse_jwks
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.spans import ainject_trace
+from a2a_mesh.telemetry.temporal import MeshTracingInterceptor
 
 __all__ = [
     "APPROVAL_JWKS_ENV",
@@ -135,7 +138,11 @@ def build_deps(settings: WorkerSettings) -> GraphDeps:
         model=build_chat_model(llm),
         llm=llm,
         tools=McpToolbox(settings.mcp_url),
-        registry=AgentRegistry(load_registry_config(), load_trust(), httpx.AsyncClient()),
+        registry=AgentRegistry(
+            load_registry_config(),
+            load_trust(),
+            httpx.AsyncClient(event_hooks={"request": [ainject_trace]}),
+        ),
         a2a=A2AClient(),
         policy=load_policy(),
     )
@@ -178,7 +185,9 @@ async def _run(settings: WorkerSettings) -> None:  # pragma: no cover - exercise
     if settings.fault is not None:
         _log.warning("fault point %s is active (test-only)", settings.fault)
     client = await Client.connect(
-        settings.backends.temporal_address, namespace=settings.backends.temporal_namespace
+        settings.backends.temporal_address,
+        namespace=settings.backends.temporal_namespace,
+        interceptors=[MeshTracingInterceptor()],  # the workflow and activities continue the trace
     )
     store = settings.backends.store(create_table=False)
     health = Starlette(routes=[Route("/healthz", _healthz, methods=["GET"])])
@@ -197,4 +206,5 @@ async def _run(settings: WorkerSettings) -> None:  # pragma: no cover - exercise
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO)
+    configure("mesh-diagnosis-worker")
     asyncio.run(_run(WorkerSettings.from_env()))

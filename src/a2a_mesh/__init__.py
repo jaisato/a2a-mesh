@@ -7,6 +7,11 @@ Schema contracts.
 """
 
 import importlib.metadata
+import os
+
+# a2a-sdk names its own spans after its functions, not the A2A conventions, and would wrap ours; it
+# reads this switch once, when first imported (a2a_mesh.telemetry.a2a opens the convention's spans).
+os.environ.setdefault("OTEL_INSTRUMENTATION_A2A_SDK_ENABLED", "false")
 
 __all__ = ["DISTRIBUTION", "UNKNOWN_VERSION", "__version__", "version"]
 

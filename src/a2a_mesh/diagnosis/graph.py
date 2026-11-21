@@ -25,6 +25,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from opentelemetry import trace
 
 from a2a_mesh.adapters.a2a_client import (
     A2AClient,
@@ -44,6 +45,9 @@ from a2a_mesh.contracts import (
 from a2a_mesh.diagnosis import prompts
 from a2a_mesh.policies import PolicyEngine, scan, wrap_untrusted
 from a2a_mesh.registry import AgentEndpoint, AgentRegistry, UntrustedAgentError
+from a2a_mesh.telemetry.metrics import INCIDENTS_COMPLETED
+from a2a_mesh.telemetry.redaction import safe_value
+from a2a_mesh.telemetry.spans import chat, current_trace_id, fail, record_usage
 
 __all__ = [
     "AGENT_NAME",
@@ -194,17 +198,29 @@ class _Llm:
             model = model.bind(response_format={"type": "json_object"})
         self.calls += 1
         metadata = {"incident_id": _incident(self._state)["incident_id"], "mesh_node": self._node}
-        try:
-            answer = await model.ainvoke(messages, config={"metadata": metadata})
-        except Exception:  # noqa: BLE001 - any LLM failure degrades to the deterministic fallback
-            return None
-        if not isinstance(answer, AIMessage):
-            return None
-        entry = {
-            "step": self._node,
-            "agent": AGENT_NAME,
-            "usage": usage_record(answer, self._deps.llm, messages),
-        }
+        settings = self._deps.llm
+        with chat(settings.model, self._node, settings.provider) as span:
+            try:
+                answer = await model.ainvoke(messages, config={"metadata": metadata})
+            except Exception as error:  # noqa: BLE001 - any LLM failure degrades to the fallback
+                fail(span, type(error).__name__)
+                return None
+            if not isinstance(answer, AIMessage):
+                fail(span, "invalid_answer")
+                return None
+            usage = usage_record(answer, settings, messages)
+            record_usage(
+                span,
+                request_model=safe_value(settings.model),
+                response_model=safe_value(
+                    str(answer.response_metadata.get("model_name") or settings.model)
+                ),
+                feature=self._node,
+                input_tokens=usage["input_tokens"],
+                output_tokens=usage["output_tokens"],
+                cost_usd=usage["cost_usd"],
+            )
+        entry = {"step": self._node, "agent": AGENT_NAME, "usage": usage}
         self.usage.append({**entry, "estimated": True} if is_estimated(answer) else entry)
         return answer
 
@@ -408,7 +424,12 @@ def nodes(deps: GraphDeps) -> dict[str, Node]:
             },
             "usage": state["usage"],
         }
+        if (trace_id := current_trace_id()) is not None:
+            document["trace_id"] = trace_id  # the run's trace in Jaeger or Observatory
         validate("incident-report.v1", document)
+        outcome = str(document["outcome"])
+        trace.get_current_span().set_attribute("mesh.outcome", outcome)
+        INCIDENTS_COMPLETED.add(1, {"mesh.outcome": outcome})
         return {"report": document, "steps": ["report"]}
 
     return {

@@ -15,6 +15,7 @@ from a2a_mesh.console.clients import CommsBoardClient, DiagnosisClient, Scenario
 from a2a_mesh.console.migrations import apply_migrations, database_engine
 from a2a_mesh.console.sessions import SessionStore
 from a2a_mesh.console.settings import ConsoleSettings
+from a2a_mesh.telemetry import configure as configure_telemetry
 
 __all__ = ["build_runtime", "main"]
 
@@ -58,4 +59,5 @@ async def _serve(settings: ConsoleSettings) -> None:  # pragma: no cover - exerc
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO)
+    configure_telemetry("mesh-console")
     asyncio.run(_serve(ConsoleSettings.from_env()))

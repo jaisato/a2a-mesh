@@ -167,11 +167,13 @@ class FakeDiagnosisBackend:
         self.refuse_review_code: str | None = None
         self.fail_rpc = False
         self.seen_versions: list[str | None] = []
+        self.seen_traceparents: list[str | None] = []
         self.poll_steps: list[dict[str, Any]] = []
 
     def transport(self) -> httpx.MockTransport:
         def handler(request: httpx.Request) -> httpx.Response:
             self.seen_versions.append(request.headers.get("A2A-Version"))
+            self.seen_traceparents.append(request.headers.get("traceparent"))
             if self.fail_rpc:
                 return httpx.Response(503)
             body = request.read()
@@ -844,6 +846,68 @@ async def test_build_runtime_wires_from_settings_and_applies_migrations(tmp_path
         assert len(deps.scenarios.entries()) == 5
         report = await deps.audit.verify_chain()
         assert report.count == 0
+    finally:
+        await deps.auth.aclose()
+        await deps.diagnosis.aclose()
+        await deps.comms.aclose()
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_console_propagates_w3c_traceparent_and_leaks_no_tokens(
+    tmp_path: Path, telemetry: Any
+) -> None:
+    from tests.support.telemetry import dump
+
+    app, deps, kc, diag, _, engine = await _make_env(tmp_path)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:18087"
+        ) as client:
+            await _login(client, kc)
+            page = await client.get("/incidents")
+            csrf = _extract_csrf(page.text)
+            created = await client.post(
+                "/incidents",
+                data={"csrf_token": csrf, "scenario_id": "renfe-r1-infrastructure", "fresh": "1"},
+            )
+            assert created.status_code == 303
+            reviewed = await client.post(
+                "/incidents/task-1/review",
+                data={
+                    "csrf_token": csrf,
+                    "action_id": "act-notice-1-ca",
+                    "decision": "approve",
+                    "comment": "CANARY-CONSOLE-COMMENT 12345678Z",
+                },
+            )
+            assert reviewed.status_code == 303
+        spans = telemetry.exported.get_finished_spans()
+        by_name = {s.name: s for s in spans}
+        assert "console.create_incident" in by_name
+        assert "console.submit_review" in by_name
+        assert dict(by_name["console.create_incident"].attributes or {})["observatory.route"] == (
+            "/incidents"
+        )
+        assert dict(by_name["console.submit_review"].attributes or {})["observatory.route"] == (
+            "/incidents/:task_id/review"
+        )
+        traceparents = [tp for tp in diag.seen_traceparents if tp is not None]
+        assert len(traceparents) >= 2
+        create_tid = f"{by_name['console.create_incident'].context.trace_id:032x}"
+        review_tid = f"{by_name['console.submit_review'].context.trace_id:032x}"
+        assert any(create_tid in tp for tp in traceparents)
+        assert any(review_tid in tp for tp in traceparents)
+        approval_token = diag.submissions[-1]["decisions"][0]["approval"]
+        dumped = dump(spans)
+        for secret in (
+            csrf,
+            approval_token,
+            approval_token.split(".")[2],
+            "CANARY-CONSOLE-COMMENT",
+            "12345678Z",
+        ):
+            assert secret not in dumped
     finally:
         await deps.auth.aclose()
         await deps.diagnosis.aclose()

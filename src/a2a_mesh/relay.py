@@ -17,13 +17,19 @@ import functools
 import ipaddress
 import logging
 import os
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final
+
+from a2a_mesh.telemetry import configure
+from a2a_mesh.telemetry.metrics import RELAY_REFUSED
 
 __all__ = [
     "DEFAULT_ROUTES",
     "GATEWAY",
+    "REFUSAL_LOG_BURST",
+    "REFUSAL_LOG_WINDOW_SECONDS",
     "SUBNET",
     "Route",
     "main",
@@ -41,6 +47,8 @@ HOST_ENV: Final = "MESH_RELAY_HOST"
 ROUTES_ENV: Final = "MESH_RELAY_ROUTES"
 MAX_CONNECTIONS: Final = 32
 IDLE_SECONDS: Final = 120.0
+REFUSAL_LOG_BURST: Final = 5
+REFUSAL_LOG_WINDOW_SECONDS: Final = 60.0
 _CHUNK: Final = 64 * 1024
 _LOG = logging.getLogger("a2a_mesh.relay")
 
@@ -58,10 +66,50 @@ DEFAULT_ROUTES: Final = {
 }
 
 
+class _RefusalLog:
+    """Rate-limits refused-connection warnings so a hostile container cannot flood logs."""
+
+    def __init__(
+        self,
+        *,
+        burst: int = REFUSAL_LOG_BURST,
+        window_seconds: float = REFUSAL_LOG_WINDOW_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._burst = burst
+        self._window = window_seconds
+        self._clock = clock
+        self._window_start = clock()
+        self._emitted = 0
+        self._suppressed = 0
+
+    def warn(self, peer: str, port: int, reason: str) -> None:
+        now = self._clock()
+        if now - self._window_start >= self._window:
+            self._window_start = now
+            self._emitted = 0
+        if self._emitted < self._burst:
+            self._emitted += 1
+            if self._suppressed:
+                _LOG.warning(
+                    "refused %s on port %s (%s; %d earlier refusals suppressed)",
+                    peer,
+                    port,
+                    reason,
+                    self._suppressed,
+                )
+                self._suppressed = 0
+            else:
+                _LOG.warning("refused %s on port %s (%s)", peer, port, reason)
+            return
+        self._suppressed += 1
+
+
 class _Slots:
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: int, refusals: _RefusalLog) -> None:
         self.limit = limit
         self.active = 0
+        self.refusals = refusals
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, idle: float) -> None:
@@ -85,8 +133,16 @@ async def _forward(
     writer: asyncio.StreamWriter,
 ) -> None:
     peer = writer.get_extra_info("peername")
-    if not peer or peer[0] not in route.peers or slots.active >= slots.limit:
-        _LOG.warning("refused %s on port %s", peer[0] if peer else "?", route.target[1])
+    peer_host = peer[0] if peer else "?"
+    if not peer or peer_host not in route.peers:
+        reason = "peer_not_allowed"
+    elif slots.active >= slots.limit:
+        reason = "connection_cap"
+    else:
+        reason = ""
+    if reason:
+        RELAY_REFUSED.add(1, {"mesh.reason": reason})
+        slots.refusals.warn(peer_host, route.target[1], reason)
         writer.close()
         return
     slots.active += 1
@@ -114,9 +170,13 @@ async def serve(
     *,
     max_connections: int = MAX_CONNECTIONS,
     idle_seconds: float = IDLE_SECONDS,
+    refusal_burst: int = REFUSAL_LOG_BURST,
+    refusal_window_seconds: float = REFUSAL_LOG_WINDOW_SECONDS,
+    clock: Callable[[], float] = time.monotonic,
 ) -> list[asyncio.Server]:
     """One listener per ``listen:port``; all of them share the connection cap."""
-    slots = _Slots(max_connections)
+    refusals = _RefusalLog(burst=refusal_burst, window_seconds=refusal_window_seconds, clock=clock)
+    slots = _Slots(max_connections, refusals)
     return [
         await asyncio.start_server(
             functools.partial(_forward, route, slots, idle_seconds), listen, port
@@ -171,6 +231,7 @@ async def _run() -> None:  # pragma: no cover - process entry point, exercised b
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    configure("mesh-relay")
     asyncio.run(_run())
 
 

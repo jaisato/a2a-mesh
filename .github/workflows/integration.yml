@@ -45,9 +45,9 @@ jobs:
         with:
           version: "0.13.7"
           enable-cache: true
-      - run: make keys up keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check
-      # Same Compose files and env files as `make up`; before `make down` removes the containers.
+      - run: make keys up-observability keycloak-users check check-console audit-chain-verify trace-check resume-check hitl-expiry-check
+      # Same Compose files and env files as `make up-observability`; before teardown removes them.
       - if: failure()
-        run: make logs
+        run: make logs-observability
       - if: always()
-        run: make down
+        run: make down-observability

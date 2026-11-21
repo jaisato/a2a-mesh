@@ -9,6 +9,7 @@ GO_CONTRACTS := services/ops-agent/internal/contracts/schemas
 # of `make keys`. Expanded on use (=), so `make up` sees the .env.local its bootstrap just created.
 COMPOSE = docker compose --env-file docker/versions.env $(if $(wildcard .env.local),--env-file .env.local) \
 	-f compose.yaml -f compose.local.yaml
+COMPOSE_OBS = $(COMPOSE) -f compose.observability.yaml
 # One Compose project (and image tag) per stack, so parallel worktrees neither rebuild nor tear down
 # each other's stack: `make up COMPOSE_PROJECT_NAME=a2a-mesh-pr8`. Host ports are still shared.
 export COMPOSE_PROJECT_NAME ?= a2a-mesh
@@ -26,7 +27,8 @@ LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
 	down logs keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check \
-	conformance up-siblings down-siblings siblings-check
+	conformance up-siblings down-siblings siblings-check \
+	up-observability down-observability logs-observability trace-check
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -110,6 +112,12 @@ lint-compose:
 		MESH_LEGACY_TENANT_ID=00000000-0000-4000-8000-000000000000 \
 		docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.siblings.yaml config --quiet
+	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
+		docker compose --env-file docker/versions.env --env-file .env.example \
+		-f compose.yaml -f compose.local.yaml -f compose.observability.yaml config --quiet
+	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
+		docker compose --env-file docker/versions.env --env-file .env.example \
+		-f compose.yaml -f compose.local.yaml -f compose.observatory.yaml config --quiet
 
 # Card signing keys and approval signing keys: EC P-256 PKCS#8, 0600, never printed and never
 # overwritten; then the trust file pins each agent key's RFC 7638 thumbprint, console-approver.jwks
@@ -208,6 +216,23 @@ down-siblings:
 # opened in legacy-to-ai (and read back) and the intake's workflows. Never part of `make ci`.
 siblings-check:
 	$(UV) python scripts/check-siblings.py
+
+# Local observability stack (docs/observability.md): adds OTel Collector + Jaeger v2 on loopback
+# (http://127.0.0.1:18091) and exports OTLP/HTTP from every mesh service.
+up-observability: bootstrap keys
+	$(COMPOSE_OBS) up --build --detach --wait --wait-timeout 300
+
+down-observability:
+	$(COMPOSE_OBS) down --remove-orphans
+
+logs-observability:
+	$(COMPOSE_OBS) logs --no-color --timestamps
+
+# Against `make up-observability`: runs one full approved incident and verifies ONE continuous
+# trace in Jaeger v2 covering all five services with valid cross-service parent/child links and
+# zero forbidden content attributes.
+trace-check:
+	$(UV) python scripts/check-traces.py
 
 # What GitHub CI runs on every PR (.github/workflows/ci.yml); CI also runs `make audit` when a
 # lockfile, a Go module or docker/versions.env changes.

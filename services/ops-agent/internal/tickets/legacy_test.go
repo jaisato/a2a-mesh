@@ -19,6 +19,10 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // fakeP2 implements legacy-to-ai's support-ticket API as merged in its PR #33 (origin/main
@@ -585,5 +589,33 @@ func TestFakeP2FollowsLegacyToAIsTests(t *testing.T) {
 	}
 	if n := p2.count(t); n != 1 {
 		t.Fatalf("%d tickets", n)
+	}
+}
+
+func TestLegacyPropagatesW3CTraceparent(t *testing.T) {
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+
+	s, p2 := newLegacyStore(t, NewMemory(fixedNow))
+	var gotTraceparent string
+	inner := p2.ServeHTTP
+	p2.override = func(w http.ResponseWriter, r *http.Request) {
+		gotTraceparent = r.Header.Get("Traceparent")
+		p2.override = nil
+		inner(w, r)
+	}
+
+	tid, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	sid, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
+	ctx := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: tid, SpanID: sid, TraceFlags: trace.FlagsSampled,
+	}))
+	if _, err := s.Open(ctx, approvedForP2(t)); err != nil {
+		t.Fatal(err)
+	}
+	want := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	if gotTraceparent != want {
+		t.Fatalf("traceparent = %q, want %q", gotTraceparent, want)
 	}
 }

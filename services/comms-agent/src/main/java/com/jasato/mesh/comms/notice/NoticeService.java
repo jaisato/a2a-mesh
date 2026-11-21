@@ -5,6 +5,9 @@ import com.jasato.mesh.comms.contracts.ContractValidator;
 import com.jasato.mesh.comms.contracts.DraftNoticeInput;
 import com.jasato.mesh.comms.contracts.NoticeDraft;
 import com.jasato.mesh.comms.contracts.Usage;
+import com.jasato.mesh.comms.telemetry.CommsTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.context.Context;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,9 +54,11 @@ public class NoticeService {
 
   private final ChatClient chat;
   private final String agent;
+  private final String provider;
   private final String model;
   private final NoticeProperties properties;
   private final ContractValidator validator;
+  private final CommsTelemetry telemetry;
   private final DraftPolicy policy;
   private final Map<String, LanguagePack> languages;
   private final ExecutorService calls = Executors.newVirtualThreadPerTaskExecutor();
@@ -63,11 +69,23 @@ public class NoticeService {
       LlmProperties llm,
       NoticeProperties properties,
       ContractValidator validator) {
+    this(chat, agent, llm, properties, validator, CommsTelemetry.noop());
+  }
+
+  public NoticeService(
+      ChatClient chat,
+      AgentProperties agent,
+      LlmProperties llm,
+      NoticeProperties properties,
+      ContractValidator validator,
+      CommsTelemetry telemetry) {
     this.chat = chat;
     this.agent = agent.name();
-    this.model = llm.model();
+    this.provider = llm.provider();
+    this.model = llm.model() == null || llm.model().isBlank() ? "fake-llm" : llm.model();
     this.properties = properties;
     this.validator = validator;
+    this.telemetry = telemetry == null ? CommsTelemetry.noop() : telemetry;
     this.policy = new DraftPolicy(properties.urlAllowlist());
     this.languages = LanguagePack.load(properties.disclosure());
   }
@@ -103,29 +121,56 @@ public class NoticeService {
         break;
       }
       int maxTokens = (int) Math.min(properties.maxOutputTokens(), left);
-      Future<ChatResponse> call = calls.submit(() -> call(input, pack, maxTokens));
+      Span chatSpan = telemetry.startChat(model, "draft_notice", provider);
+      Callable<ChatResponse> task = () -> call(input, pack, maxTokens);
+      Future<ChatResponse> call = calls.submit(Context.current().with(chatSpan).wrap(task));
       ChatResponse response;
+      long attemptIn;
+      long attemptOut;
       try {
         response = call.get(properties.llmTimeout().toMillis(), TimeUnit.MILLISECONDS);
+        var metadata = response.getMetadata();
+        var usage = metadata == null ? null : metadata.getUsage();
+        attemptIn = usage == null ? 0 : Objects.requireNonNullElse(usage.getPromptTokens(), 0);
+        attemptOut = usage == null ? 0 : Objects.requireNonNullElse(usage.getCompletionTokens(), 0);
+        String responseModel = metadata == null ? null : metadata.getModel();
+        if (responseModel == null || responseModel.isBlank()) {
+          responseModel = model;
+        }
+        Usage attemptUsage = usage(model, attemptIn, attemptOut);
+        telemetry.recordUsage(
+            chatSpan,
+            model,
+            responseModel,
+            "draft_notice",
+            attemptIn,
+            attemptOut,
+            attemptUsage.costUsd().doubleValue());
       } catch (TimeoutException e) {
         call.cancel(true);
+        CommsTelemetry.fail(chatSpan, "TimeoutException");
         reason = "timeout";
         break;
       } catch (ExecutionException e) {
         // The class only: messages of LLM client errors can quote the prompt or the completion.
-        LOG.warn(
-            "LLM call failed with {}; drafting from the template",
-            e.getCause().getClass().getName());
+        String errorType =
+            e.getCause() == null ? "ExecutionException" : e.getCause().getClass().getSimpleName();
+        String causeClass =
+            e.getCause() == null ? e.getClass().getName() : e.getCause().getClass().getName();
+        CommsTelemetry.fail(chatSpan, errorType);
+        LOG.warn("LLM call failed with {}; drafting from the template", causeClass);
         reason = "llm_error";
         break;
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
+        CommsTelemetry.fail(chatSpan, "InterruptedException");
         reason = "interrupted";
         break;
+      } finally {
+        chatSpan.end();
       }
-      var usage = response.getMetadata().getUsage();
-      inputTokens += Objects.requireNonNullElse(usage.getPromptTokens(), 0);
-      outputTokens += Objects.requireNonNullElse(usage.getCompletionTokens(), 0);
+      inputTokens += attemptIn;
+      outputTokens += attemptOut;
       Optional<NoticeDraft> accepted = accept(input, pack, response);
       if (accepted.isPresent()) {
         return new Drafted(accepted.get(), "llm", null, usage(model, inputTokens, outputTokens));

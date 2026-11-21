@@ -4,6 +4,7 @@ import com.jasato.mesh.comms.AgentProperties;
 import com.jasato.mesh.comms.Problems;
 import com.jasato.mesh.comms.card.AgentCardSigner;
 import com.jasato.mesh.comms.card.SignedAgentCard;
+import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -129,8 +130,10 @@ public class A2aServerConfig {
   /** Replaces spring-ai-a2a's endpoint (it backs off on this bean) with the 1.0-only one. */
   @Bean
   MessageController messageController(
-      JSONRPCHandler jsonRpcHandler, JSONRPCHandler_v0_3 jsonRpcHandlerV03) {
-    return new VersionGatedMessageController(jsonRpcHandler, jsonRpcHandlerV03);
+      JSONRPCHandler jsonRpcHandler,
+      JSONRPCHandler_v0_3 jsonRpcHandlerV03,
+      CommsTelemetry telemetry) {
+    return new VersionGatedMessageController(jsonRpcHandler, jsonRpcHandlerV03, telemetry);
   }
 
   /**

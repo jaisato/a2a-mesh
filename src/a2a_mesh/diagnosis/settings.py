@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from temporalio.client import Client
 
 from a2a_mesh.diagnosis.task_state import TaskStateStore, database_engine
+from a2a_mesh.telemetry.temporal import MeshTracingInterceptor
 
 __all__ = ["Backends"]
 
@@ -37,7 +38,10 @@ class Backends:
     async def temporal(self) -> Client:
         """A client that connects on first use, so wiring never waits for the server."""
         return await Client.connect(
-            self.temporal_address, namespace=self.temporal_namespace, lazy=True
+            self.temporal_address,
+            namespace=self.temporal_namespace,
+            lazy=True,
+            interceptors=[MeshTracingInterceptor()],  # the W3C context rides every start
         )
 
     def store(self, *, create_table: bool) -> TaskStateStore:

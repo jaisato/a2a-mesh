@@ -29,6 +29,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from opentelemetry.trace import SpanKind
 
 from a2a_mesh.console.approvals import (
     ApprovalMinter,
@@ -58,6 +59,7 @@ from a2a_mesh.console.sessions import (
     sanitize_next_path,
 )
 from a2a_mesh.console.settings import ConsoleSettings
+from a2a_mesh.telemetry.spans import span as trace_span
 
 __all__ = [
     "CSP_POLICY",
@@ -381,10 +383,15 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
                 "El escenario seleccionado no existe.",
                 session=session,
             )
-        try:
-            task = await deps.diagnosis.submit_incident(incident, requested_by=session.username)
-        except DiagnosisError as exc:
-            return error_page(502, "Error de diagnóstico", str(exc), session=session)
+        with trace_span(
+            "console.create_incident",
+            kind=SpanKind.SERVER,
+            attributes={"observatory.route": "/incidents"},
+        ):
+            try:
+                task = await deps.diagnosis.submit_incident(incident, requested_by=session.username)
+            except DiagnosisError as exc:
+                return error_page(502, "Error de diagnóstico", str(exc), session=session)
         task_id = str(task.get("id") or "")
         await deps.audit.append(
             kind="incident_submitted",
@@ -575,40 +582,45 @@ def build_app(deps: ConsoleDeps) -> FastAPI:
             approval=minted,
             comment=values.get("comment"),
         )
-        try:
-            await deps.diagnosis.submit_review(view["id"], view["context_id"], submission)
-        except ReviewSubmitError as refused:
-            await deps.audit.append(
-                kind="decision_rejected",
-                actor_sub=session.subject,
-                incident_id=str(review["incident_id"]),
-                task_id=view["id"],
-                action_id=action_id,
-                payload_sha256=final_sha256,
-                approval_jti_sha256=minted.jti_sha256 if minted is not None else None,
-                result_ref=refused.code,
-                details={"decision": decision, "review_id": review["review_id"]},
-            )
-            return render(
-                "incident_detail.html",
-                status_code=422,
-                session=session,
-                task=view,
-                error_code=refused.code,
-            )
-        except DiagnosisError as exc:
-            await deps.audit.append(
-                kind="decision_rejected",
-                actor_sub=session.subject,
-                incident_id=str(review["incident_id"]),
-                task_id=view["id"],
-                action_id=action_id,
-                payload_sha256=final_sha256,
-                approval_jti_sha256=minted.jti_sha256 if minted is not None else None,
-                result_ref="diagnosis_unavailable",
-                details={"decision": decision, "review_id": review["review_id"]},
-            )
-            return error_page(502, "Error de diagnóstico", str(exc), session=session)
+        with trace_span(
+            "console.submit_review",
+            kind=SpanKind.SERVER,
+            attributes={"observatory.route": "/incidents/:task_id/review"},
+        ):
+            try:
+                await deps.diagnosis.submit_review(view["id"], view["context_id"], submission)
+            except ReviewSubmitError as refused:
+                await deps.audit.append(
+                    kind="decision_rejected",
+                    actor_sub=session.subject,
+                    incident_id=str(review["incident_id"]),
+                    task_id=view["id"],
+                    action_id=action_id,
+                    payload_sha256=final_sha256,
+                    approval_jti_sha256=minted.jti_sha256 if minted is not None else None,
+                    result_ref=refused.code,
+                    details={"decision": decision, "review_id": review["review_id"]},
+                )
+                return render(
+                    "incident_detail.html",
+                    status_code=422,
+                    session=session,
+                    task=view,
+                    error_code=refused.code,
+                )
+            except DiagnosisError as exc:
+                await deps.audit.append(
+                    kind="decision_rejected",
+                    actor_sub=session.subject,
+                    incident_id=str(review["incident_id"]),
+                    task_id=view["id"],
+                    action_id=action_id,
+                    payload_sha256=final_sha256,
+                    approval_jti_sha256=minted.jti_sha256 if minted is not None else None,
+                    result_ref="diagnosis_unavailable",
+                    details={"decision": decision, "review_id": review["review_id"]},
+                )
+                return error_page(502, "Error de diagnóstico", str(exc), session=session)
 
         await deps.audit.append(
             kind="decision_submitted",

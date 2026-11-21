@@ -40,6 +40,7 @@ with workflow.unsafe.imports_passed_through():
     from a2a_mesh.diagnosis.review import ReviewRejected, check_submission, review_id
     from a2a_mesh.diagnosis.task_state import TaskRef
     from a2a_mesh.security.approvals import parse_jwks
+    from a2a_mesh.telemetry.metrics import ESCALATIONS, INCIDENTS_COMPLETED, INCIDENTS_STARTED
 
 __all__ = [
     "ATTACH_SIGNAL",
@@ -204,6 +205,8 @@ class IncidentResponseWorkflow:
     async def run(self, start: dict[str, Any]) -> dict[str, Any]:
         """``start``: the initial ``IncidentState`` and the A2A task that started the incident."""
         self.attach(start["task"])
+        if not workflow.unsafe.is_replaying():
+            INCIDENTS_STARTED.add(1)
         state: IncidentState = start["state"]
         try:
             for node in LLM_NODES:
@@ -220,8 +223,12 @@ class IncidentResponseWorkflow:
             if is_cancelled_exception(error):
                 # A cancelled run still tells its followers; a terminated one cannot (the
                 # reconciler of PR 14 closes those tasks).
+                if not workflow.unsafe.is_replaying():
+                    INCIDENTS_COMPLETED.add(1, {"mesh.outcome": "canceled"})
                 await self._publish_terminal("canceled", "incident run canceled")
                 raise
+            if not workflow.unsafe.is_replaying():
+                INCIDENTS_COMPLETED.add(1, {"mesh.outcome": "failed"})
             await self._publish_terminal("failed", "incident run failed")
             raise ApplicationError("incident run failed", non_retryable=True) from error
         await self._publish_terminal("completed", None, state)
@@ -283,7 +290,11 @@ class IncidentResponseWorkflow:
                 break  # expire_after: cancel what nobody decided
             stage, text = _STAGES[reached]
             reached += 1
+            if not workflow.unsafe.is_replaying():
+                ESCALATIONS.add(1, {"mesh.stage": stage})
             await self._publish_review(state, request, stage, text)
+        if self._undecided() and not workflow.unsafe.is_replaying():
+            ESCALATIONS.add(1, {"mesh.stage": "expired"})
         self._review = None  # closed: every later submission is stale
         return self._closing(request, opened_at, reached)
 

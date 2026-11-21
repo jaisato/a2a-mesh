@@ -15,6 +15,7 @@ import httpx
 
 from a2a_mesh.adapters.a2a_client import SKILL_METADATA_KEY, USAGE_METADATA_KEY
 from a2a_mesh.contracts import ContractError, validate
+from a2a_mesh.telemetry.spans import a2a_client, ainject_trace
 
 __all__ = [
     "FILTER_STATES",
@@ -142,6 +143,7 @@ class DiagnosisClient:
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=_A2A_HEADERS,
+            event_hooks={"request": [ainject_trace]},
             transport=transport,
             timeout=timeout,
             follow_redirects=False,
@@ -152,15 +154,18 @@ class DiagnosisClient:
 
     async def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": method, "params": params}
-        try:
-            response = await self._http.post("/", json=body)
-            response.raise_for_status()
-            payload: dict[str, Any] = response.json()
-        except (httpx.HTTPError, ValueError) as error:
-            raise DiagnosisError(f"diagnosis-agent unavailable: {type(error).__name__}") from None
-        if not isinstance(payload, dict):
-            raise DiagnosisError("diagnosis-agent returned malformed JSON-RPC response")
-        return payload
+        with a2a_client(method, "diagnosis-agent"):
+            try:
+                response = await self._http.post("/", json=body)
+                response.raise_for_status()
+                payload: dict[str, Any] = response.json()
+            except (httpx.HTTPError, ValueError) as error:
+                raise DiagnosisError(
+                    f"diagnosis-agent unavailable: {type(error).__name__}"
+                ) from None
+            if not isinstance(payload, dict):
+                raise DiagnosisError("diagnosis-agent returned malformed JSON-RPC response")
+            return payload
 
     async def list_tasks(
         self,
@@ -262,6 +267,7 @@ class CommsBoardClient:
     ) -> None:
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
+            event_hooks={"request": [ainject_trace]},
             transport=transport,
             timeout=timeout,
             follow_redirects=False,

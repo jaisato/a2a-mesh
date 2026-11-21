@@ -259,3 +259,34 @@ async def test_the_registry_pins_the_diagnosis_agent(
         trust.write_text(json.dumps({"diagnosis-agent": ["A" * 43]}), encoding="utf-8")
         monkeypatch.setenv("MESH_TRUST_FILE", str(trust))
         assert isinstance(diagnosis_registry("http://diagnosis-agent:8080/", http), AgentRegistry)
+
+
+@pytest.mark.anyio
+async def test_intake_propagates_traceparent_to_p1_and_separates_incident_traces() -> None:
+    p1_headers: list[str] = []
+    handler = fake_p1()
+
+    def spy_p1(request: httpx.Request) -> httpx.Response:
+        if "traceparent" in request.headers:
+            p1_headers.append(request.headers["traceparent"])
+        return handler(request)
+
+    from a2a_mesh.telemetry.spans import current_trace_id
+
+    submit_traces: list[str | None] = []
+
+    async def send(incident: dict[str, Any]) -> str:
+        submit_traces.append(current_trace_id())
+        return f"task-{incident['incident_id']}"
+
+    p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(spy_p1))
+    loop = Intake(p1, send, settings(), now=lambda: NOW)
+    assert await loop.poll_once() == 2
+    assert len(p1_headers) == 1
+    assert p1_headers[0].startswith("00-")
+    assert len(submit_traces) == 2
+    assert all(tid is not None and len(tid) == 32 for tid in submit_traces)
+    # Each incident submitted gets its own root trace id, distinct from the poll and each other.
+    poll_trace_id = p1_headers[0].split("-")[1]
+    assert submit_traces[0] != submit_traces[1]
+    assert poll_trace_id not in submit_traces
