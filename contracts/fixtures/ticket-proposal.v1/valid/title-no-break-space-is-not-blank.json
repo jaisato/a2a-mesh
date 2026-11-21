@@ -1,0 +1,13 @@
+{
+  "proposal_id": "tkp-r2n-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "action_id": "act-r2n-ticket",
+  "dedupe_key": "2dec366189df9fb865bfe239eceb2303097389414b16f3a4e8b211b4249dccfd",
+  "category": "infrastructure",
+  "priority": "P2",
+  "title": " ",
+  "description": "Retrasos de unos 20 minutos en la R2 Nord desde las 07:35. Revisar el enclavamiento de Montcada Bifurcació.",
+  "affected_lines": [
+    "R2N"
+  ]
+}

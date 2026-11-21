@@ -157,16 +157,8 @@ class A2AClient:
         on_task: Callable[[str], Awaitable[None]] | None = None,
     ) -> Delegation:
         """Send (or resume ``task_id``) and wait; ``on_task`` hears the remote task id first."""
-        validate(input_contract, payload)  # our own input: a violation here is a bug, not the agent
-        transport = JsonRpcTransport(self._http, endpoint.card, endpoint.url, is_shared_httpx=True)
-        request = SendMessageRequest(
-            message=Message(
-                message_id=message_id,
-                role=Role.ROLE_USER,
-                parts=[Part(data=to_value(payload), media_type=_JSON)],
-                metadata=json_format.ParseDict({SKILL_METADATA_KEY: skill}, struct_pb2.Struct()),
-            ),
-            configuration=SendMessageConfiguration(accepted_output_modes=[_JSON]),
+        transport, request = self._request(
+            endpoint, skill, payload, input_contract=input_contract, message_id=message_id
         )
         deadline = self._clock() + self._timeout
         task = None
@@ -199,6 +191,51 @@ class A2AClient:
         return Delegation(
             task.id, self._outputs(endpoint, task, output_contract), self._usage(task)
         )
+
+    async def submit(
+        self,
+        endpoint: AgentEndpoint,
+        skill: str,
+        payload: Mapping[str, Any],
+        *,
+        input_contract: str,
+        message_id: str,
+    ) -> str:
+        """Hand off work without waiting for it (an incident the agent runs durably): send once
+        and return the task id, or raise if the agent refused it at once."""
+        transport, request = self._request(
+            endpoint, skill, payload, input_contract=input_contract, message_id=message_id
+        )
+        deadline = self._clock() + self._timeout
+        response = await self._guard(endpoint, lambda: transport.send_message(request), deadline)
+        if not response.HasField("task"):
+            raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
+        state = response.task.status.state
+        if state in _TERMINAL and state != TaskState.TASK_STATE_COMPLETED:
+            raise AgentRejected(f"{endpoint.name} ended {skill} as {TaskState.Name(state)}")
+        return str(response.task.id)
+
+    def _request(
+        self,
+        endpoint: AgentEndpoint,
+        skill: str,
+        payload: Mapping[str, Any],
+        *,
+        input_contract: str,
+        message_id: str,
+    ) -> tuple[JsonRpcTransport, SendMessageRequest]:
+        validate(input_contract, payload)  # our own input: a violation here is a bug, not the agent
+        transport = JsonRpcTransport(self._http, endpoint.card, endpoint.url, is_shared_httpx=True)
+        request = SendMessageRequest(
+            message=Message(
+                message_id=message_id,
+                role=Role.ROLE_USER,
+                parts=[Part(data=to_value(payload), media_type=_JSON)],
+                metadata=json_format.ParseDict({SKILL_METADATA_KEY: skill}, struct_pb2.Struct()),
+            ),
+            configuration=SendMessageConfiguration(accepted_output_modes=[_JSON]),
+        )
+        return transport, request
 
     async def _guard[T](
         self, endpoint: AgentEndpoint, call: Callable[[], Awaitable[T]], deadline: float

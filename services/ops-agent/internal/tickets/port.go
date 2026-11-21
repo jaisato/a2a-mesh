@@ -24,11 +24,14 @@ var (
 )
 
 // OpenRequest is an approved proposal: the proposal as received, the JCS SHA-256 the approval
-// bound and the approval's jti.
+// bound, the approval's jti, its subject and the SHA-256 of the token itself. legacy-to-ai keeps
+// the last two as approved_by and approval_ref (never the token); the internal stores ignore them.
 type OpenRequest struct {
-	Proposal      contracts.TicketProposal
-	PayloadSHA256 string
-	JTI           string
+	Proposal       contracts.TicketProposal
+	PayloadSHA256  string
+	JTI            string
+	Approver       string
+	ApprovalSHA256 string
 }
 
 // Port opens tickets (the TicketPort of the design). Open is idempotent by the proposal's
@@ -121,6 +124,18 @@ func (m *Memory) Open(_ context.Context, req OpenRequest) (contracts.TicketRef, 
 	return existing.ref, nil
 }
 
+// BindJTI records that jti authorised payloadSHA256 (for externalRef), or returns ErrJTIReused
+// when it already authorised another payload: the jti rule for a port that keeps no tickets here.
+func (m *Memory) BindJTI(_ context.Context, jti, _, payloadSHA256 string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bound, used := m.jtis[jti]; used && bound != payloadSHA256 {
+		return ErrJTIReused
+	}
+	m.jtis[jti] = payloadSHA256
+	return nil
+}
+
 // Get implements Port.
 func (m *Memory) Get(_ context.Context, externalRef string) (contracts.TicketRef, error) {
 	m.mu.Lock()
@@ -130,19 +145,4 @@ func (m *Memory) Get(_ context.Context, externalRef string) (contracts.TicketRef
 		return contracts.TicketRef{}, ErrNotFound
 	}
 	return ticket.ref, nil
-}
-
-// Legacy is the seam of the legacy-to-ai port (P2's POST /internal/v1/support-tickets with
-// Idempotency-Key = dedupe_key). The real adapter arrives in PR 11; until then it opens nothing.
-// legacy-to-ai keeps only an approval reference, so that adapter must keep used_jti locally.
-type Legacy struct{}
-
-// Open implements Port.
-func (Legacy) Open(context.Context, OpenRequest) (contracts.TicketRef, error) {
-	return contracts.TicketRef{}, ErrPortUnavailable
-}
-
-// Get implements Port.
-func (Legacy) Get(context.Context, string) (contracts.TicketRef, error) {
-	return contracts.TicketRef{}, ErrPortUnavailable
 }

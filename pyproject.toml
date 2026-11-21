@@ -14,6 +14,8 @@ dependencies = [
     "asyncpg==0.32.0",
     "cryptography==50.0.2",
     "httpx==0.28.1",
+    # The HTTP client mcp 2.3 speaks: the P4 adapter configures it (headers, no redirects).
+    "httpx2==2.16.0",
     "jsonschema==4.26.0",
     "langchain-core==1.7.6",
     "langchain-openai==1.7.4",
@@ -38,6 +40,7 @@ dependencies = [
 diagnosis-agent = "a2a_mesh.diagnosis.server:main"
 diagnosis-worker = "a2a_mesh.diagnosis.worker:main"
 mesh-tools = "a2a_mesh.tools.server:main"
+mesh-intake = "a2a_mesh.intake:main"
 
 [dependency-groups]
 dev = [
@@ -45,8 +48,6 @@ dev = [
     "aiosqlite==0.22.1",
     # Decodes the recorded Renfe GTFS-Realtime feeds in scripts/build-world-snapshot.py only.
     "gtfs-realtime-bindings==3.0.0",
-    # The HTTP client mcp 2.3 speaks; tests drive the mesh-tools app through its ASGI transport.
-    "httpx2==2.16.0",
     "hypothesis==6.170.15",
     "import-linter==2.16",
     "mypy==2.4.1",
@@ -136,6 +137,7 @@ forbidden_modules = [
     "a2a_mesh.adapters",
     "a2a_mesh.console",
     "a2a_mesh.diagnosis",
+    "a2a_mesh.intake",
     "a2a_mesh.policies",
     "a2a_mesh.registry",
     "a2a_mesh.security",
@@ -144,9 +146,11 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Deployables (console, diagnosis agent, mesh-tools MCP server) do not import each other"
+name = "Deployables (console, diagnosis agent, intake, relay, mesh-tools MCP server) do not import each other"
 type = "independence"
-modules = ["a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.tools"]
+modules = [
+    "a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.intake", "a2a_mesh.relay", "a2a_mesh.tools",
+]
 
 [[tool.importlinter.contracts]]
 name = "Building blocks never import a deployable"
@@ -158,4 +162,6 @@ source_modules = [
     "a2a_mesh.security",
     "a2a_mesh.telemetry",
 ]
-forbidden_modules = ["a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.tools"]
+forbidden_modules = [
+    "a2a_mesh.console", "a2a_mesh.diagnosis", "a2a_mesh.intake", "a2a_mesh.relay", "a2a_mesh.tools",
+]

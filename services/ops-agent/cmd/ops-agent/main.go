@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,25 +33,31 @@ import (
 )
 
 const (
-	addrEnv        = "OPS_AGENT_ADDR"
-	envEnv         = "MESH_ENV"
-	publicURLEnv   = "MESH_AGENT_PUBLIC_URL"
-	signingKeyEnv  = "MESH_AGENT_SIGNING_KEY_PATH"
-	approvalEnv    = "MESH_APPROVAL_JWKS_FILE"
-	databaseEnv    = "MESH_TICKET_DATABASE_URL"
-	conformanceEnv = "MESH_A2A_CONFORMANCE_SCENARIOS"
-	maxTasksEnv    = "MESH_A2A_MAX_TASKS"
-	taskTTLEnv     = "MESH_A2A_TASK_TTL"
-	defaultAddr    = "127.0.0.1:18302"
+	addrEnv         = "OPS_AGENT_ADDR"
+	envEnv          = "MESH_ENV"
+	publicURLEnv    = "MESH_AGENT_PUBLIC_URL"
+	signingKeyEnv   = "MESH_AGENT_SIGNING_KEY_PATH"
+	approvalEnv     = "MESH_APPROVAL_JWKS_FILE"
+	databaseEnv     = "MESH_TICKET_DATABASE_URL"
+	conformanceEnv  = "MESH_A2A_CONFORMANCE_SCENARIOS"
+	maxTasksEnv     = "MESH_A2A_MAX_TASKS"
+	taskTTLEnv      = "MESH_A2A_TASK_TTL"
+	ticketPortEnv   = "MESH_TICKET_PORT"
+	legacyURLEnv    = "MESH_LEGACY_URL"
+	legacyTenantEnv = "MESH_LEGACY_TENANT_ID"
+	legacyTokenEnv  = "MESH_LEGACY_TOKEN_FILE"
+	defaultAddr     = "127.0.0.1:18302"
 	// Below Docker's default 10 s stop timeout, so the drain finishes before SIGKILL.
 	shutdownTimeout = 8 * time.Second
 )
 
 type config struct {
 	addr, publicURL, signingKey, approvalJWKS, databaseURL string
-	conformance, testEnv                                   bool
-	maxTasks                                               int
-	taskTTL, shutdownTimeout                               time.Duration
+	// ticketPort is internal or legacy-to-ai; the legacy fields are set only for the latter.
+	ticketPort, legacyURL, legacyTenant, legacyTokenFile string
+	conformance, testEnv                                 bool
+	maxTasks                                             int
+	taskTTL, shutdownTimeout                             time.Duration
 }
 
 func main() {
@@ -118,6 +125,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("%s must be true or false", conformanceEnv)
 	}
+	switch cfg.ticketPort = cmp.Or(getenv(ticketPortEnv), tickets.PortInternal); cfg.ticketPort {
+	case tickets.PortInternal:
+	case tickets.PortLegacy:
+		cfg.legacyURL, cfg.legacyTenant, cfg.legacyTokenFile = getenv(legacyURLEnv), getenv(legacyTenantEnv), getenv(legacyTokenEnv)
+		for name, value := range map[string]string{legacyURLEnv: cfg.legacyURL, legacyTenantEnv: cfg.legacyTenant,
+			legacyTokenEnv: cfg.legacyTokenFile} {
+			if value == "" {
+				return config{}, fmt.Errorf("%s is required with %s=%s", name, ticketPortEnv, tickets.PortLegacy)
+			}
+		}
+	default:
+		return config{}, fmt.Errorf("%s must be %s or %s", ticketPortEnv, tickets.PortInternal, tickets.PortLegacy)
+	}
 	cfg.testEnv = testEnvironment(getenv)
 	if !cfg.testEnv {
 		if cfg.conformance {
@@ -182,14 +202,9 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 	if err != nil {
 		return nil, nil, err
 	}
-	var port tickets.Port = tickets.NewMemory(time.Now)
-	storeName, closeStore := "memory", func() {}
-	if cfg.databaseURL != "" {
-		store, err := tickets.NewPostgres(ctx, cfg.databaseURL, time.Now)
-		if err != nil {
-			return nil, nil, err
-		}
-		port, storeName, closeStore = store, "postgres", store.Close
+	port, storeName, closeStore, err := ticketPort(ctx, cfg, logger)
+	if err != nil {
+		return nil, nil, err
 	}
 	skills := &server.Skills{Validator: validator, Policy: policy, Port: port, Now: time.Now, Logger: logger,
 		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now)}
@@ -198,9 +213,40 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 		executor = &server.Conformance{Skills: skills, Now: time.Now}
 	}
 	logger.Info("ops-agent ready", "kid", jose.Thumbprint(&key.PublicKey), "approver_keys", len(approvers),
-		"ticket_store", storeName,
+		"ticket_port", cfg.ticketPort, "ticket_store", storeName,
 		"conformance_scenarios", cfg.conformance)
 	return server.New(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger), closeStore, nil
+}
+
+// ticketPort builds the store (Postgres with a database URL, memory otherwise) and, for
+// legacy-to-ai, the adapter that keeps its jti rule in that store. The token file is read once.
+func ticketPort(ctx context.Context, cfg config, logger *slog.Logger) (tickets.Port, string, func(), error) {
+	var store interface {
+		tickets.Port
+		tickets.JTIBinder
+	} = tickets.NewMemory(time.Now)
+	storeName, closeStore := "memory", func() {}
+	if cfg.databaseURL != "" {
+		pg, err := tickets.NewPostgres(ctx, cfg.databaseURL, time.Now)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		store, storeName, closeStore = pg, "postgres", pg.Close
+	}
+	if cfg.ticketPort != tickets.PortLegacy {
+		return store, storeName, closeStore, nil
+	}
+	token, err := os.ReadFile(cfg.legacyTokenFile)
+	if err != nil {
+		closeStore()
+		return nil, "", nil, fmt.Errorf("%s: unreadable", legacyTokenEnv) // never the path's content
+	}
+	legacy, err := tickets.NewLegacy(cfg.legacyURL, cfg.legacyTenant, strings.TrimSpace(string(token)), store, logger)
+	if err != nil {
+		closeStore()
+		return nil, "", nil, err
+	}
+	return legacy, storeName, closeStore, nil
 }
 
 // testOnlyPath matches a file name carrying the token "test" (approver-test.jwks.json).

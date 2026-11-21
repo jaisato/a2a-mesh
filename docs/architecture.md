@@ -39,7 +39,11 @@ flowchart LR
     effects -- "open_ticket<br/>con aprobación JWS" --> ops
     comms --> board[("tablón de avisos<br/>Postgres mesh_comms<br/>GET /public/notices")]
     ops --> store[("TicketPort interno<br/>Postgres mesh_ops")]
-    ops -. "PR 11" .-> legacy["legacy-to-ai"]
+    ops -. "perfil siblings<br/>TicketPort legacy-to-ai" .-> legacy["legacy-to-ai (P2)"]
+    tools -. "perfil siblings<br/>mundo vivo" .-> p1["rodalies-pulse (P1)"]
+    tools -. "perfil siblings<br/>MCP list_metrics/query_metric" .-> p4["pregunta-dades (P4)"]
+    intake["mesh-intake<br/>(perfil siblings)"] -. "sondea /api/v1/incidents" .-> p1
+    intake -. "A2A diagnose_incident" .-> agent
     worker -- "OpenAI-compatible<br/>(o LLM doble)" --> llm["LLM"]
     comms --> llm
 ```

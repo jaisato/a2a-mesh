@@ -126,10 +126,10 @@ por su `external_ref` (la `dedupe_key`), y el estado que se devuelve es siempre 
   la transacción acabase de insertar. El esquema se crea al arrancar.
 - **En memoria**: las mismas reglas bajo un mutex. Pierde los tickets al reiniciar, así que el arranque lo rechaza salvo
   con `MESH_ENV=local` o `test`; sin `MESH_ENV` hace falta `MESH_TICKET_DATABASE_URL`.
-- **`legacy-to-ai`**: el puerto existe como esqueleto (`tickets.Legacy`, siempre `ticket_port_unavailable`); el adaptador
-  real (`POST /internal/v1/support-tickets` con `Idempotency-Key` = `dedupe_key`) llega en la PR 11. `legacy-to-ai` solo
-  guarda una referencia de la aprobación (`approval_ref`), así que ese adaptador debe mantener `used_jti` en local, con
-  la misma regla, antes de llamar.
+- **`legacy-to-ai`** (`MESH_TICKET_PORT=legacy-to-ai`, PR 11, [ADR-0008](0008-adaptadores-a-hermanos-tras-puertos.md)):
+  `tickets.Legacy` llama a `POST /internal/v1/support-tickets` con `Idempotency-Key` = `dedupe_key`. `legacy-to-ai` solo
+  guarda una referencia de la aprobación (`approval_ref`, el SHA-256 del token), así que el adaptador liga el `jti` en
+  local (`legacy_used_jti` en Postgres, o en memoria), con la misma regla, antes de llamar.
 - `ticket_id` = `tkt-` + 26 caracteres aleatorios; `opened_at` en segundos UTC, para que el ticket leído de Postgres sea
   idéntico al primero que se devolvió.
 

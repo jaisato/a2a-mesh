@@ -34,7 +34,7 @@ async def test_every_tool_is_read_only_and_bounded(server: MCPServer) -> None:
         schema = json.dumps(tool.input_schema)
         assert '"maxItems": 20' in schema or '"maximum": 24' in schema
     tickets = next(tool for tool in tools if tool.name == "find_similar_tickets")
-    assert "PR 11" in (tickets.description or "")
+    assert "no ticket search" in (tickets.description or "")
 
 
 @pytest.mark.anyio

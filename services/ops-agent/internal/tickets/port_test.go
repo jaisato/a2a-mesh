@@ -43,7 +43,7 @@ func approved(t *testing.T, category, payload, jti string) OpenRequest {
 		Proposal: contracts.TicketProposal{ProposalID: "tkp-r2n-ticket", IncidentID: "rp-20261120-0742-r2n",
 			ActionID: "act-r2n-ticket", DedupeKey: key, Category: category, Priority: "P2", Title: "t",
 			Description: "d", AffectedLines: []string{"R2N"}},
-		PayloadSHA256: payload, JTI: jti,
+		PayloadSHA256: payload, JTI: jti, Approver: "approver-test", ApprovalSHA256: payloadB,
 	}
 }
 
@@ -55,10 +55,17 @@ const (
 	jti3     = "33333333-3333-4333-8333-333333333333"
 )
 
-var ticketID = regexp.MustCompile(`^tkt-[A-Z2-7]{26}$`)
+// portShape is what a port's ticket-refs look like at fixedNow.
+type portShape struct {
+	name, openedAt string
+	id             *regexp.Regexp
+}
 
-// portContract is what every internal store must do; Memory and Postgres both run it.
-func portContract(t *testing.T, fresh func(t *testing.T) store) {
+var internalShape = portShape{name: PortInternal, openedAt: "2026-11-21T09:30:15Z",
+	id: regexp.MustCompile(`^tkt-[A-Z2-7]{26}$`)}
+
+// portContract is what every port must do: Memory, Postgres and Legacy (against a fake P2) run it.
+func portContract(t *testing.T, shape portShape, fresh func(t *testing.T) store) {
 	t.Run("opens once and returns a valid ticket-ref", func(t *testing.T) {
 		s := fresh(t)
 		req := approved(t, "infrastructure", payloadA, jti1)
@@ -66,9 +73,9 @@ func portContract(t *testing.T, fresh func(t *testing.T) store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := contracts.TicketRef{TicketID: ref.TicketID, ExternalRef: req.Proposal.DedupeKey, Port: "internal",
-			Status: "open", OpenedAt: "2026-11-21T09:30:15Z"}
-		if ref != want || !ticketID.MatchString(ref.TicketID) || s.count(t) != 1 {
+		want := contracts.TicketRef{TicketID: ref.TicketID, ExternalRef: req.Proposal.DedupeKey, Port: shape.name,
+			Status: "open", OpenedAt: shape.openedAt}
+		if ref != want || !shape.id.MatchString(ref.TicketID) || s.count(t) != 1 {
 			t.Fatalf("ref = %+v, want %+v (tickets: %d)", ref, want, s.count(t))
 		}
 	})
@@ -166,17 +173,7 @@ func portContract(t *testing.T, fresh func(t *testing.T) store) {
 }
 
 func TestMemoryPort(t *testing.T) {
-	portContract(t, func(*testing.T) store { return NewMemory(fixedNow) })
-}
-
-func TestLegacyPortIsAStubUntilPR11(t *testing.T) {
-	var port Port = Legacy{}
-	if _, err := port.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1)); !errors.Is(err, ErrPortUnavailable) {
-		t.Fatalf("err = %v", err)
-	}
-	if _, err := port.Get(t.Context(), payloadA); !errors.Is(err, ErrPortUnavailable) {
-		t.Fatalf("err = %v", err)
-	}
+	portContract(t, internalShape, func(*testing.T) store { return NewMemory(fixedNow) })
 }
 
 func TestContentIgnoresTheIDsButNothingElse(t *testing.T) {
@@ -227,16 +224,24 @@ func postgresDSN(t *testing.T) string {
 
 func TestPostgresPort(t *testing.T) {
 	dsn := postgresDSN(t)
-	portContract(t, func(t *testing.T) store {
+	fresh := func(t *testing.T) *Postgres {
 		p, err := NewPostgres(t.Context(), dsn, fixedNow)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(p.Close)
-		if _, err := p.pool.Exec(t.Context(), "TRUNCATE used_jti, tickets"); err != nil {
+		if _, err := p.pool.Exec(t.Context(), "TRUNCATE used_jti, tickets, legacy_used_jti"); err != nil {
 			t.Fatal(err)
 		}
 		return p
+	}
+	portContract(t, internalShape, func(t *testing.T) store { return fresh(t) })
+	// The legacy-to-ai port keeps its jti rule in Postgres when the agent has a database.
+	t.Run("legacy", func(t *testing.T) {
+		portContract(t, legacyShape, func(t *testing.T) store {
+			s, _ := newLegacyStore(t, fresh(t))
+			return s
+		})
 	})
 
 	t.Run("the schema is idempotent and survives a restart", func(t *testing.T) {

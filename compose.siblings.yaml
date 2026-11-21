@@ -1,0 +1,129 @@
+# The siblings profile (docs/integracion-hermanos.md, ADR-0008): on top of compose.yaml and
+# compose.local.yaml, mesh-tools answers from rodalies-pulse (P1) and offers pregunta-dades' (P4)
+# metrics, ops-agent opens tickets in legacy-to-ai (P2) and mesh-intake hands P1's incidents to
+# diagnosis-agent. The siblings run on this host with their own commands; `make up-siblings`
+# starts this overlay and `make siblings-check` probes them read-only first. CI never runs it.
+#
+# Nothing here publishes a port. The siblings listen on the host's 127.0.0.1 only, so the three
+# services that call them join the `siblings` network with fixed addresses, and siblings-relay
+# (host network) listens on that network's gateway and forwards a connection to 127.0.0.1 only
+# when its peer is allowlisted for the port (a2a_mesh.relay; what it does not protect: ADR-0008).
+# Secrets come from .local/siblings/ (0600).
+services:
+  siblings-relay:
+    # x-hardened from compose.yaml, spelled out: YAML anchors do not cross files.
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    restart: unless-stopped
+    build: &python-build
+      context: .
+      dockerfile: docker/python.Dockerfile
+      args:
+        UV_IMAGE: ${UV_IMAGE:?pass --env-file docker/versions.env (use make)}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    command: ["python", "-m", "a2a_mesh.relay"]
+    mem_limit: 48m
+    # The host network: the only place the siblings' 127.0.0.1 ports are reachable from.
+    network_mode: host
+    healthcheck:
+      disable: true  # the image's check probes 127.0.0.1:8080, which is the host's here
+
+  mesh-tools:
+    # The P4 token is a 0600 file of yours, like the keys of `make keys`.
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    networks:
+      default: {}
+      siblings:
+        ipv4_address: 10.217.61.3  # a2a_mesh.relay.MESH_TOOLS: may reach 18084 and 18085
+    extra_hosts: ["siblings-gateway:10.217.61.1"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+    environment:
+      MESH_WORLD: rodalies-pulse
+      MESH_RODALIES_URL: http://siblings-gateway:18085
+      MESH_RODALIES_MAX_AGE_MINUTES: ${MESH_RODALIES_MAX_AGE_MINUTES:-720}
+      MESH_P4_URL: http://siblings-gateway:18084/mcp
+      # The tenant of the demo token (role public_analyst); P4 refuses any other X-Tenant-Id.
+      MESH_P4_TENANT_ID: ${MESH_P4_TENANT_ID:-cat-transit-public}
+      MESH_P4_TOKEN_SOURCE: static
+      MESH_P4_TOKEN_FILE: /run/secrets/p4_token
+    secrets:
+      - p4_token
+
+  ops-agent:
+    networks:
+      default: {}
+      siblings:
+        ipv4_address: 10.217.61.2  # a2a_mesh.relay.OPS_AGENT: may reach 18081 only
+    extra_hosts: ["siblings-gateway:10.217.61.1"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+    environment:
+      MESH_TICKET_PORT: legacy-to-ai
+      MESH_LEGACY_URL: http://siblings-gateway:18081
+      MESH_LEGACY_TENANT_ID: ${MESH_LEGACY_TENANT_ID:?set it in .env.local (docs/integracion-hermanos.md)}
+      MESH_LEGACY_TOKEN_FILE: /run/secrets/p2_service_token
+    secrets:
+      - p2_service_token
+
+  mesh-intake:
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    restart: unless-stopped
+    build: *python-build
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    command: ["mesh-intake"]
+    mem_limit: 96m
+    # The trust file of `make keys` is 0600 and yours.
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    networks:
+      default: {}
+      siblings:
+        ipv4_address: 10.217.61.4  # a2a_mesh.relay.MESH_INTAKE: may reach 18085 only
+    extra_hosts: ["siblings-gateway:10.217.61.1"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+      diagnosis-agent:
+        condition: service_healthy
+    environment:
+      # local: P1's replay is synthetic, and production would refuse to forward it.
+      MESH_ENV: local
+      MESH_RODALIES_URL: http://siblings-gateway:18085
+      MESH_DIAGNOSIS_URL: http://diagnosis-agent:8080
+      MESH_TRUST_FILE: /run/secrets/mesh_trust
+      MESH_INTAKE_INTERVAL_SECONDS: ${MESH_INTAKE_INTERVAL_SECONDS:-15}
+      MESH_RODALIES_MAX_AGE_MINUTES: ${MESH_RODALIES_MAX_AGE_MINUTES:-720}
+      MESH_INTAKE_MAX_PER_HOUR: ${MESH_INTAKE_MAX_PER_HOUR:-60}
+    secrets:
+      - mesh_trust
+    healthcheck:
+      disable: true  # no HTTP server: it only polls and sends
+
+networks:
+  # Only ops-agent, mesh-tools and mesh-intake join it, at the fixed addresses the relay allowlists.
+  # 10.217.61.0/29 is outside Docker's default pools (172.17-31.x, 192.168.x) and WSL's NAT; if it
+  # collides with a network of yours, change it here and in src/a2a_mesh/relay.py together.
+  siblings:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 10.217.61.0/29
+          gateway: 10.217.61.1
+
+secrets:
+  # SUPPORT_TICKETS_SERVICE_TOKEN of legacy-to-ai and a pregunta-dades demo token, each in a 0600
+  # file you create (docs/integracion-hermanos.md); never committed (.local/ is ignored).
+  p2_service_token:
+    file: .local/siblings/p2-service-token
+  p4_token:
+    file: .local/siblings/p4-token

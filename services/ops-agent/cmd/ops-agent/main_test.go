@@ -89,9 +89,13 @@ func files(t *testing.T) map[string]string {
 	if err := os.WriteFile(jwksPath, jwks, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	tokenPath := filepath.Join(dir, "legacy-token")
+	if err := os.WriteFile(tokenPath, []byte("legacy-token-for-tests-only-0123456789\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return map[string]string{
 		addrEnv: "127.0.0.1:0", envEnv: "test", publicURLEnv: "http://ops-agent:8080/",
-		signingKeyEnv: keyPath, approvalEnv: jwksPath,
+		signingKeyEnv: keyPath, approvalEnv: jwksPath, "token": tokenPath,
 	}
 }
 
@@ -148,10 +152,63 @@ func TestLoadConfig(t *testing.T) {
 		"task ttl not a duration":        with(base, taskTTLEnv, "1 hour"),
 		"task ttl negative":              with(base, taskTTLEnv, "-1m"),
 		"conformance with MESH_ENV=prod": with(with(base, envEnv, "production"), conformanceEnv, "true"),
+		"unknown ticket port":            with(base, ticketPortEnv, "jira"),
+		"legacy port without url":        with(legacy(base), legacyURLEnv, "\x00"),
+		"legacy port without tenant":     with(legacy(base), legacyTenantEnv, "\x00"),
+		"legacy port without token":      with(legacy(base), legacyTokenEnv, "\x00"),
+		"legacy port, memory jtis, prod": with(legacy(base), envEnv, "\x00"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := loadConfig(env(values)); err == nil {
 				t.Fatal("want an error")
+			}
+		})
+	}
+}
+
+// legacy configures the legacy-to-ai ticket port; the token file holds a valid test token.
+func legacy(base map[string]string) map[string]string {
+	out := with(with(base, ticketPortEnv, "legacy-to-ai"), legacyURLEnv, "http://host.docker.internal:18081")
+	return with(with(out, legacyTenantEnv, "8f8a5f63-1e8e-3b8f-9a3e-7d2f0c1b4a55"), legacyTokenEnv, base["token"])
+}
+
+func TestTicketPortConfig(t *testing.T) {
+	base := files(t)
+	if cfg, err := loadConfig(env(base)); err != nil || cfg.ticketPort != "internal" || cfg.legacyURL != "" {
+		t.Fatalf("default: %+v, %v", cfg, err)
+	}
+	cfg, err := loadConfig(env(legacy(base)))
+	if err != nil || cfg.ticketPort != "legacy-to-ai" || cfg.legacyTokenFile != base["token"] {
+		t.Fatalf("legacy: %+v, %v", cfg, err)
+	}
+}
+
+func TestRunWithTheLegacyPort(t *testing.T) {
+	base := files(t)
+	lines := make(logLines, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, env(legacy(base)), slog.New(slog.NewJSONHandler(lines, nil))) }()
+	ready := waitFor(t, lines, "ops-agent ready")
+	if ready["ticket_port"] != "legacy-to-ai" || ready["ticket_store"] != "memory" {
+		t.Fatalf("ready = %v", ready)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	short := filepath.Join(t.TempDir(), "short-token")
+	_ = os.WriteFile(short, []byte("short\n"), 0o600)
+	for name, values := range map[string]map[string]string{
+		"missing token file": with(legacy(base), legacyTokenEnv, filepath.Join(t.TempDir(), "absent")),
+		"short token":        with(legacy(base), legacyTokenEnv, short),
+		"bad tenant":         with(legacy(base), legacyTenantEnv, "tenant-a"),
+		"bad database":       with(legacy(base), databaseEnv, "postgres://ops:secret@127.0.0.1:1/ops?connect_timeout=1"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := run(t.Context(), env(values), slog.New(slog.DiscardHandler))
+			if err == nil || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "legacy-token") {
+				t.Fatalf("err = %v", err)
 			}
 		})
 	}

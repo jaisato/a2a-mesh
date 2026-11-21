@@ -16,8 +16,9 @@ tickets desde el orquestador: lo que falta y el orden en que llega están en el 
 - Arquitectura actual: [`docs/architecture.md`](docs/architecture.md)
 - Decisiones: [ADR-0001 — A2A entre agentes, MCP para herramientas y Temporal dentro del orquestador](docs/adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md),
   [ADR-0003 — servidor A2A de `comms`](docs/adr/0003-servidor-a2a-java.md),
-  [ADR-0004 — agente de diagnóstico y registro con claves fijadas](docs/adr/0004-agente-de-diagnostico-y-registro.md) y
-  [ADR-0005 — ejecución durable en Temporal](docs/adr/0005-ejecucion-durable-en-temporal.md)
+  [ADR-0004 — agente de diagnóstico y registro con claves fijadas](docs/adr/0004-agente-de-diagnostico-y-registro.md),
+  [ADR-0005 — ejecución durable en Temporal](docs/adr/0005-ejecucion-durable-en-temporal.md) y
+  [ADR-0008 — adaptadores a los proyectos hermanos, sin red por defecto](docs/adr/0008-adaptadores-a-hermanos-tras-puertos.md)
 
 ## Arranque local
 
@@ -37,6 +38,9 @@ make down                      # para el stack (los datos de Postgres quedan en 
   deterministas, sin red ni coste; para un LLM real, pon los `MESH_LLM_*` de [`.env.example`](.env.example) en `.env.local`.
 - `make check` verifica las tarjetas firmadas y manda las cinco incidencias de `evals/scenarios/` a `diagnosis-agent`, que
   las ejecuta como workflows de Temporal (cada una visible en la UI) y delega los borradores en el `comms-agent` real.
+- `make up-siblings siblings-check` conecta la malla con rodalies-pulse (P1), legacy-to-ai (P2) y pregunta-dades (P4)
+  levantados en este equipo; los pasos están en [`docs/integracion-hermanos.md`](docs/integracion-hermanos.md). Sin el
+  perfil, nada sale a la red.
 - Rotar la clave de un agente: borra `.local/keys/<agente>.pem` y ejecuta `make keys down up` (regenera la clave y
   `trust.json`; los contenedores en marcha conservan el secreto viejo y el registro lee la confianza al arrancar, ver
   [ADR-0004](docs/adr/0004-agente-de-diagnostico-y-registro.md)).
