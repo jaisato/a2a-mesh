@@ -1,0 +1,104 @@
+# The siblings profile (docs/integracion-hermanos.md, ADR-0008): on top of compose.yaml and
+# compose.local.yaml, mesh-tools answers from rodalies-pulse (P1) and offers pregunta-dades' (P4)
+# metrics, ops-agent opens tickets in legacy-to-ai (P2) and mesh-intake hands P1's incidents to
+# diagnosis-agent. The siblings run on this host with their own commands; `make up-siblings`
+# starts this overlay and `make siblings-check` probes them read-only first. CI never runs it.
+#
+# Nothing here publishes a port. The siblings listen on the host's 127.0.0.1 only, so
+# siblings-relay (host network) listens on the host-gateway address alone and forwards
+# host.docker.internal:<port> to 127.0.0.1:<port>. Secrets come from .local/siblings/ (0600).
+services:
+  siblings-relay:
+    # x-hardened from compose.yaml, spelled out: YAML anchors do not cross files.
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    restart: unless-stopped
+    build: &python-build
+      context: .
+      dockerfile: docker/python.Dockerfile
+      args:
+        UV_IMAGE: ${UV_IMAGE:?pass --env-file docker/versions.env (use make)}
+        PYTHON_IMAGE: ${PYTHON_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    command: ["python", "-m", "a2a_mesh.relay"]
+    mem_limit: 48m
+    network_mode: host
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    environment:
+      MESH_RELAY_PORTS: "18081,18084,18085"
+    healthcheck:
+      disable: true  # the image's check probes 127.0.0.1:8080, which is the host's here
+
+  mesh-tools:
+    # The P4 token is a 0600 file of yours, like the keys of `make keys`.
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+    environment:
+      MESH_WORLD: rodalies-pulse
+      MESH_RODALIES_URL: http://host.docker.internal:18085
+      MESH_P4_URL: http://host.docker.internal:18084/mcp
+      # The tenant of the demo token (role public_analyst); P4 refuses any other X-Tenant-Id.
+      MESH_P4_TENANT_ID: ${MESH_P4_TENANT_ID:-cat-transit-public}
+      MESH_P4_TOKEN_SOURCE: static
+      MESH_P4_TOKEN_FILE: /run/secrets/p4_token
+    secrets:
+      - p4_token
+
+  ops-agent:
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+    environment:
+      MESH_TICKET_PORT: legacy-to-ai
+      MESH_LEGACY_URL: http://host.docker.internal:18081
+      MESH_LEGACY_TENANT_ID: ${MESH_LEGACY_TENANT_ID:?set it in .env.local (docs/integracion-hermanos.md)}
+      MESH_LEGACY_TOKEN_FILE: /run/secrets/p2_service_token
+    secrets:
+      - p2_service_token
+
+  mesh-intake:
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    restart: unless-stopped
+    build: *python-build
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    command: ["mesh-intake"]
+    mem_limit: 96m
+    # The trust file of `make keys` is 0600 and yours.
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      siblings-relay:
+        condition: service_started
+      diagnosis-agent:
+        condition: service_healthy
+    environment:
+      # local: P1's replay is synthetic, and production would refuse to forward it.
+      MESH_ENV: local
+      MESH_RODALIES_URL: http://host.docker.internal:18085
+      MESH_DIAGNOSIS_URL: http://diagnosis-agent:8080
+      MESH_TRUST_FILE: /run/secrets/mesh_trust
+      MESH_INTAKE_INTERVAL_SECONDS: ${MESH_INTAKE_INTERVAL_SECONDS:-15}
+      MESH_INTAKE_MAX_AGE_MINUTES: ${MESH_INTAKE_MAX_AGE_MINUTES:-720}
+    secrets:
+      - mesh_trust
+    healthcheck:
+      disable: true  # no HTTP server: it only polls and sends
+
+secrets:
+  # SUPPORT_TICKETS_SERVICE_TOKEN of legacy-to-ai and a pregunta-dades demo token, each in a 0600
+  # file you create (docs/integracion-hermanos.md); never committed (.local/ is ignored).
+  p2_service_token:
+    file: .local/siblings/p2-service-token
+  p4_token:
+    file: .local/siblings/p4-token
