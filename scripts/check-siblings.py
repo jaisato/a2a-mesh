@@ -9,7 +9,7 @@ down, unready or not configured here it prints SKIP and exits 0. Then, against t
 2. ops-agent proposes the fixture's ticket and opens it twice with a TEST approval (as
    `make check` does): one ticket, port legacy-to-ai, which P2's lookup by tenant and external_ref
    returns. This writes ONE synthetic ticket in your P2 tenant (the same one on every run);
-3. every P1 incident the intake may send (detected within MESH_INTAKE_MAX_AGE_MINUTES, 720 by
+3. every P1 incident the intake may send (detected within MESH_RODALIES_MAX_AGE_MINUTES, 720 by
    default) has its workflow in Temporal within two minutes.
 """
 
@@ -30,7 +30,7 @@ from temporalio.client import Client as TemporalClient
 from temporalio.service import RPCError
 
 from a2a_mesh.adapters.mcp_client import McpToolbox
-from a2a_mesh.adapters.rodalies import RodaliesPulse
+from a2a_mesh.adapters.rodalies import RodaliesPulse, recent
 from a2a_mesh.diagnosis.workflow import workflow_id
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,14 +160,14 @@ async def _intake(temporal: str, max_age_minutes: int) -> None:
         incidents = await asyncio.to_thread(p1.incidents)
     finally:
         p1.close()
-    cutoff = (datetime.now(UTC) - timedelta(minutes=max_age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    recent = [i["incident_id"] for i in incidents if i["detected_at"] >= cutoff][:20]
-    if not recent:
+    window = recent(incidents, datetime.now(UTC), timedelta(minutes=max_age_minutes))
+    ids = [incident["incident_id"] for incident in window][:20]
+    if not ids:
         print(f"mesh-intake: rodalies-pulse has no incident from the last {max_age_minutes} min")
         return
     client = await TemporalClient.connect(temporal)
     deadline = time.monotonic() + 120
-    for incident_id in recent:
+    for incident_id in ids:
         while True:
             try:
                 await client.get_workflow_handle(workflow_id(incident_id)).describe()
@@ -176,7 +176,7 @@ async def _intake(temporal: str, max_age_minutes: int) -> None:
                 if time.monotonic() > deadline:
                     raise SystemExit(f"no workflow for P1 incident {incident_id}") from None
                 await asyncio.sleep(2)
-    print(f"mesh-intake: {len(recent)} P1 incidents have their workflow ({', '.join(recent)})")
+    print(f"mesh-intake: {len(ids)} P1 incidents have their workflow ({', '.join(ids)})")
 
 
 def main() -> int:
@@ -200,7 +200,7 @@ def main() -> int:
     print("siblings: rodalies-pulse, legacy-to-ai and pregunta-dades answer read-only probes")
     asyncio.run(_tools(args.tools))
     asyncio.run(_ticket(args.ops.rstrip("/"), args.key, args.approver, tenant, p2_token))
-    asyncio.run(_intake(args.temporal, int(_setting("MESH_INTAKE_MAX_AGE_MINUTES") or "720")))
+    asyncio.run(_intake(args.temporal, int(_setting("MESH_RODALIES_MAX_AGE_MINUTES") or "720")))
     return 0
 
 

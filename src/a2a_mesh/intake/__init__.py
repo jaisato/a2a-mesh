@@ -2,8 +2,9 @@
 
 Every ``MESH_INTAKE_INTERVAL_SECONDS`` it reads P1's ``/api/v1/incidents``, maps the alerts to
 ``incident.v1`` (``a2a_mesh.adapters.rodalies.to_incident``), keeps those detected within
-``MESH_INTAKE_MAX_AGE_MINUTES`` that it has not sent yet, oldest first and at most 20 per poll,
-and sends each as ``diagnose-incident-input.v1`` over A2A to the diagnosis agent, whose signed
+``MESH_RODALIES_MAX_AGE_MINUTES`` (and none dated more than five minutes ahead) that it has not
+sent yet, oldest first, at most 20 per poll and ``MESH_INTAKE_MAX_PER_HOUR`` per hour, and sends
+each as ``diagnose-incident-input.v1`` over A2A to the diagnosis agent, whose signed
 card must verify against the key pinned for ``diagnosis-agent`` in ``$MESH_TRUST_FILE``. The
 send returns as soon as the agent took the task: the incident runs as a durable workflow there.
 
@@ -20,7 +21,7 @@ import logging
 import os
 import signal
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -28,8 +29,19 @@ from typing import Any, Final
 
 import httpx
 
-from a2a_mesh.adapters.a2a_client import A2AClient, AgentRejected, AgentUnavailable
-from a2a_mesh.adapters.rodalies import RODALIES_URL_ENV, RodaliesPulse, RodaliesUnavailable
+from a2a_mesh.adapters.a2a_client import (
+    A2AClient,
+    AgentRejected,
+    AgentUnavailable,
+    InvalidAgentOutput,
+)
+from a2a_mesh.adapters.rodalies import (
+    RODALIES_URL_ENV,
+    RodaliesPulse,
+    RodaliesUnavailable,
+    max_age_from_env,
+    recent,
+)
 from a2a_mesh.registry import (
     AgentConfig,
     AgentRegistry,
@@ -63,6 +75,7 @@ class IntakeSettings:
     interval_seconds: float
     max_age: timedelta
     production: bool
+    max_per_hour: int = 60
 
 
 def _bounded(values: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -84,8 +97,9 @@ def settings_from_env(values: Mapping[str, str]) -> IntakeSettings:
         rodalies_url=url,
         diagnosis_url=(values.get("MESH_DIAGNOSIS_URL") or "http://diagnosis-agent:8080"),
         interval_seconds=_bounded(values, "MESH_INTAKE_INTERVAL_SECONDS", 60, 5, 3600),
-        max_age=timedelta(minutes=_bounded(values, "MESH_INTAKE_MAX_AGE_MINUTES", 720, 1, 10080)),
+        max_age=max_age_from_env(values),
         production=mesh_env(values) not in TEST_ENVIRONMENTS,
+        max_per_hour=_bounded(values, "MESH_INTAKE_MAX_PER_HOUR", 60, 1, 1000),
     )
 
 
@@ -108,6 +122,7 @@ class Intake:
         self._settings = settings
         self._now = now
         self._seen: OrderedDict[str, None] = OrderedDict()
+        self._sent_at: deque[datetime] = deque()  # the sends of the last hour, for the hourly cap
 
     def _remember(self, incident_id: str) -> None:
         self._seen[incident_id] = None
@@ -123,18 +138,29 @@ class Intake:
                 _LOG.warning("rodalies-pulse is not live (ingestion_mode %s): nothing sent", mode)
                 return 0
         incidents = await asyncio.to_thread(self._p1.incidents)
-        cutoff = (self._now() - self._settings.max_age).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now = self._now()
         fresh = sorted(
             (
-                i
-                for i in incidents
-                if i["detected_at"] >= cutoff and i["incident_id"] not in self._seen
+                incident
+                for incident in recent(incidents, now, self._settings.max_age)
+                if incident["incident_id"] not in self._seen
             ),
             key=lambda incident: incident["detected_at"],
         )[:MAX_PER_POLL]
+        while self._sent_at and self._sent_at[0] <= now - timedelta(hours=1):
+            self._sent_at.popleft()
+        budget = self._settings.max_per_hour - len(self._sent_at)
+        if len(fresh) > budget:
+            _LOG.warning(
+                "hourly cap of %d reached: %d incidents wait",
+                self._settings.max_per_hour,
+                len(fresh) - max(budget, 0),
+            )
+            fresh = fresh[: max(budget, 0)]
         for incident in fresh:
             task_id = await self._send(incident)
             self._remember(incident["incident_id"])
+            self._sent_at.append(now)
             _LOG.info(
                 "incident %s sent to diagnosis-agent (task %s)", incident["incident_id"], task_id
             )
@@ -150,6 +176,7 @@ class Intake:
                 RodaliesUnavailable,
                 AgentUnavailable,
                 AgentRejected,
+                InvalidAgentOutput,
                 UntrustedAgentError,
             ) as error:
                 failures += 1

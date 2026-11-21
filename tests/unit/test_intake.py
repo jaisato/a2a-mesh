@@ -10,7 +10,7 @@ from typing import Any, cast
 import httpx
 import pytest
 
-from a2a_mesh.adapters.a2a_client import A2AClient, AgentUnavailable
+from a2a_mesh.adapters.a2a_client import A2AClient, AgentUnavailable, InvalidAgentOutput
 from a2a_mesh.adapters.rodalies import RodaliesPulse
 from a2a_mesh.contracts import validate
 from a2a_mesh.intake import (
@@ -40,14 +40,15 @@ def settings(**changes: Any) -> IntakeSettings:
 
 
 class Recorder:
-    def __init__(self, fail: int = 0) -> None:
+    def __init__(self, fail: int = 0, error: Exception | None = None) -> None:
         self.sent: list[dict[str, Any]] = []
         self.fail = fail
+        self.error = error or AgentUnavailable("diagnosis-agent unavailable")
 
     async def __call__(self, incident: dict[str, Any]) -> str:
         if self.fail:
             self.fail -= 1
-            raise AgentUnavailable("diagnosis-agent unavailable")
+            raise self.error
         validate("incident.v1", incident)
         self.sent.append(incident)
         return f"task-{len(self.sent)}"
@@ -94,6 +95,35 @@ async def test_a_poll_is_capped_and_the_seen_set_is_bounded() -> None:
 
 
 @pytest.mark.anyio
+async def test_future_dated_alerts_are_not_sent() -> None:
+    def at(minutes: int, alert_id: str) -> dict[str, Any]:
+        stamp = (NOW + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S+00")
+        return dict(ALERTS[0], alert_id=alert_id, active_start_ts=stamp)
+
+    recorder = Recorder()
+    loop = intake(recorder, alerts=[at(3, "SKEW"), at(10, "FUTURE"), at(-5, "NOW")])
+    assert await loop.poll_once() == 2
+    assert [incident["incident_id"] for incident in recorder.sent] == ["NOW", "SKEW"]
+
+
+@pytest.mark.anyio
+async def test_the_hourly_cap_holds_back_the_rest() -> None:
+    many = [
+        dict(ALERTS[0], alert_id=f"AVISO_{n}", active_start_ts=f"2026-11-13 19:{n:02d}:00+00")
+        for n in range(5)
+    ]
+    clock = [NOW]
+    recorder = Recorder()
+    p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(alerts=many)))
+    loop = Intake(p1, recorder, settings(max_per_hour=3), now=lambda: clock[0])
+    assert await loop.poll_once() == 3
+    assert await loop.poll_once() == 0  # the hour is not over: the other two wait
+    clock[0] = NOW + timedelta(minutes=61)
+    assert await loop.poll_once() == 2
+    assert [i["incident_id"] for i in recorder.sent] == [f"AVISO_{n}" for n in range(5)]
+
+
+@pytest.mark.anyio
 async def test_a_failed_send_is_retried_on_the_next_poll() -> None:
     recorder = Recorder(fail=1)
     loop = intake(recorder)
@@ -111,6 +141,22 @@ async def test_production_only_forwards_a_live_p1() -> None:
     p1 = RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(mode="live")))
     live = Intake(p1, recorder, settings(production=True), now=lambda: NOW)
     assert await live.poll_once() == 2
+
+
+@pytest.mark.anyio
+async def test_a_malformed_agent_answer_does_not_stop_the_loop() -> None:
+    recorder = Recorder(fail=1, error=InvalidAgentOutput("diagnosis-agent answered without a task"))
+    loop = intake(recorder)
+    loop._settings = settings(interval_seconds=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(loop.run(stop))
+    for _ in range(200):
+        if len(recorder.sent) == 2:
+            break
+        await asyncio.sleep(0.01)
+    stop.set()
+    await asyncio.wait_for(task, 5)
+    assert len(recorder.sent) == 2  # the next poll sent both after the failure
 
 
 @pytest.mark.anyio
@@ -151,19 +197,23 @@ def test_settings_from_env() -> None:
             "MESH_RODALIES_URL": "http://p1",
             "MESH_ENV": "local",
             "MESH_INTAKE_INTERVAL_SECONDS": "30",
-            "MESH_INTAKE_MAX_AGE_MINUTES": "60",
+            "MESH_RODALIES_MAX_AGE_MINUTES": "60",
+            "MESH_INTAKE_MAX_PER_HOUR": "10",
         }
     )
-    assert (local.production, local.interval_seconds, local.max_age) == (
+    assert (local.production, local.interval_seconds, local.max_age, local.max_per_hour) == (
         False,
         30,
         timedelta(hours=1),
+        10,
     )
+    assert parsed.max_per_hour == 60
     for broken in (
         {},
         {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "1"},
         {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "soon"},
-        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_MAX_AGE_MINUTES": "0"},
+        {"MESH_RODALIES_URL": "http://p1", "MESH_RODALIES_MAX_AGE_MINUTES": "0"},
+        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_MAX_PER_HOUR": "0"},
     ):
         with pytest.raises(ValueError, match="MESH_"):
             settings_from_env(broken)
