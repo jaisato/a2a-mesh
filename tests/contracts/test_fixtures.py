@@ -65,9 +65,9 @@ def test_every_contract_has_enough_fixtures(name: str) -> None:
     assert len(list((FIXTURES / name / "invalid").glob("*.json"))) >= 5
 
 
-# Fixture directories that are not a contract: hash vectors, parser rules and the Agent Card
-# signing interop vectors (PR 4), which the contract suites do not read.
-NOT_CONTRACTS = {"hash", "json", "agent-card-signing"}
+# Fixture directories that are not a contract: hash vectors, parser rules, the Agent Card signing
+# interop vectors (PR 4) and the approval-token vector (PR 8): the contract suites do not read them.
+NOT_CONTRACTS = {"hash", "json", "agent-card-signing", "approval-signing"}
 
 
 def test_every_fixture_directory_names_a_contract() -> None:

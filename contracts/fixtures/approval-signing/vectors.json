@@ -1,0 +1,33 @@
+{
+  "_comment": "TEST-ONLY approver key and token: PR 8 interop vector, never a real approval.",
+  "now": 1795158600,
+  "proposal": {
+    "proposal_id": "tkp-r2n-1",
+    "incident_id": "rp-20261120-0742-r2n",
+    "action_id": "act-r2n-ticket",
+    "dedupe_key": "2dec366189df9fb865bfe239eceb2303097389414b16f3a4e8b211b4249dccfd",
+    "category": "infrastructure",
+    "priority": "P2",
+    "title": "Fallo de enclavamiento en Montcada Bifurcació (R2 Nord)",
+    "description": "Retrasos de unos 20 minutos en la R2 Nord desde las 07:35. Revisar el enclavamiento de Montcada Bifurcació.",
+    "affected_lines": [
+      "R2N"
+    ]
+  },
+  "payload_sha256": "a6bc90c13d4c39c0d75b9597a4d2f22c6e4f5ada9eaa40782ec3e7aa0039c461",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "i4YORA_toBd9PnA2oYoJPyy6Dzf3yK5ZytT4CP7CZwU",
+        "y": "EnFZY1HUWTs1s6hl9AuFbLLRr1fCwNBKizyNL1P26UM",
+        "kid": "TOKmCzl0qMQ0JpE2DAFm6-t0MuVSPPJHIOGNZgi8sMM",
+        "alg": "ES256",
+        "use": "sig",
+        "mesh_test_only": true
+      }
+    ]
+  },
+  "approval": "eyJhbGciOiJFUzI1NiIsImtpZCI6IlRPS21DemwwcU1RMEpwRTJEQUZtNi10ME11VlNQUEpISU9HTlpnaThzTU0iLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL21lc2guamFzYXRvLmNvbS9jb25zb2xlIiwic3ViIjoiYXBwcm92ZXItdGVzdCIsImF1ZCI6WyJvcHMtYWdlbnQiXSwiaWF0IjoxNzk1MTU4NTQwLCJleHAiOjE3OTUxNTk0NDAsImp0aSI6IjBiNmYxODQ3LTM4OWEtNGZlMC1iYjQ5LTA3NzQ2MDBkMWEwOSIsInJvbGVzIjpbImluY2lkZW50LWFwcHJvdmVyIl0sImFjdCI6eyJpbmNpZGVudF9pZCI6InJwLTIwMjYxMTIwLTA3NDItcjJuIiwiYWN0aW9uX2lkIjoiYWN0LXIybi10aWNrZXQiLCJza2lsbCI6Im9wZW5fdGlja2V0IiwicGF5bG9hZF9zaGEyNTYiOiJhNmJjOTBjMTNkNGMzOWMwZDc1Yjk1OTdhNGQyZjIyYzZlNGY1YWRhOWVhYTQwNzgyZWMzZTdhYTAwMzljNDYxIn19.W6VTyt3Pa_cGKf_nNCQJ1uLEtMlPszaH84F02n3jfBS2nG5cUy1mBWOgp4skYQjwuyvBsUXwnwtHFLDJ5KUJ3g"
+}

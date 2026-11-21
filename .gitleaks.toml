@@ -23,3 +23,7 @@ condition = "AND"
 paths = ['''^services/ops-agent/internal/tickets/propose_test\.go$''']
 regexTarget = "secret"
 regexes = ['''^[0-9a-f]{64}$''']
+
+[[allowlists]]
+description = "TEST-ONLY approver key and the approval token it signed: the interop vector of scripts/gen-approval-vectors.py, public by design"
+paths = ['''^contracts/fixtures/approval-signing/test-approver-key\.pem$''', '''^contracts/fixtures/approval-signing/vectors\.json$''']
