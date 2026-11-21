@@ -22,8 +22,9 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
     (66/1 esperado) y `diagnosis-agent` (67/0 — 56/56 MUST).
   - Suite de caos `make chaos` (`a2a_mesh.chaos`, `scripts/run-chaos.py`, protegida por `import-linter`): 7 escenarios
     de fallo × 50 incidencias = 350 incidencias en vivo con 10 `SIGKILL`, reentrega durable de `draft_notice` tras
-    reinicio de `comms-agent` y reconciliación tras 50 terminaciones forzadas (100 % recuperación, 0 avisos duplicados,
-    0 tickets duplicados, 0 workflows abiertos).
+    reinicio de `comms-agent`, reconciliación tras 50 terminaciones forzadas (100 % recuperación, 0 avisos duplicados,
+    0 tickets duplicados, 0 workflows abiertos) y ajuste de `DELEGATION_ATTEMPTS` de 4 a 6 (~60 s de backoff) tras
+    detectar que un arranque en frío de `comms-agent` (~15 s) superaba la ventana anterior de 14 s.
 
 - Evaluaciones de trayectoria y puertas de calidad en CI (PR 13 del plan, `docs/evals.md`):
   - Ampliación de `evals/scenarios/` y `evals/scripts/` de 5 a **40 escenarios** validados contra `scenario.v1`
