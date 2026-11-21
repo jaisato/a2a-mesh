@@ -190,7 +190,9 @@ class ScriptedChatModel(BaseChatModel):
 
     The graph passes ``incident_id`` and ``mesh_node`` in the run metadata; ``i`` is the number of
     AI messages already in the conversation, so a repair retry or a tool loop gets the next turn
-    and a replay of the same input gets the same answer.
+    and a replay of the same input gets the same answer. An incident id ``<scripted id>:<suffix>``
+    plays the script of ``<scripted id>``, so a check can rerun a scenario as a new incident (a new
+    workflow id) without a copy of its script.
     """
 
     scripts: dict[str, dict[str, Any]]
@@ -214,7 +216,8 @@ class ScriptedChatModel(BaseChatModel):
         metadata = run_manager.metadata if run_manager is not None else {}
         incident, node = str(metadata.get("incident_id", "")), str(metadata.get("mesh_node", ""))
         index = sum(isinstance(message, AIMessage) for message in messages)
-        turns = self.scripts.get(incident, {}).get("turns", {}).get(node, [])
+        script = self.scripts.get(incident) or self.scripts.get(incident.partition(":")[0], {})
+        turns = script.get("turns", {}).get(node, [])
         if index >= len(turns):
             raise ScriptError(f"no scripted turn {index} for node {node}")
         turn = turns[index]

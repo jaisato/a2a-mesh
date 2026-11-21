@@ -85,6 +85,13 @@ def test_scripted_failures(model: ScriptedChatModel) -> None:
         model.invoke([HumanMessage("p")])
 
 
+def test_a_suffixed_incident_plays_the_script_of_its_prefix(model: ScriptedChatModel) -> None:
+    answer = model.invoke([HumanMessage("d")], config=_meta("diagnose", "inc-1:rerun-7"))
+    assert answer.content == "not json"
+    with pytest.raises(ScriptError):
+        model.invoke([HumanMessage("d")], config=_meta("diagnose", "inc-2:rerun-7"))
+
+
 @pytest.mark.anyio
 async def test_scripted_model_works_async(model: ScriptedChatModel) -> None:
     answer = await model.ainvoke([HumanMessage("d")], config=_meta("diagnose"))
