@@ -118,6 +118,17 @@ def until_terminal(http: httpx.Client, task_id: str, timeout: float = 120) -> di
     raise SystemExit(f"task {task_id} did not finish within {timeout:.0f} s")
 
 
+def until_done(http: httpx.Client, task_id: str, timeout: float = 120) -> dict[str, Any]:
+    """``GetTask`` until the task is finished (no longer working nor waiting for its review)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        task = until_terminal(http, task_id, deadline - time.monotonic())
+        if task["status"]["state"] != "TASK_STATE_INPUT_REQUIRED":
+            return task
+        time.sleep(0.5)
+    raise SystemExit(f"task {task_id} did not finish within {timeout:.0f} s")
+
+
 def start(http: httpx.Client, incident: dict[str, Any]) -> dict[str, Any]:
     """SendMessage, which must answer at once with the task in ``working``."""
     response = http.post("/", json=_send(incident)).raise_for_status().json()
@@ -237,7 +248,7 @@ def _check(
         signed |= tokens
         left -= len(round_)
         task = _await_round(http, task["id"], left)
-    done = until_terminal(http, task["id"])
+    done = until_done(http, task["id"])
     if done["status"]["state"] != "TASK_STATE_COMPLETED":
         raise SystemExit(f"{scenario['id']}: task did not complete: {json.dumps(done)[:400]}")
     by_contract = _artifacts(done)
@@ -383,7 +394,7 @@ def _resume(
     _until_status(http, task["id"], "applying review decisions")
     time.sleep(3)  # the first side effect is sent and its remote task id heartbeated
     _worker(compose)
-    done = until_terminal(http, task["id"])
+    done = until_done(http, task["id"])
     if done["status"]["state"] != "TASK_STATE_COMPLETED":
         raise SystemExit(f"resumed incident did not complete: {json.dumps(done)[:400]}")
     by_contract = _artifacts(done)
@@ -427,7 +438,7 @@ def _expiry(http: httpx.Client, comms: httpx.Client) -> None:
     for text, stage in (("review reminder", "reminded"), ("review escalated", "escalated")):
         if approve_test.review_of(_until_status(http, task["id"], text))["stage"] != stage:
             raise SystemExit(f"expiry: {text} without stage {stage}")
-    done = until_terminal(http, task["id"])
+    done = until_done(http, task["id"])
     report = _artifacts(done)["incident-report.v2"][0]
     entries = report["review"]["decisions"]
     if report["outcome"] != "expired" or {(e["decision"], e["status"]) for e in entries} != {
