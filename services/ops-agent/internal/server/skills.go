@@ -113,8 +113,9 @@ func (s *Skills) open(ctx context.Context, data []byte) outcome {
 	claims, err := s.Verifier.Verify(in.Approval, approval.Binding{
 		Skill: card.SkillOpen, ActionID: in.ActionID, IncidentID: in.Proposal.IncidentID, PayloadSHA256: payload,
 	})
-	var rejection approval.Rejection
-	if errors.As(err, &rejection) {
+	if err != nil {
+		rejection := approval.Malformed // Verify only returns Rejections; anything else fails closed too
+		errors.As(err, &rejection)
 		return rejected(string(rejection))
 	}
 	if in.Proposal.ActionID != in.ActionID {

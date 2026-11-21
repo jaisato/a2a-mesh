@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 )
@@ -42,8 +43,18 @@ func TestConformanceScenarios(t *testing.T) {
 	if state(waiting) != "TASK_STATE_INPUT_REQUIRED" {
 		t.Fatalf("%v", waiting)
 	}
-	canceled := a.rpc(t, `{"jsonrpc":"2.0","id":2,"method":"CancelTask","params":{"id":"`+waiting["id"].(string)+`"}}`, withV1)
-	if state(canceled["result"].(map[string]any)) != "TASK_STATE_CANCELED" {
+	// a2a-go v2.8.0 can still hold the finished execution for a moment after SendMessage returns,
+	// and a CancelTask that lands on it resolves to TaskNotCancelable (its TODO in
+	// internal/taskexec/local_manager.go). A client retries, as here.
+	var canceled map[string]any
+	for range 50 {
+		canceled = a.rpc(t, `{"jsonrpc":"2.0","id":2,"method":"CancelTask","params":{"id":"`+waiting["id"].(string)+`"}}`, withV1)
+		if !strings.Contains(string(mustJSON(canceled)), "TASK_NOT_CANCELABLE") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if result, ok := canceled["result"].(map[string]any); !ok || state(result) != "TASK_STATE_CANCELED" {
 		t.Fatalf("%s", mustJSON(canceled))
 	}
 	got := a.rpc(t, `{"jsonrpc":"2.0","id":3,"method":"GetTask","params":{"id":"`+waiting["id"].(string)+`"}}`, withV1)
