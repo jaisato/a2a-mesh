@@ -45,6 +45,8 @@ services:
       jaeger:
         condition: service_healthy
     healthcheck:
+      # Distroless collector image ships no wget/curl to probe :13133; validate guards config on
+      # startup and `make trace-check` verifies live OTLP :4318 ingestion end-to-end.
       test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otelcol-contrib/config.yaml"]
       interval: 10s
       timeout: 5s

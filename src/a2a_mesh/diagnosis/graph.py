@@ -46,6 +46,7 @@ from a2a_mesh.diagnosis import prompts
 from a2a_mesh.policies import PolicyEngine, scan, wrap_untrusted
 from a2a_mesh.registry import AgentEndpoint, AgentRegistry, UntrustedAgentError
 from a2a_mesh.telemetry.metrics import INCIDENTS_COMPLETED
+from a2a_mesh.telemetry.redaction import safe_value
 from a2a_mesh.telemetry.spans import chat, current_trace_id, fail, record_usage
 
 __all__ = [
@@ -210,8 +211,10 @@ class _Llm:
             usage = usage_record(answer, settings, messages)
             record_usage(
                 span,
-                request_model=settings.model,
-                response_model=str(answer.response_metadata.get("model_name") or settings.model),
+                request_model=safe_value(settings.model),
+                response_model=safe_value(
+                    str(answer.response_metadata.get("model_name") or settings.model)
+                ),
                 feature=self._node,
                 input_tokens=usage["input_tokens"],
                 output_tokens=usage["output_tokens"],

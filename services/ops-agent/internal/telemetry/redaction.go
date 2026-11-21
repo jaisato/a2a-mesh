@@ -69,6 +69,13 @@ var EventKeys = map[string]bool{
 	"exception.type": true,
 }
 
+// DropEventNames are GenAI content events dropped entirely as defense-in-depth.
+var DropEventNames = map[string]bool{
+	"gen_ai.content.prompt":     true,
+	"gen_ai.content.completion": true,
+	"gen_ai.choice":             true,
+}
+
 // MetricKeys are the only metric dimension keys kept by the meter provider view.
 var MetricKeys = map[string]bool{
 	"a2a.method.name":       true,
@@ -155,6 +162,9 @@ func RedactSpan(span sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
 	}
 	events := make([]sdktrace.Event, 0, len(span.Events()))
 	for _, ev := range span.Events() {
+		if DropEventNames[ev.Name] {
+			continue
+		}
 		name := SafeName(ev.Name)
 		if ev.Name == "exception" {
 			name = "exception"

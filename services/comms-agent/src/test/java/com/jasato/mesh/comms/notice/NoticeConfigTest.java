@@ -91,20 +91,19 @@ class NoticeConfigTest {
           .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
           .withMessageContaining("MESH_LLM_PROVIDER=fake");
       assertThatIllegalStateException()
-          .isThrownBy(
-              () ->
-                  config.agentExecutor(
-                      AGENT,
-                      null,
-                      null,
-                      NOTICE,
-                      null,
-                      null,
-                      null,
-                      CommsTelemetry.noop(),
-                      true,
-                      WAIT,
-                      env))
+          .isThrownBy(() ->
+              config.agentExecutor(
+                  AGENT,
+                  null,
+                  null,
+                  NOTICE,
+                  null,
+                  null,
+                  null,
+                  CommsTelemetry.noop(),
+                  true,
+                  WAIT,
+                  env))
           .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
     }
     assertThat(

@@ -107,6 +107,9 @@ public class TelemetryConfig {
   private static double parseRatio(String raw) {
     try {
       double parsed = Double.parseDouble(raw);
+      if (!Double.isFinite(parsed)) {
+        return 1.0;
+      }
       return Math.max(0.0, Math.min(1.0, parsed));
     } catch (NumberFormatException e) {
       return 1.0;

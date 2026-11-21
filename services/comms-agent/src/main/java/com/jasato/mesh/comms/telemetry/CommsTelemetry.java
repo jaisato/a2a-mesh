@@ -13,8 +13,10 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.propagation.TextMapGetter;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import org.springframework.http.HttpHeaders;
 
 /**
@@ -72,6 +74,7 @@ public final class CommsTelemetry {
       };
 
   private static final CommsTelemetry NOOP = new CommsTelemetry(OpenTelemetry.noop());
+  private static final int MAX_ACTIVE_MESSAGES = 4096;
 
   private final OpenTelemetry openTelemetry;
   private final Tracer tracer;
@@ -80,7 +83,9 @@ public final class CommsTelemetry {
   private final LongCounter sideEffects;
   private final LongCounter a2aErrors;
   // Bridges the controller's A2A server span context onto a2a-java's async executor thread.
-  private final ConcurrentHashMap<String, Context> activeMessages = new ConcurrentHashMap<>();
+  // A per-messageId deque avoids clobbering when concurrent retries share the same messageId.
+  private final ConcurrentHashMap<String, Deque<Context>> activeMessages =
+      new ConcurrentHashMap<>();
 
   public CommsTelemetry(OpenTelemetry openTelemetry) {
     this.openTelemetry = openTelemetry;
@@ -127,15 +132,31 @@ public final class CommsTelemetry {
   }
 
   public void bindMessage(String messageId, Context context) {
-    if (messageId != null && !messageId.isBlank()) {
-      activeMessages.put(messageId, context);
+    if (messageId == null || messageId.isBlank() || context == null) {
+      return;
     }
+    if (activeMessages.size() >= MAX_ACTIVE_MESSAGES && !activeMessages.containsKey(messageId)) {
+      return;
+    }
+    activeMessages.compute(
+        messageId,
+        (key, existing) -> {
+          Deque<Context> queue = existing == null ? new ConcurrentLinkedDeque<>() : existing;
+          queue.addFirst(context);
+          return queue;
+        });
   }
 
   public void unbindMessage(String messageId, Context context) {
-    if (messageId != null && !messageId.isBlank()) {
-      activeMessages.remove(messageId, context);
+    if (messageId == null || messageId.isBlank() || context == null) {
+      return;
     }
+    activeMessages.computeIfPresent(
+        messageId,
+        (key, existing) -> {
+          existing.removeFirstOccurrence(context);
+          return existing.isEmpty() ? null : existing;
+        });
   }
 
   /**
@@ -147,9 +168,12 @@ public final class CommsTelemetry {
       return Context.current();
     }
     if (messageId != null) {
-      Context bound = activeMessages.get(messageId);
-      if (bound != null) {
-        return bound;
+      Deque<Context> queue = activeMessages.get(messageId);
+      if (queue != null) {
+        Context bound = queue.peekFirst();
+        if (bound != null) {
+          return bound;
+        }
       }
     }
     return Context.current();
@@ -195,15 +219,17 @@ public final class CommsTelemetry {
       long inputTokens,
       long outputTokens,
       double costUsd) {
-    span.setAttribute(GEN_AI_RESPONSE_MODEL, responseModel);
+    String safeRequest = TelemetryRedaction.safeValue(requestModel);
+    String safeResponse = TelemetryRedaction.safeValue(responseModel);
+    span.setAttribute(GEN_AI_RESPONSE_MODEL, safeResponse);
     span.setAttribute(GEN_AI_INPUT_TOKENS, inputTokens);
     span.setAttribute(GEN_AI_OUTPUT_TOKENS, outputTokens);
     span.setAttribute(OBSERVATORY_COST_USD, costUsd);
     Attributes base =
         Attributes.builder()
             .put(GEN_AI_OPERATION, "chat")
-            .put(GEN_AI_REQUEST_MODEL, requestModel)
-            .put(GEN_AI_RESPONSE_MODEL, responseModel)
+            .put(GEN_AI_REQUEST_MODEL, safeRequest)
+            .put(GEN_AI_RESPONSE_MODEL, safeResponse)
             .put(OBSERVATORY_FEATURE, feature)
             .build();
     tokenUsage.record(inputTokens, base.toBuilder().put(GEN_AI_TOKEN_TYPE, "input").build());

@@ -73,6 +73,11 @@ class TelemetryConfigTest {
                         "not-a-number"))
                 .getDescription())
         .isEqualTo(Sampler.parentBased(Sampler.traceIdRatioBased(1.0)).getDescription());
+    assertThat(
+            TelemetryConfig.sampler(
+                    Map.of("OTEL_TRACES_SAMPLER", "traceidratio", "OTEL_TRACES_SAMPLER_ARG", "NaN"))
+                .getDescription())
+        .isEqualTo(Sampler.traceIdRatioBased(1.0).getDescription());
   }
 
   @Test
@@ -145,7 +150,12 @@ class TelemetryConfigTest {
 
       Span server = telemetry.startA2aServer(Context.root(), "SendMessage");
       Context bound = Context.root().with(server);
+      Span retry = telemetry.startA2aServer(Context.root(), "SendMessage");
+      Context boundRetry = Context.root().with(retry);
       telemetry.bindMessage("msg-1", bound);
+      telemetry.bindMessage("msg-1", boundRetry);
+      // Unbinding the retry leaves the original request's context intact.
+      telemetry.unbindMessage("msg-1", boundRetry);
       assertThat(telemetry.parentForMessage("msg-1")).isSameAs(bound);
       try (Scope ignored = bound.makeCurrent()) {
         assertThat(telemetry.parentForMessage("msg-1")).isEqualTo(Context.current());
@@ -153,6 +163,7 @@ class TelemetryConfigTest {
       telemetry.unbindMessage("msg-1", bound);
       assertThat(telemetry.parentForMessage("msg-1")).isEqualTo(Context.current());
       telemetry.recordA2aError(null, "GetTask", "TaskNotFoundError");
+      retry.end();
       server.end();
     }
   }

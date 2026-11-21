@@ -176,15 +176,14 @@ class CommsTelemetryIntegrationTest {
     List<SpanData> chatSpans = spans.stream().filter(s -> s.getName().startsWith("chat ")).toList();
     assertThat(chatSpans).hasSizeGreaterThanOrEqualTo(2);
     assertThat(chatSpans)
-        .allSatisfy(
-            s -> {
-              assertThat(agentIds).contains(s.getParentSpanId());
-              assertThat(s.getAttributes().get(CommsTelemetry.GEN_AI_INPUT_TOKENS)).isNotNull();
-              assertThat(s.getAttributes().get(CommsTelemetry.GEN_AI_OUTPUT_TOKENS)).isNotNull();
-              assertThat(s.getAttributes().get(CommsTelemetry.OBSERVATORY_COST_USD)).isNotNull();
-              assertThat(s.getAttributes().get(CommsTelemetry.OBSERVATORY_FEATURE))
-                  .isEqualTo("draft_notice");
-            });
+        .allSatisfy(s -> {
+          assertThat(agentIds).contains(s.getParentSpanId());
+          assertThat(s.getAttributes().get(CommsTelemetry.GEN_AI_INPUT_TOKENS)).isNotNull();
+          assertThat(s.getAttributes().get(CommsTelemetry.GEN_AI_OUTPUT_TOKENS)).isNotNull();
+          assertThat(s.getAttributes().get(CommsTelemetry.OBSERVATORY_COST_USD)).isNotNull();
+          assertThat(s.getAttributes().get(CommsTelemetry.OBSERVATORY_FEATURE))
+              .isEqualTo("draft_notice");
+        });
 
     List<SpanData> publishSpans =
         spans.stream().filter(s -> "publish_notice".equals(s.getName())).toList();
@@ -197,11 +196,10 @@ class CommsTelemetryIntegrationTest {
         .filteredOn(
             s -> "approval_payload".equals(s.getAttributes().get(CommsTelemetry.MESH_RESULT)))
         .singleElement()
-        .satisfies(
-            s -> {
-              assertThat(s.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
-              assertThat(s.getStatus().getDescription()).isEmpty();
-            });
+        .satisfies(s -> {
+          assertThat(s.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
+          assertThat(s.getStatus().getDescription()).isEmpty();
+        });
 
     // Strict allowlist + zero secret/PII/prompt/completion/token leakage across every span.
     String tokenSignature = approvalToken.split("\\.")[2];
@@ -218,27 +216,24 @@ class CommsTelemetryIntegrationTest {
     for (SpanData span : spans) {
       dump.append(span.getName()).append(' ').append(span.getStatus().getDescription()).append(' ');
       span.getAttributes()
-          .forEach(
-              (key, value) -> {
-                assertThat(TelemetryRedaction.SPAN_KEYS).contains(key.getKey());
-                dump.append(key.getKey()).append('=').append(value).append(' ');
-              });
+          .forEach((key, value) -> {
+            assertThat(TelemetryRedaction.SPAN_KEYS).contains(key.getKey());
+            dump.append(key.getKey()).append('=').append(value).append(' ');
+          });
       span.getResource()
           .getAttributes()
-          .forEach(
-              (key, value) -> {
-                assertThat(TelemetryRedaction.RESOURCE_KEYS).contains(key.getKey());
-                dump.append(key.getKey()).append('=').append(value).append(' ');
-              });
+          .forEach((key, value) -> {
+            assertThat(TelemetryRedaction.RESOURCE_KEYS).contains(key.getKey());
+            dump.append(key.getKey()).append('=').append(value).append(' ');
+          });
       for (EventData event : span.getEvents()) {
         dump.append(event.getName()).append(' ');
         event
             .getAttributes()
-            .forEach(
-                (key, value) -> {
-                  assertThat(TelemetryRedaction.EVENT_KEYS).contains(key.getKey());
-                  dump.append(key.getKey()).append('=').append(value).append(' ');
-                });
+            .forEach((key, value) -> {
+              assertThat(TelemetryRedaction.EVENT_KEYS).contains(key.getKey());
+              dump.append(key.getKey()).append('=').append(value).append(' ');
+            });
       }
     }
     String dumped = dump.toString();
@@ -251,10 +246,7 @@ class CommsTelemetryIntegrationTest {
     assertThat(metrics)
         .extracting(MetricData::getName)
         .contains(
-            "gen_ai.client.token.usage",
-            "mesh.llm.cost",
-            "mesh.side_effects",
-            "mesh.a2a.errors");
+            "gen_ai.client.token.usage", "mesh.llm.cost", "mesh.side_effects", "mesh.a2a.errors");
     for (MetricData metric : metrics) {
       for (var point : metric.getData().getPoints()) {
         for (AttributeKey<?> key : point.getAttributes().asMap().keySet()) {

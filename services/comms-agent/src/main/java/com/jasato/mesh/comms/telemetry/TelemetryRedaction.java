@@ -71,6 +71,9 @@ public final class TelemetryRedaction {
 
   public static final Set<String> EVENT_KEYS = Set.of("exception.type");
 
+  public static final Set<String> DROP_EVENT_NAMES =
+      Set.of("gen_ai.content.prompt", "gen_ai.content.completion", "gen_ai.choice");
+
   public static final Set<String> METRIC_KEYS =
       Set.of(
           "a2a.method.name",
@@ -136,11 +139,9 @@ public final class TelemetryRedaction {
       case DOUBLE -> builder.put(AttributeKey.doubleKey(name), (Double) value);
       case STRING_ARRAY -> {
         List<String> items = (List<String>) value;
-        builder.put(
-            AttributeKey.stringArrayKey(name), Collections.nCopies(items.size(), REDACTED));
+        builder.put(AttributeKey.stringArrayKey(name), Collections.nCopies(items.size(), REDACTED));
       }
-      case BOOLEAN_ARRAY ->
-          builder.put(AttributeKey.booleanArrayKey(name), (List<Boolean>) value);
+      case BOOLEAN_ARRAY -> builder.put(AttributeKey.booleanArrayKey(name), (List<Boolean>) value);
       case LONG_ARRAY -> builder.put(AttributeKey.longArrayKey(name), (List<Long>) value);
       case DOUBLE_ARRAY -> builder.put(AttributeKey.doubleArrayKey(name), (List<Double>) value);
       default -> builder.put(AttributeKey.stringKey(name), REDACTED);
@@ -153,21 +154,18 @@ public final class TelemetryRedaction {
     Attributes attributes = redactAttributes(span.getAttributes(), SPAN_KEYS);
     List<EventData> events =
         span.getEvents().stream()
-            .map(
-                event ->
-                    EventData.create(
-                        event.getEpochNanos(),
-                        "exception".equals(event.getName())
-                            ? "exception"
-                            : safeName(event.getName()),
-                        redactAttributes(event.getAttributes(), EVENT_KEYS)))
+            .filter(event -> !DROP_EVENT_NAMES.contains(event.getName()))
+            .map(event ->
+                EventData.create(
+                    event.getEpochNanos(),
+                    "exception".equals(event.getName()) ? "exception" : safeName(event.getName()),
+                    redactAttributes(event.getAttributes(), EVENT_KEYS)))
             .toList();
     List<LinkData> links =
         span.getLinks().stream()
-            .map(
-                link ->
-                    LinkData.create(
-                        link.getSpanContext(), redactAttributes(link.getAttributes(), SPAN_KEYS)))
+            .map(link ->
+                LinkData.create(
+                    link.getSpanContext(), redactAttributes(link.getAttributes(), SPAN_KEYS)))
             .toList();
     Resource resource =
         Resource.create(

@@ -55,6 +55,7 @@ def _span(**overrides: object) -> ReadableSpan:
                 1,
             ),
             Event("gen_ai.content.prompt", {"prompt": "NIF 12345678Z"}, 2),
+            Event("mesh.checkpoint", {"detail": "free text"}, 3),
         ],
         "links": [Link(CONTEXT, {"temporalWorkflowID": "incident-1", "note": "free text"})],
         "kind": SpanKind.CLIENT,
@@ -92,7 +93,7 @@ def test_events_keep_their_name_and_exception_type_only() -> None:
     events = redact_span(_span()).events
     assert [(e.name, dict(e.attributes or {})) for e in events] == [
         ("exception", {"exception.type": "ValueError"}),
-        ("gen_ai.content.prompt", {}),
+        ("mesh.checkpoint", {}),
     ]
 
 

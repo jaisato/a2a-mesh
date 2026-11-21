@@ -69,7 +69,7 @@ public class VersionGatedMessageController extends MessageController {
     Context parent = telemetry.extract(headers);
     Span span = telemetry.startA2aServer(parent, method);
     Context spanContext = parent.with(span);
-    telemetry.bindMessage(messageId, spanContext);
+    boolean bound = false;
     try (Scope ignored = spanContext.makeCurrent()) {
       String version = headers.getFirst(A2AHeaders.A2A_VERSION);
       if (version == null || !V1_0.matcher(version.trim()).matches()) {
@@ -81,6 +81,10 @@ public class VersionGatedMessageController extends MessageController {
                 "This agent only supports A2A-Version 1.0; a missing header means 0.3",
                 null));
       }
+      if ("SendMessage".equals(method) && messageId != null && !messageId.isBlank()) {
+        telemetry.bindMessage(messageId, spanContext);
+        bound = true;
+      }
       String response = super.handleRequest(body, headers);
       recordResponse(span, method, response);
       return response;
@@ -88,7 +92,9 @@ public class VersionGatedMessageController extends MessageController {
       telemetry.recordA2aError(span, method, e.getClass().getSimpleName());
       throw e;
     } finally {
-      telemetry.unbindMessage(messageId, spanContext);
+      if (bound) {
+        telemetry.unbindMessage(messageId, spanContext);
+      }
       span.end();
     }
   }

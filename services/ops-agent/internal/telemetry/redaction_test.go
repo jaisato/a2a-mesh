@@ -62,6 +62,9 @@ func TestRedactionDropsDisallowedKeysAndScrubsTextAndIdentities(t *testing.T) {
 		attribute.String("exception.type", "PermissionDenied"),
 		attribute.String("exception.message", "leaked secret text"),
 	))
+	span.AddEvent("gen_ai.content.prompt", trace.WithAttributes(
+		attribute.String("gen_ai.prompt", "dropped content event"),
+	))
 	span.AddEvent("custom event with NIF 12345678Z", trace.WithAttributes(
 		attribute.String("exception.type", "Custom"),
 	))
@@ -160,10 +163,10 @@ func TestBatchRedactingProcessorFlushes(t *testing.T) {
 	if err := proc.ForceFlush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	spans := exp.GetSpans()
 	if err := tp.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	spans := exp.GetSpans()
 	if len(spans) != 1 {
 		t.Fatalf("got %d spans, want 1", len(spans))
 	}

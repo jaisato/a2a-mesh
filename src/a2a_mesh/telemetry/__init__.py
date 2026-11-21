@@ -31,10 +31,13 @@ __all__ = ["build_providers", "configure", "exports"]
 
 def exports(signal: str, env: Mapping[str, str]) -> bool:
     """Whether ``signal`` (``TRACES`` or ``METRICS``) has an OTLP endpoint and is not ``none``."""
-    endpoint = env.get(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or env.get(
-        "OTEL_EXPORTER_OTLP_ENDPOINT"
-    )
-    return bool(endpoint) and env.get(f"OTEL_{signal}_EXPORTER", "otlp") != "none"
+    endpoint = (
+        env.get(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT")
+        or env.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+        or ""
+    ).strip()
+    mode = env.get(f"OTEL_{signal}_EXPORTER", "otlp").strip()
+    return bool(endpoint) and mode != "none"
 
 
 def build_providers(

@@ -21,6 +21,7 @@ from opentelemetry.trace import Link, Status, StatusCode
 from opentelemetry.util.types import AttributeValue
 
 __all__ = [
+    "DROP_EVENT_NAMES",
     "EVENT_KEYS",
     "METRIC_KEYS",
     "REDACTED",
@@ -30,6 +31,7 @@ __all__ = [
     "redact_attributes",
     "redact_span",
     "safe_name",
+    "safe_value",
 ]
 
 REDACTED: Final = "redacted"
@@ -93,6 +95,9 @@ SPAN_KEYS: Final = frozenset(
 )
 
 EVENT_KEYS: Final = frozenset({"exception.type"})
+DROP_EVENT_NAMES: Final = frozenset(
+    {"gen_ai.content.prompt", "gen_ai.content.completion", "gen_ai.choice"}
+)
 
 # The attributes the mesh's own instruments use (telemetry.metrics); a View keeps only these.
 METRIC_KEYS: Final = frozenset(
@@ -121,9 +126,14 @@ _NAME: Final = re.compile(r"[A-Za-z0-9_.:/@+ -]{1,128}")
 _IDENTITY: Final = re.compile(r"\b(?:\d{8}[A-Z]|[XYZ]\d{7}[A-Z]|ES\d{22})\b", re.IGNORECASE)
 
 
+def safe_value(value: str) -> str:
+    """A short identifier or code without free text or Spanish identity shapes, or ``redacted``."""
+    return value if _VALUE.fullmatch(value) and not _IDENTITY.search(value) else REDACTED
+
+
 def _value(value: AttributeValue) -> AttributeValue:
     if isinstance(value, str):
-        return value if _VALUE.fullmatch(value) and not _IDENTITY.search(value) else REDACTED
+        return safe_value(value)
     if isinstance(value, bool | int | float):
         return value
     if isinstance(value, list | tuple):
@@ -168,7 +178,7 @@ def redact_span(span: ReadableSpan) -> ReadableSpan:
         parent=span.parent,
         resource=_resource(span.resource),
         attributes=redact_attributes(span.attributes),
-        events=[_event(event) for event in span.events],
+        events=[_event(event) for event in span.events if event.name not in DROP_EVENT_NAMES],
         links=[_link(link) for link in span.links],
         kind=span.kind,
         status=Status(status.status_code) if status.status_code is StatusCode.ERROR else status,

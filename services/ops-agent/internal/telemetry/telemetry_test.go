@@ -51,6 +51,8 @@ func TestEndpointsAndSamplers(t *testing.T) {
 		"parentbased_traceidratio": {"OTEL_TRACES_SAMPLER": "parentbased_traceidratio", "OTEL_TRACES_SAMPLER_ARG": "bad"},
 		"clamped_low":              {"OTEL_TRACES_SAMPLER": "traceidratio", "OTEL_TRACES_SAMPLER_ARG": "-2"},
 		"clamped_high":             {"OTEL_TRACES_SAMPLER": "traceidratio", "OTEL_TRACES_SAMPLER_ARG": "9"},
+		"nan":                      {"OTEL_TRACES_SAMPLER": "traceidratio", "OTEL_TRACES_SAMPLER_ARG": "NaN"},
+		"inf":                      {"OTEL_TRACES_SAMPLER": "traceidratio", "OTEL_TRACES_SAMPLER_ARG": "+Inf"},
 	} {
 		if Sampler(envMap(values)) == nil {
 			t.Fatalf("%s sampler is nil", name)

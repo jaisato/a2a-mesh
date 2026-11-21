@@ -29,6 +29,9 @@ Guía operativa de trazas y métricas OpenTelemetry en `a2a-mesh` ([ADR-0010](ad
 
 - Frontera A2A: `SendMessage`, `GetTask`, `CancelTask`, `ListTasks` (`a2a.method.name`, `a2a.protocol.version=1.0`,
   `a2a.task.id`, `a2a.task.state`).
+- Flujo duradero Temporal: `StartWorkflow:IncidentResponseWorkflow` y `invoke_workflow IncidentResponseWorkflow`
+  (con las actividades `gather_context`, `diagnose`, `plan_actions`, `delegate_notice`, `delegate_ticket`,
+  `open_review`, `side_effect`, `report_reviewed`).
 - Ejecución de agentes y modelos: `invoke_agent <agente>`, `chat <modelo>` (`gen_ai.request.model`,
   `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `observatory.cost.usd`,
   `observatory.feature`).
@@ -54,7 +57,7 @@ IBAN y mensajes de excepción **nunca** salen en trazas ni métricas:
 |---|---|---|---|
 | `mesh.incidents.started` | Counter `{incident}` | — | `diagnosis-worker` |
 | `mesh.incidents.completed` | Counter `{incident}` | `mesh.outcome` | `diagnosis-worker` |
-| `mesh.review.wait` | Histogram `s` | — | `diagnosis-worker` |
+| `mesh.review.wait` | Histogram `s` | `mesh.outcome` | `diagnosis-worker` |
 | `mesh.escalations` | Counter `{escalation}` | `mesh.stage` (`reminded`, `escalated`, `expired`) | `diagnosis-worker` |
 | `mesh.side_effects` | Counter `{effect}` | `mesh.skill`, `mesh.result` | `diagnosis-worker`, `comms-agent`, `ops-agent` |
 | `gen_ai.client.token.usage` | Histogram `{token}` | `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.token.type`, `observatory.feature` | `diagnosis-worker`, `comms-agent` |
@@ -88,8 +91,8 @@ make down-observability
 1. Copia el campo `trace_id` del artefacto `incident-report.v2` (o el que imprime `make trace-check`) y búscalo en
    Jaeger UI (`Search` → `Lookup by Trace ID`).
 2. La raíz es `mesh-diagnosis-agent` (`SendMessage` → `StartWorkflow:IncidentResponseWorkflow`).
-3. Bajo ella cuelga `mesh-diagnosis-worker` (`RunWorkflow` y cada actividad: `gather_context`, `diagnose`, `plan_actions`,
-   `delegate_notice`, `delegate_ticket`, `open_review`, `side_effect`, `report_reviewed`).
+3. Bajo ella cuelga `mesh-diagnosis-worker` (`invoke_workflow IncidentResponseWorkflow` y cada actividad: `gather_context`,
+   `diagnose`, `plan_actions`, `delegate_notice`, `delegate_ticket`, `open_review`, `side_effect`, `report_reviewed`).
 4. De `gather_context` cuelgan los spans de `mesh-tools` (`tools/call` y `execute_tool`); de las delegaciones y efectos
    cuelgan `mesh-comms-agent` (`SendMessage` → `invoke_agent comms-agent` → `chat <modelo>` / `publish_notice`) y
    `mesh-ops-agent` (`SendMessage` → `invoke_agent ops-agent` → `open_ticket`).

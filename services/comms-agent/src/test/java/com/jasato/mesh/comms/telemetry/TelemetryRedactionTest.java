@@ -35,6 +35,7 @@ class TelemetryRedactionTest {
                 .put("deployment.environment.name", "test")
                 .put("secret.token", "eyJ-secret")
                 .build());
+    List<SpanData> finished;
     try (SdkTracerProvider provider =
         SdkTracerProvider.builder()
             .setResource(resource)
@@ -74,14 +75,18 @@ class TelemetryRedactionTest {
               .put("exception.stacktrace", "stack")
               .build());
       span.addEvent(
+          "gen_ai.content.prompt",
+          Attributes.builder().put("gen_ai.prompt", "dropped content event").build());
+      span.addEvent(
           "custom event with spaces and 12345678Z",
           Attributes.builder().put("exception.type", "CustomError").build());
       span.setStatus(StatusCode.ERROR, "secret failure message");
       span.end();
+      finished = List.copyOf(memory.getFinishedSpanItems());
     }
 
-    assertThat(memory.getFinishedSpanItems()).hasSize(1);
-    SpanData exported = memory.getFinishedSpanItems().getFirst();
+    assertThat(finished).hasSize(1);
+    SpanData exported = finished.getFirst();
     assertThat(exported.getName()).isEqualTo("SendMessage");
     assertThat(exported.getStatus().getStatusCode()).isEqualTo(StatusCode.ERROR);
     assertThat(exported.getStatus().getDescription()).isEmpty();
@@ -151,6 +156,7 @@ class TelemetryRedactionTest {
   void batchProcessorRedactsAndFlushesCleanly() {
     InMemorySpanExporter memory = InMemorySpanExporter.create();
     RedactingSpanProcessor processor = RedactingSpanProcessor.batch(memory);
+    List<SpanData> finished;
     try (SdkTracerProvider provider =
         SdkTracerProvider.builder().addSpanProcessor(processor).build()) {
       Span span = provider.get("test").spanBuilder("publish_notice").startSpan();
@@ -158,14 +164,10 @@ class TelemetryRedactionTest {
       span.setAttribute("approval.token", "eyJ-never");
       span.end();
       assertThat(processor.forceFlush().join(5, TimeUnit.SECONDS).isSuccess()).isTrue();
+      finished = List.copyOf(memory.getFinishedSpanItems());
     }
-    assertThat(memory.getFinishedSpanItems()).hasSize(1);
-    assertThat(
-            memory
-                .getFinishedSpanItems()
-                .getFirst()
-                .getAttributes()
-                .get(AttributeKey.stringKey("approval.token")))
+    assertThat(finished).hasSize(1);
+    assertThat(finished.getFirst().getAttributes().get(AttributeKey.stringKey("approval.token")))
         .isNull();
   }
 }

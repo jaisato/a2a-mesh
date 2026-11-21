@@ -1,7 +1,7 @@
 """A2A server spans for ``a2a-sdk``: ``a2a.server`` named after the method, then ``invoke_agent``.
 
 The SDK's own instrumentation names spans after its functions and is switched off
-(``OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=false``, set by ``a2a_mesh.telemetry``). This handler
+(``OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=false``, set by ``a2a_mesh.__init__``). This handler
 continues the caller's W3C trace from the request headers the JSON-RPC dispatcher keeps in the call
 context, opens ``SendMessage`` or ``GetTask`` (``a2a.method.name``, the task id and its state) and,
 for a message, ``invoke_agent <agent>`` around the agent's executor. A failure is its error class in
