@@ -75,3 +75,31 @@ type TicketRef struct {
 	Status      string `json:"status"`
 	OpenedAt    string `json:"opened_at"`
 }
+
+// OpenTicketInput is the open-ticket-input.v1 payload of the open_ticket skill: the proposal the
+// human approved and the compact JWS approval token over it.
+type OpenTicketInput struct {
+	ActionID string         `json:"action_id"`
+	Proposal TicketProposal `json:"proposal"`
+	Approval string         `json:"approval"`
+}
+
+// ApprovalClaims are the approval-claims.v1 claims of an approval token.
+type ApprovalClaims struct {
+	Issuer   string      `json:"iss"`
+	Subject  string      `json:"sub"`
+	Audience []string    `json:"aud"`
+	IAT      int64       `json:"iat"`
+	Exp      int64       `json:"exp"`
+	JTI      string      `json:"jti"`
+	Roles    []string    `json:"roles"`
+	Act      ApprovalAct `json:"act"`
+}
+
+// ApprovalAct binds an approval to one incident, action, skill and exact payload.
+type ApprovalAct struct {
+	IncidentID    string `json:"incident_id"`
+	ActionID      string `json:"action_id"`
+	Skill         string `json:"skill"`
+	PayloadSHA256 string `json:"payload_sha256"`
+}

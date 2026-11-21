@@ -258,8 +258,9 @@ async def test_a_legacy_protocol_interface_is_refused(key: TestKey) -> None:
 def test_repository_registry_config_loads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MESH_REGISTRY_FILE", raising=False)
     config = load_registry_config(default_registry_path())
-    assert [agent.name for agent in config.agents] == ["comms-agent"]
+    assert [agent.name for agent in config.agents] == ["comms-agent", "ops-agent"]
     assert config.agents[0].skills == {"draft_notice", "publish_notice"}
+    assert config.agents[1].skills == {"propose_ticket", "open_ticket"}
 
 
 @pytest.mark.parametrize(

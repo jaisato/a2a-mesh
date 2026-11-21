@@ -1,7 +1,10 @@
 # Only for `make conformance`: the A2A TCK's executor scenarios (messageId prefix tck-*) on top of
 # compose.local.yaml. The agent refuses them unless MESH_ENV is local or test; `make conformance`
-# recreates comms-agent without this file when the TCK ends.
+# recreates comms-agent and ops-agent without this file when the TCK ends.
 services:
   comms-agent:
+    environment:
+      MESH_A2A_CONFORMANCE_SCENARIOS: "true"
+  ops-agent:
     environment:
       MESH_A2A_CONFORMANCE_SCENARIOS: "true"

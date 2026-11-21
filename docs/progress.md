@@ -9,7 +9,7 @@
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | fusionada (#6) | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
 | 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | pendiente | — |
 | 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
-| 3 Go, seguridad e integración | 8 `feat/ops-agent` | pendiente | — |
+| 3 Go, seguridad e integración | 8 `feat/ops-agent` | en revisión | `make ci` verde en local tras la revisión: pytest 652 tests, Maven 430 tests (1 omitido) con JaCoCo al 96,2 % de líneas y 92,9 % de ramas, Go 94,3 % de sentencias con `-race` (Postgres real con Testcontainers), `repo-checks` sin fugas; `make audit` y `govulncheck -test` sin vulnerabilidades; `make keys up check conformance down` completo (el TCK solo falla en lo esperado): tarjeta de `ops` verificada con `a2a-sdk`, `-32009` sin cabecera, `propose_ticket` → P2 `infrastructure`, `open_ticket` dos veces → el mismo `ticket_id`, propuesta alterada rechazada (`approval_payload`); TCK MUST contra `ops`: 55 en verde y solo el falso positivo DM-SERIAL-001; test de doble entrega: 16 entregas paralelas → 1 ticket en memoria y en Postgres, 8 por HTTP → 1 ticket; `dedupe_key` recalculada, conflictos solo por contenido, historial sin token ni entrada, tareas acotadas |
 | 3 Go, seguridad e integración | 9 `feat/security` | pendiente | — |
 | 3 Go, seguridad e integración | 10 legacy-to-ai `feat/support-tickets` | pendiente | — |
 | 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | pendiente | — |
@@ -78,6 +78,34 @@ con `docker buildx imagetools inspect`; la heurística de inyección es defensa 
 timeout del LLM no cuenta tokens aunque el proveedor pueda cobrarlos. `compose.yaml` no arranca solo: Compose monta el
 secreto 0600 con el dueño del host y la imagen corre como uid 10001, así que hoy solo funciona con el `user:` de
 `compose.local.yaml`; los secretos de producción con su propietario llegan con la PR 15 del plan.
+
+**Ops (PR 8 del plan)**: servidor A2A v1.0 en Go con `a2a-go` v2.8.0 (2026-11-06; la v2.9.0 del 17-11 cae dentro de la
+ventana de dos semanas) y las mismas reglas HTTP que `comms`, determinista y sin LLM
+([ADR-0006](adr/0006-agente-de-operaciones-determinista.md)). `propose_ticket` aplica reglas versionadas en un fichero
+JSON (categoría por causa, prioridad por gravedad × líneas × hora punta en Madrid, plantillas es/ca/en, `dedupe_key` por
+incidencia y categoría); `open_ticket`, el primer efecto lateral, verifica el token de aprobación contra un JWKS fijado y
+lo liga a acción, incidencia y SHA-256 JCS de la propuesta tal como llega antes de abrir nada. Matriz de verificación en
+verde, con un código fijo por caso y `TASK_STATE_REJECTED`: algoritmo distinto (`none`, HS256, ES384, ES512), `kid`
+desconocido, `kid` fijado con otra clave, claims alterados, claims fuera de contrato, caducada (también justo en el
+margen de 60 s), emitida en el futuro, vida de más de 900 s, otra audiencia, sin rol `incident-approver`, otra skill,
+otra acción, otra incidencia, payload alterado, JWS mal formado, `jti` reutilizado para otra propuesta y otra propuesta
+con la misma `dedupe_key`. Idempotencia: la reentrega con el mismo token, una segunda aprobación y la misma propuesta
+reserializada (otro orden de claves y escapes) devuelven el mismo `ticket-ref.v1`. La tarjeta firmada por `a2acrypto`
+verifica en Python y Java (`go-signed-card.json`), y Go verifica las de Java y Python y los cinco vectores oficiales.
+Imagen de 21,8 MB (binario estático sobre `scratch`, uid 10001); el contenedor usa unos 8 MiB de 64.
+
+TCK contra `ops` (mismo commit y nivel que en la PR 4, 2026-11-21): 66 tests pasan, 1 falla y 168 se omiten; por requisito
+MUST, 55 en verde, 1 fallido, 36 omitidos y 22 sin test, igual que `comms`. El fallo es el mismo DM-SERIAL-001 sobre las
+claves de `mesh.usage`. La primera pasada encontró dos diferencias reales, ya corregidas: `GetExtendedAgentCard` debía
+responder `-32004` (la tarjeta no la ofrece) y `ListTasks` fallaba porque el almacén de tareas del SDK exige un dueño
+autenticado (hasta la PR 9 todas las tareas son de `anonymous`, como `comms` con la autorización desactivada).
+
+Limitaciones de la PR 8 del plan: la PR 6 aún no está en `main`, así que en Compose `ops` usa el almacén en memoria
+(`MESH_ENV=local`) y el de Postgres solo se prueba con Testcontainers; con la base de la PR 6 basta con fijar
+`MESH_TICKET_DATABASE_URL`. El aprobador es una clave de test de `make keys` hasta que la PR 7 fije la de la consola; sin
+OAuth2 hasta la PR 9; `legacy-to-ai` es solo el esqueleto del puerto hasta la PR 11; el orquestador todavía no delega
+`propose_ticket` (el grafo la marca como pendiente). En `a2a-go` v2.8.0, un `CancelTask` que llega justo cuando la
+ejecución está terminando puede recibir `TaskNotCancelable` (TODO del propio SDK); el cliente reintenta.
 
 **Diagnosis (PR 5 del plan)**: servidor A2A v1.0 en Python (`a2a-sdk` 1.3.0) con el grafo LangGraph 1.2.20
 `gather_context → diagnose → plan_actions → delegate_drafts → report`, `mesh-tools` (MCP 2026-07-28 sin estado, `mcp`

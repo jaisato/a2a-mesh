@@ -16,3 +16,14 @@ regexes = ['''^(?:[0-9a-f]{63,64}|[0-9A-F]{64})$''']
 [[allowlists]]
 description = "TEST-ONLY P-256 key of the Agent Card signing interop vectors: public by design, signs nothing real"
 paths = ['''^contracts/fixtures/agent-card-signing/test-key\.pem$''']
+
+[[allowlists]]
+description = "ops-agent rule tests: the expected dedupe_key is the SHA-256 hex of synthetic {incident_id, category}, not a credential"
+condition = "AND"
+paths = ['''^services/ops-agent/internal/tickets/propose_test\.go$''']
+regexTarget = "secret"
+regexes = ['''^[0-9a-f]{64}$''']
+
+[[allowlists]]
+description = "TEST-ONLY approver key and the approval token it signed: the interop vector of scripts/gen-approval-vectors.py, public by design"
+paths = ['''^contracts/fixtures/approval-signing/test-approver-key\.pem$''', '''^contracts/fixtures/approval-signing/vectors\.json$''']

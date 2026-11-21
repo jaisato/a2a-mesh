@@ -3,6 +3,7 @@
 #   docker compose --env-file docker/versions.env [--env-file .env.local] \
 #     -f compose.yaml -f compose.local.yaml ...
 # The services reach each other on the default network by service name (http://comms-agent:8080).
+# Images are tagged with the project name (COMPOSE_PROJECT_NAME, default a2a-mesh; make exports it).
 name: a2a-mesh
 
 # Hardening every service gets: merge it with `<<: *hardened`.
@@ -23,7 +24,7 @@ services:
       args:
         MAVEN_IMAGE: ${MAVEN_IMAGE:?pass --env-file docker/versions.env (use make)}
         JRE_IMAGE: ${JRE_IMAGE:?pass --env-file docker/versions.env (use make)}
-    image: a2a-mesh/comms-agent:local
+    image: a2a-mesh/comms-agent:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     mem_limit: 512m
     environment:
       # Unset means production, which refuses the fake LLM; compose.local.yaml sets local.
@@ -46,6 +47,36 @@ services:
       start_period: 60s
       retries: 3
 
+  ops-agent:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: services/ops-agent/Dockerfile
+      args:
+        GO_IMAGE: ${GO_IMAGE:?pass --env-file docker/versions.env (use make)}
+    image: a2a-mesh/ops-agent:${COMPOSE_PROJECT_NAME:-a2a-mesh}
+    mem_limit: 64m
+    environment:
+      # Unset means production, which refuses the in-memory ticket store and the TCK scenarios.
+      MESH_ENV: ${MESH_ENV:-production}
+      OPS_AGENT_ADDR: ":8080"
+      MESH_AGENT_PUBLIC_URL: http://ops-agent:8080
+      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/ops_agent_signing_key
+      MESH_APPROVAL_JWKS_FILE: /run/secrets/ops_approval_jwks
+      # Empty selects the in-memory store (local and test only). The Postgres store takes a URL
+      # here (postgres://user:password@host:5432/db); compose gets a database for ops once the
+      # stack's Postgres service exists (PR 6).
+      MESH_TICKET_DATABASE_URL: ${MESH_TICKET_DATABASE_URL:-}
+    secrets:
+      - ops_agent_signing_key
+      - ops_approval_jwks
+    healthcheck:
+      test: ["CMD", "/ops-agent", "-healthcheck"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
   # The Python image serves both of the next services; only the command differs.
   mesh-tools:
     <<: *hardened
@@ -55,7 +86,7 @@ services:
       args:
         UV_IMAGE: ${UV_IMAGE:?pass --env-file docker/versions.env (use make)}
         PYTHON_IMAGE: ${PYTHON_IMAGE:?pass --env-file docker/versions.env (use make)}
-    image: a2a-mesh/python:local
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     command: ["mesh-tools"]
     mem_limit: 128m  # about 56 MiB in use after the five scenarios
     environment:
@@ -73,7 +104,7 @@ services:
   diagnosis-agent:
     <<: *hardened
     build: *python-build
-    image: a2a-mesh/python:local
+    image: a2a-mesh/python:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     command: ["diagnosis-agent"]
     mem_limit: 256m  # about 117 MiB in use after the five scenarios
     depends_on:
@@ -106,6 +137,12 @@ secrets:
     file: .local/keys/comms-agent.pem
   diagnosis_agent_signing_key:
     file: .local/keys/diagnosis-agent.pem
+  ops_agent_signing_key:
+    file: .local/keys/ops-agent.pem
+  # Public JWKS of the console's approval key (PR 7). Absent, the stack does not start: it never
+  # falls back to a test key. compose.local.yaml points it at the test approver of `make keys`.
+  ops_approval_jwks:
+    file: .local/keys/console-approver.jwks.json
   # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).
   mesh_trust:
     file: .local/keys/trust.json

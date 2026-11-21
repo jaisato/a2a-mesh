@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mesh.jasato.com/contracts/open-ticket-input.v1.schema.json",
+  "title": "OpenTicketInput",
+  "description": "Input of the ops agent's open_ticket skill, the mesh's first side effect: the exact ticket proposal the human approved and the approval token (compact JWS, ES256) the console signed over it. The schema only bounds the token's shape; ops verifies its signature against a pinned key and binds its claims (approval-claims.v1) to action_id and to the JCS SHA-256 of `proposal` as received before opening anything.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action_id", "proposal", "approval"],
+  "properties": {
+    "action_id": { "$ref": "action-plan.v1.schema.json#/$defs/action_id" },
+    "proposal": { "$ref": "ticket-proposal.v1.schema.json" },
+    "approval": {
+      "description": "Compact JWS (RFC 7515): base64url header, payload and an 86-character ES256 signature (64 bytes, R || S).",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$"
+    }
+  }
+}
