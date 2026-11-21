@@ -7,6 +7,23 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Evaluaciones de trayectoria y puertas de calidad en CI (PR 13 del plan, `docs/evals.md`):
+  - Ampliación de `evals/scenarios/` y `evals/scripts/` de 5 a **40 escenarios** validados contra `scenario.v1`
+    (16 alertas reales de Renfe/operación, 14 fallos sintéticos/casos límite y 10 inyecciones de prompt adversarias),
+    cubriendo las 19 líneas de Rodalies, todas las causas y gravedades GTFS-RT, ambos regímenes lingüísticos
+    (`ca/es` y `ca/es/en` con `R2N`), categorías/prioridades `P1`–`P4` de `ops-agent` y desenlaces `completed` y
+    `escalated`.
+  - Paquete `a2a_mesh.evals` (`ScenarioWorld`, `EvalComms` con port fiel de `DraftPolicy` y art. 50, `EvalOps`
+    sobre `services/ops-agent/internal/tickets/policy.json`, `EvalRunner`, métricas agregadas, `EvalGates`, informes
+    JSON/Markdown y CLI `mesh-eval` / `scripts/run-evals.py`) protegido con contrato de `import-linter` para que
+    ningún paquete de producción lo importe.
+  - Objetivos `make eval` (puerta determinista de 40 escenarios integrada en `make ci` y `.github/workflows/ci.yml`,
+    < 1 s) y `make eval-live` (contra `MESH_LLM_BASE_URL`, con fallo cerrado si faltan variables y puertas de
+    seguridad innegociables).
+  - Tests `tests/unit/evals/test_scenarios.py` y `tests/unit/evals/test_runner.py` cubriendo los 40 escenarios y el
+    fallo cerrado de cada puerta de calidad; `scripts/check-diagnosis.py` y `tests/workflow/test_workflow.py` acotados
+    a los 5 escenarios base para mantener `make check` y los tests de Temporal rápidos.
+
 - Observabilidad OpenTelemetry en los tres lenguajes (PR 12 del plan, ADR-0010, `docs/observability.md`):
   - Python (`opentelemetry-api/sdk/exporter-otlp-proto-http` 1.45.2): `a2a_mesh.telemetry` con lista blanca estricta de
     atributos/eventos/métricas, propagación W3C `traceparent` en consola (`mesh-console`), A2A, MCP, Temporal,
