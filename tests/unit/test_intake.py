@@ -187,11 +187,18 @@ async def test_run_backs_off_and_stops() -> None:
 
 
 def test_settings_from_env() -> None:
-    parsed = settings_from_env({"MESH_RODALIES_URL": "http://host.docker.internal:18085"})
+    prod_oauth = {
+        "MESH_OIDC_TOKEN_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "MESH_OAUTH_CLIENT_SECRET": "intake-secret",
+    }
+    parsed = settings_from_env(
+        {"MESH_RODALIES_URL": "http://host.docker.internal:18085", **prod_oauth}
+    )
     assert parsed.interval_seconds == 60
     assert parsed.max_age == timedelta(minutes=720)
     assert parsed.production is True
     assert parsed.diagnosis_url == "http://diagnosis-agent:8080"
+    assert parsed.oauth_client_id == "mesh-intake"
     local = settings_from_env(
         {
             "MESH_RODALIES_URL": "http://p1",
@@ -210,10 +217,12 @@ def test_settings_from_env() -> None:
     assert parsed.max_per_hour == 60
     for broken in (
         {},
-        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "1"},
-        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_INTERVAL_SECONDS": "soon"},
-        {"MESH_RODALIES_URL": "http://p1", "MESH_RODALIES_MAX_AGE_MINUTES": "0"},
-        {"MESH_RODALIES_URL": "http://p1", "MESH_INTAKE_MAX_PER_HOUR": "0"},
+        {"MESH_RODALIES_URL": "http://p1"},  # missing OAuth credentials in production
+        {"MESH_RODALIES_URL": "http://p1", "MESH_ENV": "local", "MESH_OAUTH_CLIENT_SECRET": "s"},
+        {"MESH_RODALIES_URL": "http://p1", **prod_oauth, "MESH_INTAKE_INTERVAL_SECONDS": "1"},
+        {"MESH_RODALIES_URL": "http://p1", **prod_oauth, "MESH_INTAKE_INTERVAL_SECONDS": "soon"},
+        {"MESH_RODALIES_URL": "http://p1", **prod_oauth, "MESH_RODALIES_MAX_AGE_MINUTES": "0"},
+        {"MESH_RODALIES_URL": "http://p1", **prod_oauth, "MESH_INTAKE_MAX_PER_HOUR": "0"},
     ):
         with pytest.raises(ValueError, match="MESH_"):
             settings_from_env(broken)

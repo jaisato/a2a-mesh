@@ -8,6 +8,8 @@ import (
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
+
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/auth"
 )
 
 type clock struct{ now time.Time }
@@ -72,7 +74,7 @@ func TestTasksVersionsAndCopies(t *testing.T) {
 	}
 	task.Status.State = a2a.TaskStateCompleted // the caller's copy, not the store's
 	stored, _ := s.Get(t.Context(), "t1")
-	if stored.Task.Status.State != a2a.TaskStateWorking || stored.Version != 1 || stored.User != owner {
+	if stored.Task.Status.State != a2a.TaskStateWorking || stored.Version != 1 || stored.User != anonymousOwner {
 		t.Fatalf("stored = %+v", stored)
 	}
 	if _, err := s.Update(t.Context(), &taskstore.UpdateRequest{Task: task, PrevVersion: 7}); !errors.Is(err, taskstore.ErrConcurrentModification) {
@@ -141,5 +143,51 @@ func TestTasksListPagesNewestFirst(t *testing.T) {
 		if _, err := s.List(t.Context(), req); !errors.Is(err, a2a.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestTasksIsolateOwners(t *testing.T) {
+	c := &clock{now: time.Unix(1795158600, 0)}
+	s := NewTasks(10, time.Hour, c.Now)
+	ctxA := auth.WithCaller(t.Context(), auth.Caller{Subject: "sub-a"})
+	ctxB := auth.WithCaller(t.Context(), auth.Caller{Subject: "sub-b"})
+
+	if _, err := s.Create(ctxA, newTask("ta", a2a.TaskStateWorking)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create(ctxB, newTask("tb", a2a.TaskStateWorking)); err != nil {
+		t.Fatal(err)
+	}
+	gotA, err := s.Get(ctxA, "ta")
+	if err != nil || gotA.User != "sub-a" {
+		t.Fatalf("get own = %+v, %v", gotA, err)
+	}
+	if _, err := s.Get(ctxB, "ta"); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("cross get = %v, want ErrTaskNotFound", err)
+	}
+	if _, err := s.Update(ctxB, &taskstore.UpdateRequest{Task: newTask("ta", a2a.TaskStateCompleted), PrevVersion: 1}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("cross update = %v, want ErrTaskNotFound", err)
+	}
+	listA, err := s.List(ctxA, &a2a.ListTasksRequest{})
+	if err != nil || len(listA.Tasks) != 1 || listA.Tasks[0].ID != "ta" {
+		t.Fatalf("listA = %+v, %v", listA, err)
+	}
+
+	// Auth-required task store fails closed when no verified caller is in context.
+	strict := NewTasksWithAuth(10, time.Hour, c.Now, true)
+	if _, err := strict.Create(t.Context(), newTask("t-noauth", a2a.TaskStateWorking)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("strict unauth create = %v, want ErrUnauthenticated", err)
+	}
+	if _, err := strict.Create(ctxA, newTask("t-auth", a2a.TaskStateWorking)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := strict.Get(t.Context(), "t-auth"); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("strict unauth get = %v, want ErrTaskNotFound", err)
+	}
+	if _, err := strict.Update(t.Context(), &taskstore.UpdateRequest{Task: newTask("t-auth", a2a.TaskStateCompleted), PrevVersion: 1}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("strict unauth update = %v, want ErrTaskNotFound", err)
+	}
+	if _, err := strict.List(t.Context(), &a2a.ListTasksRequest{}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("strict unauth list = %v, want ErrUnauthenticated", err)
 	}
 }

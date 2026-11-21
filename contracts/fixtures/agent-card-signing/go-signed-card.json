@@ -19,12 +19,6 @@
     ],
     "description": "Proposes and opens Rodalies support tickets with deterministic, auditable rules (no LLM). Proposals are side-effect free; opening a ticket needs a human approval token bound to the exact proposal.",
     "name": "ops-agent",
-    "signatures": [
-      {
-        "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vb3BzLnRlc3QuaW52YWxpZC8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJraWQiOiJINXVOR0wwTVUzMHJ4dk43T05pU2g5MWJsUTJMVEJPNkdSdTkxNnA0Q3FNIiwidHlwIjoiSk9TRSJ9",
-        "signature": "_hxBZ81g23UcXkj6pzdpVvypT9n9IESmIIyLmZrjm3RhI35AWX4gQ_7xiO96Jdy06zWUCL2d6t9OaUYMxz8WPA"
-      }
-    ],
     "skills": [
       {
         "description": "Input: one data part with a propose-ticket-input.v1 payload and message metadata mesh.skill=propose_ticket. Output: a completed task with one ticket-proposal.v1 data part (category, priority and text from versioned rules; dedupe_key per incident and category) and mesh.usage (usage.v1, model rules, zero tokens) in the task metadata. No side effect.",
@@ -66,7 +60,49 @@
         ]
       }
     ],
-    "version": "0.1.0"
+    "version": "0.1.0",
+    "securitySchemes": {
+      "oauth2": {
+        "oauth2SecurityScheme": {
+          "description": "Keycloak OAuth2 client credentials",
+          "flows": {
+            "clientCredentials": {
+              "tokenUrl": "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token",
+              "scopes": {
+                "a2a:open_ticket": "Open an approved support ticket (side effect, requires human approval token)",
+                "a2a:propose_ticket": "Propose a deterministic support ticket (read-only)"
+              }
+            }
+          }
+        }
+      }
+    },
+    "securityRequirements": [
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:propose_ticket"
+            ]
+          }
+        }
+      },
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:open_ticket"
+            ]
+          }
+        }
+      }
+    ],
+    "signatures": [
+      {
+        "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vb3BzLnRlc3QuaW52YWxpZC8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJraWQiOiJINXVOR0wwTVUzMHJ4dk43T05pU2g5MWJsUTJMVEJPNkdSdTkxNnA0Q3FNIiwidHlwIjoiSk9TRSJ9",
+        "signature": "9eKOdKNHnKrCqgzpVNUus7_e1_f-3CKRVli92l-6UP34EcpCqeZUbAROVqGus3kmprtnsnyZ8XCLZ7Eam9JAQQ"
+      }
+    ]
   },
   "jwks": {
     "keys": [

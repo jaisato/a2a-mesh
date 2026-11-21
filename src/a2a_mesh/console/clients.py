@@ -15,6 +15,7 @@ import httpx
 
 from a2a_mesh.adapters.a2a_client import SKILL_METADATA_KEY, USAGE_METADATA_KEY
 from a2a_mesh.contracts import ContractError, validate
+from a2a_mesh.security import ClientCredentialsTokenSource, OAuth2TokenError
 from a2a_mesh.telemetry.spans import a2a_client, ainject_trace
 
 __all__ = [
@@ -31,6 +32,8 @@ __all__ = [
 ]
 
 _A2A_HEADERS: Final = {"A2A-Version": "1.0"}
+_SCOPE_DIAGNOSE: Final = "a2a:diagnose_incident"
+_SCOPE_REVIEW: Final = "a2a:review_incident"
 _TASK_NOT_FOUND_CODE: Final = -32001
 _MAX_INCIDENT_ID_LENGTH: Final = 64
 
@@ -137,9 +140,11 @@ class DiagnosisClient:
         self,
         base_url: str,
         *,
+        token_source: ClientCredentialsTokenSource | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = 30.0,
     ) -> None:
+        self._token_source = token_source
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
             headers=_A2A_HEADERS,
@@ -151,12 +156,23 @@ class DiagnosisClient:
 
     async def aclose(self) -> None:
         await self._http.aclose()
+        if self._token_source is not None:
+            await self._token_source.aclose()
 
-    async def _rpc(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    async def _rpc(
+        self, method: str, params: dict[str, Any], *, scope: str | None = None
+    ) -> dict[str, Any]:
         body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": method, "params": params}
+        headers: dict[str, str] = {}
+        if self._token_source is not None:
+            try:
+                bearer = await self._token_source.token(scope=scope)
+            except OAuth2TokenError as error:
+                raise DiagnosisError(f"diagnosis-agent token unavailable: {error.code}") from None
+            headers["Authorization"] = f"Bearer {bearer}"
         with a2a_client(method, "diagnosis-agent"):
             try:
-                response = await self._http.post("/", json=body)
+                response = await self._http.post("/", json=body, headers=headers)
                 response.raise_for_status()
                 payload: dict[str, Any] = response.json()
             except (httpx.HTTPError, ValueError) as error:
@@ -183,7 +199,7 @@ class DiagnosisClient:
             params["status"] = FILTER_STATES[status]
         if page_token:
             params["pageToken"] = page_token
-        payload = await self._rpc("ListTasks", params)
+        payload = await self._rpc("ListTasks", params, scope=_SCOPE_REVIEW)
         if "error" in payload:
             raise DiagnosisError(str(payload["error"].get("message", "ListTasks failed")))
         result = payload.get("result")
@@ -198,7 +214,7 @@ class DiagnosisClient:
         )
 
     async def get_task(self, task_id: str) -> dict[str, Any] | None:
-        payload = await self._rpc("GetTask", {"id": task_id})
+        payload = await self._rpc("GetTask", {"id": task_id}, scope=_SCOPE_REVIEW)
         if "error" in payload:
             error = payload["error"]
             if isinstance(error, dict) and error.get("code") == _TASK_NOT_FOUND_CODE:
@@ -220,7 +236,7 @@ class DiagnosisClient:
             "parts": [{"data": request, "mediaType": "application/json"}],
             "metadata": {SKILL_METADATA_KEY: "diagnose_incident"},
         }
-        payload = await self._rpc("SendMessage", {"message": message})
+        payload = await self._rpc("SendMessage", {"message": message}, scope=_SCOPE_DIAGNOSE)
         if "error" in payload:
             raise DiagnosisError(str(payload["error"].get("message", "SendMessage failed")))
         task = (payload.get("result") or {}).get("task")
@@ -240,7 +256,7 @@ class DiagnosisClient:
             "parts": [{"data": dict(submission), "mediaType": "application/json"}],
             "metadata": {SKILL_METADATA_KEY: "diagnose_incident"},
         }
-        payload = await self._rpc("SendMessage", {"message": message})
+        payload = await self._rpc("SendMessage", {"message": message}, scope=_SCOPE_REVIEW)
         if "error" in payload:
             error = payload["error"]
             code = (

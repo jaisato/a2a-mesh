@@ -18,6 +18,7 @@ Runs on the host against the loopback port of `make up`, in the project environm
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 import uuid
@@ -26,46 +27,102 @@ from typing import Any
 
 import httpx
 import jwt
-from a2a.client import A2ACardResolver, Client, ClientConfig, create_client
+from a2a.client import A2ACardResolver, Client, ClientCallContext, ClientConfig, create_client
 from a2a.types import AgentCard, Message, Part, Role, SendMessageRequest, Task, TaskState
 from google.protobuf import json_format, struct_pb2
 from jwt import PyJWK
 
 from a2a_mesh.contracts import canonical_sha256, validate
-from a2a_mesh.security import card_verifier, load_private_key, public_jwk
+from a2a_mesh.security import (
+    ClientCredentialsTokenSource,
+    card_verifier,
+    load_private_key,
+    public_jwk,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "contracts/fixtures/propose-ticket-input.v1/valid/r2n-signalling-fault.json"
 
 
-async def _verified_card(url: str, key_path: Path) -> AgentCard:
+def _read_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def token_source(
+    env_file: Path = ROOT / ".env.local", keycloak_url: str | None = None
+) -> ClientCredentialsTokenSource:
+    values = _read_env_file(env_file)
+    secret = (
+        os.environ.get("KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET")
+        or values.get("KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET")
+        or ""
+    ).strip()
+    if not secret:
+        raise SystemExit(
+            f"KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET missing in {env_file}: run make bootstrap"
+        )
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
+    base = (keycloak_url or f"http://127.0.0.1:{kc_port}").rstrip("/")
+    return ClientCredentialsTokenSource(
+        f"{base}/realms/mesh/protocol/openid-connect/token", "diagnosis-worker", secret
+    )
+
+
+async def _verified_card(
+    url: str, key_path: Path, tokens: ClientCredentialsTokenSource | None = None
+) -> AgentCard:
+    bearer = await tokens.token("a2a:propose_ticket") if tokens is not None else None
+    headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     async with httpx.AsyncClient(timeout=10) as http:
         card = await A2ACardResolver(http, url).get_agent_card()
         jwks = (await http.get(f"{url}/.well-known/jwks.json")).raise_for_status().json()
         unversioned = await http.post(
-            url, json={"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {"id": "x"}}
+            url,
+            json={"jsonrpc": "2.0", "id": 1, "method": "GetTask", "params": {"id": "x"}},
+            headers=headers,
         )
     pinned = public_jwk(load_private_key(key_path))["kid"]  # RFC 7638 thumbprint of the local key
     keys = {key["kid"]: PyJWK(key) for key in jwks["keys"] if key.get("kid") == pinned}
     if not keys or public_jwk(keys[pinned].key)["kid"] != pinned:
         raise SystemExit(f"the served JWKS does not hold the local key {pinned}")
     card_verifier(keys)(card)
-    print(f"card signature verifies with a2a-sdk (kid {pinned})")
+    if "oauth2" not in card.security_schemes:
+        raise SystemExit("ops-agent card does not declare oauth2 securitySchemes")
+    print(f"card signature verifies with a2a-sdk (kid {pinned}, oauth2 declared)")
     if unversioned.json().get("error", {}).get("code") != -32009:
         raise SystemExit(f"a request without A2A-Version was not refused: {unversioned.text}")
     print("request without A2A-Version refused with -32009")
     return card
 
 
-async def _send(client: Client, skill: str, payload: dict[str, Any]) -> Task:
+async def _send(
+    client: Client,
+    skill: str,
+    payload: dict[str, Any],
+    tokens: ClientCredentialsTokenSource | None = None,
+) -> Task:
     message = Message(
         role=Role.ROLE_USER,
         message_id=str(uuid.uuid4()),
         parts=[Part(data=json_format.ParseDict(payload, struct_pb2.Value()))],
         metadata=json_format.ParseDict({"mesh.skill": skill}, struct_pb2.Struct()),
     )
+    call_ctx: ClientCallContext | None = None
+    if tokens is not None:
+        bearer = await tokens.token(f"a2a:{skill}")
+        call_ctx = ClientCallContext(service_parameters={"Authorization": f"Bearer {bearer}"})
     task = None
-    async for response in client.send_message(SendMessageRequest(message=message)):
+    async for response in client.send_message(
+        SendMessageRequest(message=message), context=call_ctx
+    ):
         task = response.task
     if task is None:
         raise SystemExit(f"{skill} returned no task")
@@ -104,13 +161,17 @@ def _approval(key_path: Path, proposal: dict[str, Any]) -> str:
     return jwt.encode(claims, key, algorithm="ES256", headers={"kid": public_jwk(key)["kid"]})
 
 
-async def _tickets(card: AgentCard, url: str, approver: Path) -> None:
+async def _tickets(
+    card: AgentCard, url: str, approver: Path, tokens: ClientCredentialsTokenSource
+) -> None:
     # The card names the in-network URL (http://ops-agent:8080); from the host, use the port.
     card.supported_interfaces[0].url = url
     client = await create_client(card, client_config=ClientConfig(streaming=False))
     try:
         payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        proposal = _artifact(await _send(client, "propose_ticket", payload), "propose_ticket")
+        proposal = _artifact(
+            await _send(client, "propose_ticket", payload, tokens), "propose_ticket"
+        )
         validate("ticket-proposal.v1", proposal)
         summary = " ".join(proposal[key] for key in ("proposal_id", "category", "priority"))
         print(f"propose_ticket: {summary}")
@@ -121,8 +182,8 @@ async def _tickets(card: AgentCard, url: str, approver: Path) -> None:
             "approval": _approval(approver, proposal),
         }
         validate("open-ticket-input.v1", request)
-        first = _artifact(await _send(client, "open_ticket", request), "open_ticket")
-        again = _artifact(await _send(client, "open_ticket", request), "open_ticket")
+        first = _artifact(await _send(client, "open_ticket", request, tokens), "open_ticket")
+        again = _artifact(await _send(client, "open_ticket", request, tokens), "open_ticket")
         validate("ticket-ref.v1", first)
         if first != again or first["external_ref"] != proposal["dedupe_key"]:
             raise SystemExit(f"open_ticket is not idempotent: {first} then {again}")
@@ -132,7 +193,7 @@ async def _tickets(card: AgentCard, url: str, approver: Path) -> None:
             **request,
             "proposal": {**proposal, "priority": "P1" if proposal["priority"] != "P1" else "P4"},
         }
-        task = await _send(client, "open_ticket", altered)
+        task = await _send(client, "open_ticket", altered, tokens)
         reason = json_format.MessageToDict(task.metadata).get("mesh.reason")
         if task.status.state != TaskState.TASK_STATE_REJECTED or reason != "approval_payload":
             raise SystemExit(f"a proposal altered after approval was not rejected: {task}")
@@ -141,18 +202,29 @@ async def _tickets(card: AgentCard, url: str, approver: Path) -> None:
         await client.close()
 
 
-async def _main(url: str, key_path: Path, approver: Path) -> None:
-    card = await _verified_card(url, key_path)
-    await _tickets(card, url, approver)
+async def _main(
+    url: str, key_path: Path, approver: Path, env_file: Path, keycloak_url: str
+) -> None:
+    tokens = token_source(env_file, keycloak_url)
+    try:
+        card = await _verified_card(url, key_path, tokens)
+        await _tickets(card, url, approver, tokens)
+    finally:
+        await tokens.aclose()
 
 
 def main() -> int:
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
     parser = argparse.ArgumentParser(description="make check for ops-agent")
     parser.add_argument("--url", default="http://127.0.0.1:18302")
     parser.add_argument("--key", type=Path, default=ROOT / ".local/keys/ops-agent.pem")
     parser.add_argument("--approver", type=Path, default=ROOT / ".local/keys/approver-test.pem")
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
+    parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
     args = parser.parse_args()
-    asyncio.run(_main(args.url.rstrip("/"), args.key, args.approver))
+    asyncio.run(
+        _main(args.url.rstrip("/"), args.key, args.approver, args.env_file, args.keycloak_url)
+    )
     return 0
 
 

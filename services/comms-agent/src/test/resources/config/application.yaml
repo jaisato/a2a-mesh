@@ -8,6 +8,10 @@ mesh:
   approval:
     # The TEST-ONLY approver key of the approval verification matrix (marked mesh_test_only).
     jwks-file: src/test/resources/approval/approver-test.jwks.json
+  auth:
+    # Disabled for unit/skill suites that focus on contracts/LLM/approvals; BearerAuthMatrixTest
+    # enables auth explicitly with mesh.auth.disabled=false against a live local JWKS server.
+    disabled: true
   llm:
     provider: fake
     model: fake-llm

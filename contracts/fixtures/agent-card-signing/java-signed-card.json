@@ -1,51 +1,121 @@
 {
-  "card" : {
-    "name" : "comms-agent",
-    "description" : "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50), and publishes a notice only with a human approval token bound to its exact text.",
-    "supportedInterfaces" : [ {
-      "url" : "https://comms.test.invalid",
-      "protocolBinding" : "JSONRPC",
-      "protocolVersion" : "1.0"
-    } ],
-    "version" : "0.1.0",
-    "capabilities" : {
-      "streaming" : false,
-      "pushNotifications" : false,
-      "extendedAgentCard" : false
+  "card": {
+    "name": "comms-agent",
+    "description": "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English, labelled as AI-generated (EU AI Act art. 50), and publishes a notice only with a human approval token bound to its exact text.",
+    "supportedInterfaces": [
+      {
+        "url": "https://comms.test.invalid",
+        "protocolBinding": "JSONRPC",
+        "protocolVersion": "1.0"
+      }
+    ],
+    "version": "0.1.0",
+    "capabilities": {
+      "streaming": false,
+      "pushNotifications": false,
+      "extendedAgentCard": false
     },
-    "defaultInputModes" : [ "application/json" ],
-    "defaultOutputModes" : [ "application/json" ],
-    "skills" : [ {
-      "id" : "draft_notice",
-      "name" : "Draft passenger notice",
-      "description" : "Input: one data part with a draft-notice-input.v1 payload. Output: a completed task with one notice-draft.v1 data part per requested language, and mesh.usage (usage.v1) in each artifact's metadata.",
-      "tags" : [ "notice", "passenger-information", "rodalies" ],
-      "examples" : [ "Draft the ca and es notices for incident rp-20261120-0742-r2n (R2N signalling fault, about 20 minutes of delay), sent as a draft-notice-input.v1 data part" ],
-      "inputModes" : [ "application/json" ],
-      "outputModes" : [ "application/json" ]
-    }, {
-      "id" : "publish_notice",
-      "name" : "Publish approved passenger notice",
-      "description" : "Side effect: publishes one notice exactly as a human approved it. Input: one data part with a publish-notice-input.v1 payload, whose approval is a human approval token (ES256 JWS, approval-claims.v1) bound to that exact notice, its action and its incident. Output: a completed task with one published-notice.v1 data part; a rejected task carries the reason code in mesh.reason. Publishes once per notice_id, so a retry is safe.",
-      "tags" : [ "notice", "passenger-information", "rodalies", "side-effect" ],
-      "examples" : [ "Publish the approved ca notice ntc-r2n-ca-1 of action act-r2n-notice, sent as a publish-notice-input.v1 data part with its approval token" ],
-      "inputModes" : [ "application/json" ],
-      "outputModes" : [ "application/json" ]
-    } ],
-    "signatures" : [ {
-      "protected" : "eyJqa3UiOiJodHRwczovL2NvbW1zLnRlc3QuaW52YWxpZC8ud2VsbC1rbm93bi9qd2tzLmpzb24iLCJraWQiOiJINXVOR0wwTVUzMHJ4dk43T05pU2g5MWJsUTJMVEJPNkdSdTkxNnA0Q3FNIiwidHlwIjoiSk9TRSIsImFsZyI6IkVTMjU2In0",
-      "signature" : "PaPcDCUVozn-WNN8vkpJV3kmQVK2Xw1SNeA9RR7Hl5QJbA7aSXybg4u74obb_tbvWjNiRPZE7Q-HYXfj5CYJ2g"
-    } ]
+    "defaultInputModes": [
+      "application/json"
+    ],
+    "defaultOutputModes": [
+      "application/json"
+    ],
+    "skills": [
+      {
+        "id": "draft_notice",
+        "name": "Draft passenger notice",
+        "description": "Input: one data part with a draft-notice-input.v1 payload. Output: a completed task with one notice-draft.v1 data part per requested language, and mesh.usage (usage.v1) in each artifact's metadata.",
+        "tags": [
+          "notice",
+          "passenger-information",
+          "rodalies"
+        ],
+        "examples": [
+          "Draft the ca and es notices for incident rp-20261120-0742-r2n (R2N signalling fault, about 20 minutes of delay), sent as a draft-notice-input.v1 data part"
+        ],
+        "inputModes": [
+          "application/json"
+        ],
+        "outputModes": [
+          "application/json"
+        ]
+      },
+      {
+        "id": "publish_notice",
+        "name": "Publish approved passenger notice",
+        "description": "Side effect: publishes one notice exactly as a human approved it. Input: one data part with a publish-notice-input.v1 payload, whose approval is a human approval token (ES256 JWS, approval-claims.v1) bound to that exact notice, its action and its incident. Output: a completed task with one published-notice.v1 data part; a rejected task carries the reason code in mesh.reason. Publishes once per notice_id, so a retry is safe.",
+        "tags": [
+          "notice",
+          "passenger-information",
+          "rodalies",
+          "side-effect"
+        ],
+        "examples": [
+          "Publish the approved ca notice ntc-r2n-ca-1 of action act-r2n-notice, sent as a publish-notice-input.v1 data part with its approval token"
+        ],
+        "inputModes": [
+          "application/json"
+        ],
+        "outputModes": [
+          "application/json"
+        ]
+      }
+    ],
+    "securitySchemes": {
+      "oauth2": {
+        "oauth2SecurityScheme": {
+          "description": "Keycloak OAuth2 client credentials",
+          "flows": {
+            "clientCredentials": {
+              "tokenUrl": "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token",
+              "scopes": {
+                "a2a:draft_notice": "Draft passenger notices in ca/es/en (read-only)",
+                "a2a:publish_notice": "Publish an approved passenger notice (side effect, requires human approval token)"
+              }
+            }
+          }
+        }
+      }
+    },
+    "securityRequirements": [
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:draft_notice"
+            ]
+          }
+        }
+      },
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:publish_notice"
+            ]
+          }
+        }
+      }
+    ],
+    "signatures": [
+      {
+        "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vY29tbXMudGVzdC5pbnZhbGlkLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Ikg1dU5HTDBNVTMwcnh2TjdPTmlTaDkxYmxRMkxUQk82R1J1OTE2cDRDcU0iLCJ0eXAiOiJKT1NFIn0",
+        "signature": "NC9v7zFc4m7g0qNbsNopR66Bo4oCPcw67Qs7VLSydot7B3DLlsV2yOtmpUQ6QaTf6xSvR1zQ4AmgiEv3IR6lQg"
+      }
+    ]
   },
-  "jwks" : {
-    "keys" : [ {
-      "kty" : "EC",
-      "use" : "sig",
-      "crv" : "P-256",
-      "kid" : "H5uNGL0MU30rxvN7ONiSh91blQ2LTBO6GRu916p4CqM",
-      "x" : "-jbbmrs2DQxknlS93H3ULqgnBg0IwWKEDGrB9oiBDpI",
-      "y" : "oYjXZXokgz4x5mFsEPev3DimxWrLzBnR5-82p58XImc",
-      "alg" : "ES256"
-    } ]
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "use": "sig",
+        "crv": "P-256",
+        "kid": "H5uNGL0MU30rxvN7ONiSh91blQ2LTBO6GRu916p4CqM",
+        "x": "-jbbmrs2DQxknlS93H3ULqgnBg0IwWKEDGrB9oiBDpI",
+        "y": "oYjXZXokgz4x5mFsEPev3DimxWrLzBnR5-82p58XImc",
+        "alg": "ES256"
+      }
+    ]
   }
 }

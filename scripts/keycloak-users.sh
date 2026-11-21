@@ -41,6 +41,10 @@ ensure_secret MESH_VIEWER_PASSWORD
 
 ADMIN_PW=$(read_env_value KEYCLOAK_ADMIN_PASSWORD)
 CLIENT_SECRET=$(read_env_value KEYCLOAK_CONSOLE_CLIENT_SECRET)
+WORKER_SECRET=$(read_env_value KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET)
+CONSOLE_SERVICE_SECRET=$(read_env_value KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET)
+INTAKE_SECRET=$(read_env_value KEYCLOAK_INTAKE_CLIENT_SECRET)
+TOOLS_SECRET=$(read_env_value KEYCLOAK_TOOLS_CLIENT_SECRET)
 APPROVER_PW=$(read_env_value MESH_APPROVER_PASSWORD)
 VIEWER_PW=$(read_env_value MESH_VIEWER_PASSWORD)
 CONSOLE_URL="http://127.0.0.1:${MESH_CONSOLE_PORT:-18087}"
@@ -54,6 +58,10 @@ set -euo pipefail
 umask 077
 IFS= read -r ADMIN_PW
 IFS= read -r CLIENT_SECRET
+IFS= read -r WORKER_SECRET
+IFS= read -r CONSOLE_SERVICE_SECRET
+IFS= read -r INTAKE_SECRET
+IFS= read -r TOOLS_SECRET
 IFS= read -r APPROVER_PW
 IFS= read -r VIEWER_PW
 IFS= read -r CONSOLE_URL
@@ -78,6 +86,19 @@ CLIENT_UUID=$("$KCADM" get clients --config "$CFG" -r mesh -q clientId=console -
   -s "redirectUris=[\"${CONSOLE_URL}/auth/callback\"]" \
   -s "webOrigins=[\"${CONSOLE_URL}\"]" \
   -s "attributes.\"post.logout.redirect.uris\"=${CONSOLE_URL}/*" >/dev/null
+
+sync_service_client() {
+  local cid="$1" secret="$2"
+  local uuid
+  uuid=$("$KCADM" get clients --config "$CFG" -r mesh -q "clientId=${cid}" --fields id --format csv --noquotes | tr -d "\r" | head -n 1)
+  [[ -n "$uuid" ]] || { echo "service client ${cid} not found in realm mesh (recreate volume to re-import realm)" >&2; exit 1; }
+  "$KCADM" update "clients/${uuid}" --config "$CFG" -r mesh -s "secret=${secret}" >/dev/null
+}
+
+sync_service_client diagnosis-worker "$WORKER_SECRET"
+sync_service_client console-service "$CONSOLE_SERVICE_SECRET"
+sync_service_client mesh-intake "$INTAKE_SECRET"
+sync_service_client mesh-tools "$TOOLS_SECRET"
 
 upsert_user() {
   local username="$1" password="$2" first="$3" last="$4" email="$5"
@@ -107,8 +128,9 @@ upsert_user viewer "$VIEWER_PW" "Observador" "Rodalies" "viewer@mesh.local"
   --rolename incident-approver >/dev/null 2>&1 || true
 '
 
-printf '%s\n%s\n%s\n%s\n%s\n' \
-  "$ADMIN_PW" "$CLIENT_SECRET" "$APPROVER_PW" "$VIEWER_PW" "$CONSOLE_URL" \
+printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n' \
+  "$ADMIN_PW" "$CLIENT_SECRET" "$WORKER_SECRET" "$CONSOLE_SERVICE_SECRET" \
+  "$INTAKE_SECRET" "$TOOLS_SECRET" "$APPROVER_PW" "$VIEWER_PW" "$CONSOLE_URL" \
 | "${COMPOSE_CMD[@]}" exec -T keycloak bash -c "$REMOTE_SCRIPT"
 
 echo 'keycloak users ready: approver (incident-approver, incident-viewer) and viewer (incident-viewer); passwords in .env.local'

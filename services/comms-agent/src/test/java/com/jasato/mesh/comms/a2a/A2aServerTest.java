@@ -51,7 +51,7 @@ class A2aServerTest {
   }
 
   @Test
-  void theCardAdvertisesOneJsonRpcInterfaceTwoSkillsAndNoSecurityYet() throws Exception {
+  void theCardAdvertisesOneJsonRpcInterfaceTwoSkillsAndOAuth2Security() throws Exception {
     JsonNode card = JSON.readTree(get(A2aServerConfig.AGENT_CARD_PATH).body());
 
     assertThat(card.path("name").asString()).isEqualTo("comms-agent");
@@ -71,7 +71,11 @@ class A2aServerTest {
         .isEqualTo("application/json");
     assertThat(card.path("capabilities").path("streaming").asBoolean(true)).isFalse();
     assertThat(card.path("capabilities").path("pushNotifications").asBoolean(true)).isFalse();
-    assertThat(card.has("securitySchemes")).isFalse();
+    JsonNode oauth2 = card.path("securitySchemes").path("oauth2").path("oauth2SecurityScheme");
+    JsonNode scopes = oauth2.path("flows").path("clientCredentials").path("scopes");
+    assertThat(scopes.has("a2a:draft_notice")).isTrue();
+    assertThat(scopes.has("a2a:publish_notice")).isTrue();
+    assertThat(card.path("securityRequirements")).hasSize(2);
     assertThat(card.has("url")).as("no v0.3 field").isFalse();
     JsonNode signature = card.path("signatures").get(0);
     JsonNode header =

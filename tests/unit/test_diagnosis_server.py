@@ -185,11 +185,39 @@ async def test_a_failed_start_fails_the_task_without_leaking_details() -> None:
 
 @pytest.mark.anyio
 async def test_cancel_is_not_supported_yet() -> None:
-    app = _app(TestKey(), FailingStarter())
-    body = {"jsonrpc": "2.0", "id": "2", "method": "CancelTask", "params": {"id": "missing"}}
+    store = InMemoryTaskStore()
+    await _waiting_task(store, workflow="incident-1")
+    key = TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    app = build_app(card, {"keys": [key.jwk]}, ReviewingStarter(), store)
     async with _client(app) as http:
-        response = (await http.post("/", json=body)).json()
-    assert "error" in response
+        missing = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "2",
+                    "method": "CancelTask",
+                    "params": {"id": "nope"},
+                },
+            )
+        ).json()
+        existing = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "3",
+                    "method": "CancelTask",
+                    "params": {"id": "task-r"},
+                },
+            )
+        ).json()
+    assert missing["error"]["code"] == -32001
+    assert existing["error"]["code"] == -32004
+    stored = await store.get("task-r", ServerCallContext())
+    assert stored is not None
+    assert stored.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
 
 
 def test_own_usage_sums_only_this_agent() -> None:
@@ -203,14 +231,57 @@ def test_own_usage_sums_only_this_agent() -> None:
 
 
 def test_settings_require_a_signing_key_and_a_database_password() -> None:
+    from a2a_mesh.security import ProductionGuardError
+
     with pytest.raises(ValueError, match="MESH_AGENT_SIGNING_KEY_PATH"):
         ServerSettings.from_env({})
-    with pytest.raises(ValueError, match="MESH_DIAGNOSIS_DB_PASSWORD"):
+    with pytest.raises(ValueError, match="MESH_AUTH_ISSUER"):
         ServerSettings.from_env({"MESH_AGENT_SIGNING_KEY_PATH": "/k.pem"})
+    with pytest.raises(ValueError, match="MESH_AUTH_JWKS_URL"):
+        ServerSettings.from_env(
+            {
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+            }
+        )
+    with pytest.raises(ProductionGuardError, match="MESH_AUTH_DISABLED"):
+        ServerSettings.from_env(
+            {
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_AUTH_DISABLED": "true",
+                "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+            }
+        )
+    with pytest.raises(ValueError, match="MESH_DIAGNOSIS_DB_PASSWORD"):
+        ServerSettings.from_env(
+            {
+                "MESH_ENV": "test",
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_AUTH_DISABLED": "true",
+            }
+        )
+    with pytest.raises(ValueError, match="MESH_TEMPORAL_CODEC_KEY"):
+        ServerSettings.from_env(
+            {
+                "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+                "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+                "MESH_AUTH_JWKS_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
+                "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+            }
+        )
     settings = ServerSettings.from_env(
-        {"MESH_AGENT_SIGNING_KEY_PATH": "/k.pem", "PORT": "9000", "MESH_DIAGNOSIS_DB_PASSWORD": "p"}
+        {
+            "MESH_AGENT_SIGNING_KEY_PATH": "/k.pem",
+            "PORT": "9000",
+            "MESH_DIAGNOSIS_DB_PASSWORD": "p",
+            "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+            "MESH_AUTH_JWKS_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
+            "MESH_TEMPORAL_CODEC_KEY": "a" * 64,
+        }
     )
     assert (settings.public_url, settings.port) == ("http://diagnosis-agent:8080", 9000)
+    assert settings.auth_disabled is False
+    assert settings.backends.payload_codec is not None
 
 
 @pytest.mark.anyio
@@ -220,19 +291,31 @@ async def test_runtime_wires_card_temporal_and_store_from_the_environment(
     key_path = tmp_path / "diagnosis-agent.pem"
     key_path.write_bytes(generate_private_key_pem())
     env = {
+        "MESH_ENV": "test",
         "MESH_AGENT_SIGNING_KEY_PATH": str(key_path),
         "MESH_DIAGNOSIS_DB_URL": f"sqlite+aiosqlite:///{tmp_path}/tasks.db",
         "MESH_DIAGNOSIS_DB_PASSWORD": "unused-by-sqlite",
         "MESH_TEMPORAL_ADDRESS": "127.0.0.1:1",  # lazy: nothing connects while wiring
+        "MESH_AUTH_ISSUER": "https://auth.mesh.jasato.com/realms/mesh",
+        "MESH_AUTH_JWKS_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/certs",
     }
     app, store = await build_runtime(ServerSettings.from_env(env))
-    await store.initialize()
-    async with _client(app) as http:
-        card = (await http.get("/.well-known/agent-card.json")).json()
-        jwks = (await http.get("/.well-known/jwks.json")).json()
-    assert card["name"] == "diagnosis-agent"
-    assert card["signatures"]
-    assert jwks["keys"][0]["kid"]
+    try:
+        await store.initialize()
+        async with _client(app) as http:
+            card = (await http.get("/.well-known/agent-card.json")).json()
+            jwks = (await http.get("/.well-known/jwks.json")).json()
+            unauth = await http.post("/", json=_send(_request()))
+        assert card["name"] == "diagnosis-agent"
+        assert card["signatures"]
+        assert "oauth2" in card["securitySchemes"]
+        assert card["securityRequirements"]
+        assert jwks["keys"][0]["kid"]
+        assert unauth.status_code == 401
+        assert unauth.headers["www-authenticate"] == 'Bearer realm="a2a-mesh"'
+        assert unauth.json()["code"] == "missing_bearer"
+    finally:
+        await store.engine.dispose()
 
 
 class ReviewingStarter(RecordingStarter):
@@ -436,3 +519,364 @@ async def test_list_tasks_supports_status_filter_and_pagination(tmp_path: Path) 
         assert [t["id"] for t in waiting["tasks"]] == ["t-2"]
     finally:
         await store.engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_bearer_auth_scopes_and_task_ownership_isolation(tmp_path: Path) -> None:
+    import time
+
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from a2a_mesh.diagnosis.task_state import TaskStateStore, publish_update
+    from a2a_mesh.security import BearerTokenVerifier
+
+    issuer = "https://auth.mesh.jasato.com/realms/mesh"
+    jwks_url = f"{issuer}/protocol/openid-connect/certs"
+    rsa_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(rsa_priv.public_key()))
+    jwk["kid"] = "kc-k1"
+    jwk["use"] = "sig"
+    jwk["alg"] = "RS256"
+
+    def mint(
+        *,
+        sub: str,
+        scope: str,
+        aud: str = "diagnosis-agent",
+        exp_offset: int = 300,
+    ) -> str:
+        now = int(time.time())
+        return str(
+            jwt.encode(
+                {
+                    "iss": issuer,
+                    "sub": sub,
+                    "azp": sub,
+                    "aud": aud,
+                    "scope": scope,
+                    "iat": now - 5,
+                    "exp": now + exp_offset,
+                },
+                rsa_priv,
+                algorithm="RS256",
+                headers={"kid": "kc-k1"},
+            )
+        )
+
+    verifier = BearerTokenVerifier(
+        jwks_url,
+        issuer,
+        "diagnosis-agent",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"keys": [jwk]})),
+    )
+    store = TaskStateStore(create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/auth.db"))
+    starter = ReviewingStarter()
+    key = TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    app = build_app(card, {"keys": [key.jwk]}, starter, store, verifier=verifier)
+
+    try:
+        await store.initialize()
+        async with _client(app) as http:
+            # Public endpoints need no bearer token.
+            assert (await http.get("/.well-known/agent-card.json")).status_code == 200
+            assert (await http.get("/.well-known/jwks.json")).status_code == 200
+            assert (await http.get("/healthz")).status_code == 200
+
+            # Missing bearer -> 401.
+            r_unauth = await http.post("/", json=_send(_request()))
+            assert r_unauth.status_code == 401
+            assert r_unauth.json()["code"] == "missing_bearer"
+
+            # Wrong audience -> 401.
+            wrong_aud = mint(sub="worker", scope="a2a:draft_notice", aud="comms-agent")
+            r_aud = await http.post(
+                "/", json=_send(_request()), headers={"Authorization": f"Bearer {wrong_aud}"}
+            )
+            assert r_aud.status_code == 401
+            assert r_aud.json()["code"] == "invalid_audience"
+
+            # Expired token -> 401.
+            expired = mint(sub="intake", scope="a2a:diagnose_incident", exp_offset=-120)
+            r_exp = await http.post(
+                "/", json=_send(_request()), headers={"Authorization": f"Bearer {expired}"}
+            )
+            assert r_exp.status_code == 401
+            assert r_exp.json()["code"] == "token_expired"
+
+            # Missing A2A-Version with valid bearer -> -32009 JSON-RPC error.
+            intake_tok = mint(sub="intake-svc", scope="a2a:diagnose_incident")
+            async with _client(app, version=None) as no_ver:
+                r_ver = await no_ver.post(
+                    "/", json=_send(_request()), headers={"Authorization": f"Bearer {intake_tok}"}
+                )
+            assert r_ver.json()["error"]["code"] == -32009
+
+            # Intake (a2a:diagnose_incident) starts incident A -> owner == "intake-svc".
+            r_a = await http.post(
+                "/",
+                json=_send(_request(), "m-a"),
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_a.status_code == 200
+            task_a = r_a.json()["result"]["task"]
+            assert starter.started[-1][1]["owner"] == "intake-svc"
+
+            # Second caller (other-svc) starts incident B -> owner == "other-svc".
+            other_tok = mint(sub="other-svc", scope="a2a:diagnose_incident")
+            r_b = await http.post(
+                "/", json=_send(_request(), "m-b"), headers={"Authorization": f"Bearer {other_tok}"}
+            )
+            task_b = r_b.json()["result"]["task"]
+            assert starter.started[-1][1]["owner"] == "other-svc"
+
+            # Cross-caller isolation: intake-svc cannot read or list other-svc's task B.
+            get_b_as_intake = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "g1",
+                    "method": "GetTask",
+                    "params": {"id": task_b["id"]},
+                },
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert get_b_as_intake.json()["error"]["code"] == -32001
+
+            list_as_intake = await http.post(
+                "/",
+                json={"jsonrpc": "2.0", "id": "l1", "method": "ListTasks", "params": {}},
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert [t["id"] for t in list_as_intake.json()["result"]["tasks"]] == [task_a["id"]]
+
+            # Scope enforcement: intake-svc CANNOT submit a review (requires a2a:review_incident).
+            review_msg = _send({"review_id": "rev-1", "decisions": []}, "m-rev")
+            review_msg["params"]["message"] |= {
+                "taskId": task_a["id"],
+                "contextId": task_a["contextId"],
+            }
+            r_rev_denied = await http.post(
+                "/", json=review_msg, headers={"Authorization": f"Bearer {intake_tok}"}
+            )
+            assert r_rev_denied.status_code == 403
+            assert r_rev_denied.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'
+            assert r_rev_denied.json()["code"] == "insufficient_scope"
+
+            # Reviewer-only token CANNOT start a new incident even with a review_id-shaped part
+            # (P1-4: 2-part payload without taskId must require a2a:diagnose_incident).
+            reviewer_tok = mint(sub="console-svc", scope="a2a:review_incident")
+            r_start_denied = await http.post(
+                "/",
+                json=_send(_request(), "m-c"),
+                headers={"Authorization": f"Bearer {reviewer_tok}"},
+            )
+            assert r_start_denied.status_code == 403
+            assert r_start_denied.json()["code"] == "insufficient_scope"
+
+            two_part_bypass = {
+                "jsonrpc": "2.0",
+                "id": "bypass-1",
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "messageId": "m-bypass",
+                        "role": "ROLE_USER",
+                        "parts": [
+                            {"data": _request(), "mediaType": "application/json"},
+                            {"data": {"review_id": "fake"}, "mediaType": "application/json"},
+                        ],
+                        "metadata": {"mesh.skill": SKILL},
+                    }
+                },
+            }
+            r_bypass_denied = await http.post(
+                "/", json=two_part_bypass, headers={"Authorization": f"Bearer {reviewer_tok}"}
+            )
+            assert r_bypass_denied.status_code == 403
+            assert r_bypass_denied.json()["code"] == "insufficient_scope"
+
+            # P2-1: snake_case task_id follow-up still requires a2a:review_incident.
+            snake_review = _send({"review_id": "rev-1", "decisions": []}, "m-snake")
+            snake_review["params"]["message"]["task_id"] = task_a["id"]
+            r_snake_denied = await http.post(
+                "/", json=snake_review, headers={"Authorization": f"Bearer {intake_tok}"}
+            )
+            assert r_snake_denied.status_code == 403
+            assert r_snake_denied.json()["code"] == "insufficient_scope"
+
+            # Malformed or non-object JSON fails closed with HTTP 400 RFC 9457.
+            r_bad_json = await http.post(
+                "/",
+                content=b"{broken",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {intake_tok}",
+                },
+            )
+            assert r_bad_json.status_code == 400
+            assert r_bad_json.headers["content-type"] == "application/problem+json"
+            r_batch = await http.post(
+                "/",
+                json=[_send(_request(), "m-batch")],
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_batch.status_code == 400
+
+            # P2-3: Oversized payload (> 256 KiB) fails closed with HTTP 413 RFC 9457.
+            r_huge = await http.post(
+                "/",
+                content=b"{" + b" " * (256 * 1024 + 16) + b"}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {intake_tok}",
+                },
+            )
+            assert r_huge.status_code == 413
+            assert r_huge.headers["content-type"] == "application/problem+json"
+
+            # P2-2: CancelTask on another caller's task returns -32001; on own/reviewer returns
+            # -32004 without mutating state or ownership.
+            r_cancel_cross = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c1",
+                    "method": "CancelTask",
+                    "params": {"id": task_b["id"]},
+                },
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_cancel_cross.json()["error"]["code"] == -32001
+            r_cancel_rev = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c2",
+                    "method": "CancelTask",
+                    "params": {"id": task_a["id"]},
+                },
+                headers={"Authorization": f"Bearer {reviewer_tok}"},
+            )
+            assert r_cancel_rev.json()["error"]["code"] == -32004
+            # Original owner intake-svc still owns and reads task_a!
+            r_own_after_cancel = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "g-own",
+                    "method": "GetTask",
+                    "params": {"id": task_a["id"]},
+                },
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_own_after_cancel.json()["result"]["id"] == task_a["id"]
+
+            # Console reviewer sees ALL tasks across owners and can review intake-svc's task A!
+            list_as_reviewer = await http.post(
+                "/",
+                json={"jsonrpc": "2.0", "id": "l2", "method": "ListTasks", "params": {}},
+                headers={"Authorization": f"Bearer {reviewer_tok}"},
+            )
+            assert {t["id"] for t in list_as_reviewer.json()["result"]["tasks"]} == {
+                task_a["id"],
+                task_b["id"],
+            }
+            await publish_update(
+                store,
+                {
+                    "tasks": [
+                        {
+                            "task_id": task_a["id"],
+                            "context_id": task_a["contextId"],
+                            "owner": "intake-svc",
+                        }
+                    ],
+                    "seq": 2,
+                    "state": "input-required",
+                    "text": "awaiting review",
+                    "at": "2026-11-21T10:05:00+00:00",
+                    "workflow_id": "incident-r1",
+                },
+            )
+            r_rev_ok = await http.post(
+                "/", json=review_msg, headers={"Authorization": f"Bearer {reviewer_tok}"}
+            )
+            assert r_rev_ok.status_code == 200
+            assert r_rev_ok.json()["result"]["task"]["id"] == task_a["id"]
+            assert starter.reviews == [("incident-r1", {"review_id": "rev-1", "decisions": []})]
+    finally:
+        await verifier.aclose()
+        await store.engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_handler_and_executor_enforce_scopes_in_depth() -> None:
+    from a2a.server.agent_execution import RequestContext
+    from a2a.server.events import EventQueue
+    from a2a.types import Message, Part, Role, SendMessageRequest
+    from a2a.utils.errors import InvalidParamsError
+
+    from a2a_mesh.adapters.a2a_client import to_value
+    from a2a_mesh.diagnosis.server import (
+        SCOPE_DIAGNOSE,
+        SCOPE_REVIEW,
+        DiagnosisExecutor,
+        DiagnosisRequestHandler,
+    )
+    from a2a_mesh.security import AuthenticatedCaller
+
+    store = InMemoryTaskStore()
+    await _waiting_task(store, workflow="incident-1")
+    starter = ReviewingStarter()
+    key = TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    handler = DiagnosisRequestHandler(starter, store, card)
+
+    # Diagnose-only caller calling _dispatch_message directly with a review -> InvalidParamsError.
+    diag_ctx = ServerCallContext(
+        state={"caller": AuthenticatedCaller("intake", "intake", frozenset({SCOPE_DIAGNOSE}))}
+    )
+    review_req = SendMessageRequest(
+        message=Message(
+            message_id="m-dir-rev",
+            task_id="task-r",
+            context_id="ctx-r",
+            role=Role.ROLE_USER,
+            parts=[Part(data=to_value({"review_id": "rev-1", "decisions": []}))],
+        )
+    )
+    with pytest.raises(InvalidParamsError, match="insufficient_scope"):
+        await handler._dispatch_message(review_req, diag_ctx)
+
+    # Review-only caller calling _dispatch_message directly for a new incident -> refused.
+    rev_ctx = ServerCallContext(
+        state={"caller": AuthenticatedCaller("console", "console", frozenset({SCOPE_REVIEW}))}
+    )
+    new_req = SendMessageRequest(
+        message=Message(
+            message_id="m-dir-new",
+            role=Role.ROLE_USER,
+            parts=[Part(data=to_value(_request()))],
+        )
+    )
+    with pytest.raises(InvalidParamsError, match="insufficient_scope"):
+        await handler._dispatch_message(new_req, rev_ctx)
+
+    # Review-only caller invoking DiagnosisExecutor.execute directly -> rejected, nothing started.
+    class _RecordingQueue(EventQueue):
+        def __init__(self) -> None:
+            self.events: list[Any] = []
+
+        async def enqueue_event(self, event: Any) -> None:
+            self.events.append(event)
+
+    queue = _RecordingQueue()
+    req_ctx = RequestContext(
+        request=new_req, task_id="t-dir", context_id="c-dir", call_context=rev_ctx
+    )
+    await DiagnosisExecutor(starter).execute(req_ctx, queue)
+    assert starter.started == []
+    assert queue.events[-1].status.state == TaskState.TASK_STATE_REJECTED

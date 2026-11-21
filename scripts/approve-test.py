@@ -14,6 +14,7 @@ approves (or rejects) every pending action of that task once.
 """
 
 import argparse
+import os
 import sys
 import time
 import uuid
@@ -106,7 +107,43 @@ def decide(
     return submission, signed
 
 
-def submit(http: httpx.Client, task: Mapping[str, Any], submission: Mapping[str, Any]) -> Any:
+def _review_token(env_file: Path, keycloak_url: str) -> str:
+    values: dict[str, str] = {}
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    secret = (
+        os.environ.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or values.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or ""
+    ).strip()
+    if not secret:
+        raise SystemExit(
+            f"KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET missing in {env_file}: run make bootstrap"
+        )
+    resp = httpx.post(
+        f"{keycloak_url.rstrip('/')}/realms/mesh/protocol/openid-connect/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": "console-service",
+            "client_secret": secret,
+            "scope": "a2a:review_incident",
+        },
+        timeout=15.0,
+    ).raise_for_status()
+    return str(resp.json()["access_token"])
+
+
+def submit(
+    http: httpx.Client,
+    task: Mapping[str, Any],
+    submission: Mapping[str, Any],
+    *,
+    bearer_token: str | None = None,
+) -> Any:
     """SendMessage continuing ``task``; the JSON-RPC response (``result`` or ``error``)."""
     message = {
         "messageId": str(uuid.uuid4()),
@@ -122,16 +159,22 @@ def submit(http: httpx.Client, task: Mapping[str, Any], submission: Mapping[str,
         "method": "SendMessage",
         "params": {"message": message},
     }
-    return http.post("/", json=body).raise_for_status().json()
+    headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else None
+    return http.post("/", json=body, headers=headers).raise_for_status().json()
 
 
 def main() -> int:
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
     parser = argparse.ArgumentParser(description="approve (or reject) a task's pending review")
     parser.add_argument("--url", default="http://127.0.0.1:18092")
     parser.add_argument("--task", required=True)
     parser.add_argument("--reject", action="store_true")
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
+    parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
     args = parser.parse_args()
-    with httpx.Client(base_url=args.url, headers=VERSION, timeout=60) as http:
+    token = _review_token(args.env_file, args.keycloak_url)
+    headers = {**VERSION, "Authorization": f"Bearer {token}"}
+    with httpx.Client(base_url=args.url, headers=headers, timeout=60) as http:
         body = {"jsonrpc": "2.0", "id": "1", "method": "GetTask", "params": {"id": args.task}}
         task = http.post("/", json=body).raise_for_status().json()["result"]
         review = review_of(task)

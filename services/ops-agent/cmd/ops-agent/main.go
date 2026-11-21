@@ -25,6 +25,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/approval"
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/auth"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/jose"
@@ -41,6 +42,11 @@ const (
 	approvalEnv     = "MESH_APPROVAL_JWKS_FILE"
 	databaseEnv     = "MESH_TICKET_DATABASE_URL"
 	conformanceEnv  = "MESH_A2A_CONFORMANCE_SCENARIOS"
+	authDisabledEnv = "MESH_AUTH_DISABLED"
+	authIssuerEnv   = "MESH_AUTH_ISSUER"
+	authJWKSURLEnv  = "MESH_AUTH_JWKS_URL"
+	authAudienceEnv = "MESH_AUTH_AUDIENCE"
+	authTokenURLEnv = "MESH_AUTH_TOKEN_URL"
 	maxTasksEnv     = "MESH_A2A_MAX_TASKS"
 	taskTTLEnv      = "MESH_A2A_TASK_TTL"
 	ticketPortEnv   = "MESH_TICKET_PORT"
@@ -54,9 +60,11 @@ const (
 
 type config struct {
 	addr, publicURL, signingKey, approvalJWKS, databaseURL string
+	// OAuth2 resource-server settings; authDisabled is refused outside MESH_ENV=local|test.
+	authIssuer, authJWKSURL, authAudience, authTokenURL string
 	// ticketPort is internal or legacy-to-ai; the legacy fields are set only for the latter.
 	ticketPort, legacyURL, legacyTenant, legacyTokenFile string
-	conformance, testEnv                                 bool
+	conformance, authDisabled, testEnv                   bool
 	maxTasks                                             int
 	taskTTL, shutdownTimeout                             time.Duration
 }
@@ -88,6 +96,15 @@ func testEnvironment(getenv func(string) string) bool {
 	return env == "local" || env == "test"
 }
 
+func parseHTTPURL(name, raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("%s must be an http(s) URL without query, fragment or credentials", name)
+	}
+	return strings.TrimSuffix(u.String(), "/"), nil
+}
+
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{addr: getenv(addrEnv), signingKey: getenv(signingKeyEnv), approvalJWKS: getenv(approvalEnv),
 		databaseURL: getenv(databaseEnv), shutdownTimeout: shutdownTimeout}
@@ -97,12 +114,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if _, _, err := net.SplitHostPort(cfg.addr); err != nil {
 		return config{}, fmt.Errorf("%s=%q: %w", addrEnv, cfg.addr, err)
 	}
-	public, err := url.Parse(getenv(publicURLEnv))
-	if err != nil || (public.Scheme != "http" && public.Scheme != "https") || public.Host == "" ||
-		public.RawQuery != "" || public.Fragment != "" || public.User != nil {
-		return config{}, fmt.Errorf("%s must be an http(s) URL without query, fragment or credentials", publicURLEnv)
+	var err error
+	if cfg.publicURL, err = parseHTTPURL(publicURLEnv, getenv(publicURLEnv)); err != nil {
+		return config{}, err
 	}
-	cfg.publicURL = strings.TrimSuffix(public.String(), "/")
 	for name, value := range map[string]string{signingKeyEnv: cfg.signingKey, approvalEnv: cfg.approvalJWKS} {
 		if value == "" {
 			return config{}, fmt.Errorf("%s is required", name)
@@ -126,6 +141,15 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return config{}, fmt.Errorf("%s must be true or false", conformanceEnv)
 	}
+	switch getenv(authDisabledEnv) {
+	case "", "false":
+	case "true":
+		cfg.authDisabled = true
+	default:
+		return config{}, fmt.Errorf("%s must be true or false", authDisabledEnv)
+	}
+	cfg.authAudience = cmp.Or(strings.TrimSpace(getenv(authAudienceEnv)), card.Name)
+	cfg.authTokenURL = strings.TrimSpace(getenv(authTokenURLEnv))
 	switch cfg.ticketPort = cmp.Or(getenv(ticketPortEnv), tickets.PortInternal); cfg.ticketPort {
 	case tickets.PortInternal:
 	case tickets.PortLegacy:
@@ -144,9 +168,23 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if cfg.conformance {
 			return config{}, fmt.Errorf("%s needs %s=local or test", conformanceEnv, envEnv)
 		}
+		if cfg.authDisabled {
+			return config{}, fmt.Errorf("%s needs %s=local or test", authDisabledEnv, envEnv)
+		}
 		if cfg.databaseURL == "" {
 			return config{}, fmt.Errorf("%s is required unless %s=local or test: the in-memory store forgets tickets on restart",
 				databaseEnv, envEnv)
+		}
+	}
+	if !cfg.authDisabled {
+		if cfg.authIssuer, err = parseHTTPURL(authIssuerEnv, getenv(authIssuerEnv)); err != nil {
+			return config{}, err
+		}
+		if cfg.authJWKSURL, err = parseHTTPURL(authJWKSURLEnv, getenv(authJWKSURLEnv)); err != nil {
+			return config{}, err
+		}
+		if cfg.authTokenURL == "" {
+			cfg.authTokenURL = cfg.authIssuer + "/protocol/openid-connect/token"
 		}
 	}
 	return cfg, nil
@@ -207,6 +245,17 @@ func buildWithTelemetry(
 		return nil, nil, fmt.Errorf("%s is marked test-only (a test token in its file name or a key with mesh_test_only): "+
 			"allowed only with %s=local or test", approvalEnv, envEnv)
 	}
+	var verifier *auth.Verifier
+	if !cfg.authDisabled {
+		verifier, err = auth.NewVerifier(auth.Config{
+			JWKSURL:  cfg.authJWKSURL,
+			Issuer:   cfg.authIssuer,
+			Audience: cfg.authAudience,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	validator, err := contracts.New()
 	if err != nil {
 		return nil, nil, err
@@ -215,7 +264,7 @@ func buildWithTelemetry(
 	if err != nil {
 		return nil, nil, err
 	}
-	signed, err := card.Sign(ctx, card.Unsigned(cfg.publicURL), key, cfg.publicURL+"/.well-known/jwks.json")
+	signed, err := card.Sign(ctx, card.Unsigned(cfg.publicURL, cfg.authTokenURL), key, cfg.publicURL+"/.well-known/jwks.json")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -224,15 +273,15 @@ func buildWithTelemetry(
 		return nil, nil, err
 	}
 	skills := &server.Skills{Validator: validator, Policy: policy, Port: port, Now: time.Now, Logger: logger,
-		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now), Telemetry: rec}
+		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now), Telemetry: rec, AuthRequired: !cfg.authDisabled}
 	var executor a2asrv.AgentExecutor = skills
 	if cfg.conformance {
 		executor = &server.Conformance{Skills: skills, Now: time.Now}
 	}
 	logger.Info("ops-agent ready", "kid", jose.Thumbprint(&key.PublicKey), "approver_keys", len(approvers),
 		"ticket_port", cfg.ticketPort, "ticket_store", storeName,
-		"conformance_scenarios", cfg.conformance)
-	return server.NewWithTelemetry(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger, rec), closeStore, nil
+		"auth_enabled", !cfg.authDisabled, "conformance_scenarios", cfg.conformance)
+	return server.NewWithAuth(signed, executor, server.NewTasksWithAuth(cfg.maxTasks, cfg.taskTTL, time.Now, !cfg.authDisabled), logger, rec, verifier), closeStore, nil
 }
 
 // ticketPort builds the store (Postgres with a database URL, memory otherwise) and, for

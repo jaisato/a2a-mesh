@@ -7,6 +7,36 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Seguridad servicio-a-servicio OAuth2 `client_credentials`, aislamiento de tareas y cifrado Temporal (PR 9 del plan,
+  ADR-0011, `SECURITY.md`), sin nuevas dependencias de terceros en Python, Java ni Go:
+  - Keycloak (`docker/keycloak/realm-mesh.json`, `entrypoint.sh`, `scripts/bootstrap.sh`, `scripts/keycloak-users.sh`):
+    7 scopes opcionales por skill con audiencia dedicada (`a2a:draft_notice`, `a2a:publish_notice` → `comms-agent`;
+    `a2a:propose_ticket`, `a2a:open_ticket` → `ops-agent`; `a2a:diagnose_incident`, `a2a:review_incident` →
+    `diagnosis-agent`; `metrics:read` para P4) y 4 clientes confidenciales (`diagnosis-worker`, `console-service`,
+    `mesh-intake`, `mesh-tools`, `fullScopeAllowed: false`, `defaultClientScopes: []`, `RS256`, `oidc-sub-mapper`), más
+    `CreateDefaultClientScopes: "true"`, validación/`unset` de los 5 secretos al arrancar y `MESH_TEMPORAL_CODEC_KEY` en
+    `make bootstrap`.
+  - Python (`a2a_mesh.security.oauth2`, `a2a_mesh.security.temporal_codec`): `ClientCredentialsTokenSource` (caché y
+    lock por scope, compatible con `pregunta_dades.TokenSource` cuando `MESH_P4_TOKEN_SOURCE=keycloak`),
+    `BearerTokenVerifier` RS256 con rate-limit de refresco JWKS, protección Bearer + scopes + aislamiento por `sub` en
+    `diagnosis-agent` (vista transversal solo con `a2a:review_incident`), cableado en `A2AClient`, `diagnosis-worker`,
+    `console` y `mesh-intake`, y `AesGcmPayloadCodec` (AES-256-GCM con `key_id` en AAD, rotación vía
+    `MESH_TEMPORAL_CODEC_LEGACY_KEYS` y fallo cerrado en producción).
+  - Java (`com.jasato.mesh.comms.security` en `comms-agent`): `BearerTokenVerifier` (Nimbus `JWTParser` +
+    `RSASSAVerifier`), `BearerAuthFilter` (RFC 9457 `401`/`403` + `WWW-Authenticate`), `CallerTaskAuthorizationProvider`
+    (`a2a.authorization.required=true`), declaración de `securitySchemes` y `securityRequirements` en la tarjeta firmada y
+    suites `BearerTokenVerifierTest` y `BearerAuthMatrixTest`.
+  - Go (`services/ops-agent/internal/auth` y `internal/server`): verificador RS256 sobre stdlib `crypto/rsa`, puerta
+    Bearer + scopes en `server.go`, propiedad real por `sub` en `taskStore`, `SecuritySchemes`/`SecurityRequirements` en
+    `card.Unsigned`, arranque fail-closed en `cmd/ops-agent/main.go` y suites `bearer_test.go` y `auth_test.go`.
+  - Integración y verificación: regeneración de los 3 vectores de firma de tarjeta (`java`/`python`/`go-signed-card.json`),
+    cableado de OAuth2 y `MESH_TEMPORAL_CODEC_KEY` en `compose.yaml`/`compose.local.yaml`/`compose.siblings.yaml`
+    (`MESH_AUTH_DISABLED=true` solo en `compose.conformance.yaml`), actualización de todos los scripts `scripts/check-*.py`
+    y `scripts/approve-test.py` con tokens reales de Keycloak, y nuevo objetivo `make security-check`
+    (`scripts/check-security.py`, conectado en `.github/workflows/integration.yml`).
+  - Documentación de seguridad en español: `SECURITY.md` (modelo STRIDE, custodia/rotación y matriz de ataques mapeada a
+    tests) y `docs/adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md`.
+
 - Observabilidad OpenTelemetry en los tres lenguajes (PR 12 del plan, ADR-0010, `docs/observability.md`):
   - Python (`opentelemetry-api/sdk/exporter-otlp-proto-http` 1.45.2): `a2a_mesh.telemetry` con lista blanca estricta de
     atributos/eventos/métricas, propagación W3C `traceparent` en consola (`mesh-console`), A2A, MCP, Temporal,

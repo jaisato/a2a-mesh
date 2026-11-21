@@ -24,6 +24,10 @@ x-diagnosis-env: &diagnosis-env
   MESH_TEMPORAL_NAMESPACE: default
   MESH_DIAGNOSIS_DB_URL: postgresql+asyncpg://mesh_diagnosis@postgres:5432/mesh_diagnosis
   MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
+  # AES-256-GCM encryption for Temporal workflow/activity payloads (PR 9, ADR-0011).
+  MESH_TEMPORAL_CODEC_KEY: ${MESH_TEMPORAL_CODEC_KEY:?run make bootstrap}
+  MESH_TEMPORAL_CODEC_KEY_ID: ${MESH_TEMPORAL_CODEC_KEY_ID:-k1}
+  MESH_TEMPORAL_CODEC_LEGACY_KEYS: ${MESH_TEMPORAL_CODEC_LEGACY_KEYS:-}
 
 services:
   comms-agent:
@@ -53,12 +57,18 @@ services:
       MESH_NOTICE_DATABASE_URL: jdbc:postgresql://postgres:5432/mesh_comms
       MESH_NOTICE_DATABASE_USER: mesh_comms
       MESH_NOTICE_DATABASE_PASSWORD: ${MESH_COMMS_DB_PASSWORD:?run make bootstrap}
+      # OAuth2 Bearer verification against Keycloak (PR 9, ADR-0011).
+      MESH_AUTH_ISSUER: ${MESH_AUTH_ISSUER:-https://auth.mesh.jasato.com/realms/mesh}
+      MESH_AUTH_JWKS_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/certs
+      MESH_AUTH_AUDIENCE: comms-agent
     secrets:
       - comms_agent_signing_key
       - approval_jwks
     depends_on:
       postgres-init:
         condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "java", "-Xmx16m", "-Xss256k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
              "-cp", "/app/app.jar", "com.jasato.mesh.comms.HealthCheck"]
@@ -86,12 +96,18 @@ services:
       # The Postgres ticket store, in its own database with its own role (an empty URL would select
       # the in-memory store, local and test only). The password is hex, so it is URL-safe.
       MESH_TICKET_DATABASE_URL: postgres://mesh_ops:${MESH_OPS_DB_PASSWORD:?run make bootstrap}@postgres:5432/mesh_ops
+      # OAuth2 Bearer verification against Keycloak (PR 9, ADR-0011).
+      MESH_AUTH_ISSUER: ${MESH_AUTH_ISSUER:-https://auth.mesh.jasato.com/realms/mesh}
+      MESH_AUTH_JWKS_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/certs
+      MESH_AUTH_AUDIENCE: ops-agent
     secrets:
       - ops_agent_signing_key
       - approval_jwks
     depends_on:
       postgres-init:
         condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "/ops-agent", "-healthcheck"]
       interval: 10s
@@ -244,12 +260,18 @@ services:
         condition: service_completed_successfully
       temporal-namespace:
         condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
     environment:
       <<: *diagnosis-env
       MESH_PUBLIC_URL: http://diagnosis-agent:8080
       MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/diagnosis_agent_signing_key
       # The per-task budget goes into the workflow input (initial state).
       MESH_TASK_TOKEN_BUDGET: ${MESH_TASK_TOKEN_BUDGET:-60000}
+      # OAuth2 Bearer verification against Keycloak (PR 9, ADR-0011).
+      MESH_AUTH_ISSUER: ${MESH_AUTH_ISSUER:-https://auth.mesh.jasato.com/realms/mesh}
+      MESH_AUTH_JWKS_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/certs
+      MESH_AUTH_AUDIENCE: diagnosis-agent
     secrets:
       - diagnosis_agent_signing_key
     healthcheck: *python-health
@@ -286,6 +308,10 @@ services:
       MESH_LLM_MODEL: ${MESH_LLM_MODEL:-fake-llm}
       # Empty in normal runs; `make resume-check` sets it to stop the worker at a named point.
       MESH_FAULT_POINT: ${MESH_FAULT_POINT:-}
+      # OAuth2 client credentials to call comms-agent and ops-agent (PR 9, ADR-0011).
+      MESH_OIDC_TOKEN_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/token
+      MESH_OAUTH_CLIENT_ID: diagnosis-worker
+      MESH_OAUTH_CLIENT_SECRET: ${KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET:?run make bootstrap}
     secrets:
       - mesh_trust
       - approval_jwks
@@ -322,6 +348,10 @@ services:
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
       KC_HEALTH_ENABLED: "true"
       KEYCLOAK_CONSOLE_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_CLIENT_SECRET:?run make bootstrap}
+      KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET: ${KEYCLOAK_DIAGNOSIS_WORKER_CLIENT_SECRET:?run make bootstrap}
+      KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET:?run make bootstrap}
+      KEYCLOAK_INTAKE_CLIENT_SECRET: ${KEYCLOAK_INTAKE_CLIENT_SECRET:?run make bootstrap}
+      KEYCLOAK_TOOLS_CLIENT_SECRET: ${KEYCLOAK_TOOLS_CLIENT_SECRET:?run make bootstrap}
       MESH_CONSOLE_PUBLIC_URL: ${MESH_CONSOLE_PUBLIC_URL:-https://mesh.jasato.com}
     healthcheck:
       test: ["CMD", "/opt/keycloak/bin/mesh-healthcheck.sh"]
@@ -355,6 +385,9 @@ services:
       MESH_OIDC_CLIENT_ID: console
       MESH_OIDC_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_CLIENT_SECRET:?run make bootstrap}
       MESH_OIDC_ALLOWED_ALGS: RS256
+      MESH_OIDC_TOKEN_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/token
+      MESH_CONSOLE_SERVICE_CLIENT_ID: console-service
+      MESH_CONSOLE_SERVICE_CLIENT_SECRET: ${KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET:?run make bootstrap}
       MESH_APPROVAL_SIGNING_KEY_PATH: /run/secrets/console_approval_signing_key
       MESH_APPROVAL_ISSUER: mesh-console
       MESH_APPROVAL_TTL_SECONDS: "600"

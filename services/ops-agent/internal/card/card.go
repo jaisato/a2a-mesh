@@ -27,10 +27,22 @@ const (
 	SkillOpen    = "open_ticket"
 )
 
+// OAuth2 scopes declared by the card and enforced by the server.
+const (
+	ScopePropose    = "a2a:propose_ticket"
+	ScopeOpen       = "a2a:open_ticket"
+	DefaultTokenURL = "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token"
+)
+
 const jsonMode = "application/json"
 
-// Unsigned is the card for an agent served at publicURL (no trailing slash).
-func Unsigned(publicURL string) *a2a.AgentCard {
+// Unsigned is the card for an agent served at publicURL (no trailing slash). An optional tokenURL
+// overrides DefaultTokenURL in the OAuth2 clientCredentials security scheme.
+func Unsigned(publicURL string, tokenURL ...string) *a2a.AgentCard {
+	tokURL := DefaultTokenURL
+	if len(tokenURL) > 0 && tokenURL[0] != "" {
+		tokURL = tokenURL[0]
+	}
 	modes := []string{jsonMode}
 	return &a2a.AgentCard{
 		Name: Name,
@@ -43,6 +55,22 @@ func Unsigned(publicURL string) *a2a.AgentCard {
 		Capabilities:       a2a.AgentCapabilities{Streaming: false, PushNotifications: false},
 		DefaultInputModes:  modes,
 		DefaultOutputModes: modes,
+		SecuritySchemes: a2a.NamedSecuritySchemes{
+			"oauth2": a2a.OAuth2SecurityScheme{
+				Description: "Keycloak OAuth2 client credentials",
+				Flows: a2a.ClientCredentialsOAuthFlow{
+					TokenURL: tokURL,
+					Scopes: map[string]string{
+						ScopePropose: "Propose a deterministic support ticket (read-only)",
+						ScopeOpen:    "Open an approved support ticket (side effect, requires human approval token)",
+					},
+				},
+			},
+		},
+		SecurityRequirements: a2a.SecurityRequirementsOptions{
+			{"oauth2": {ScopePropose}},
+			{"oauth2": {ScopeOpen}},
+		},
 		Skills: []a2a.AgentSkill{
 			{
 				ID:   SkillPropose,

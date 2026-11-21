@@ -7,16 +7,33 @@ later state through an activity that Temporal may retry or replay. Every write c
 number in the task metadata (``mesh.seq``: 0 for the SDK, 1.. for the workflow) and a write whose
 sequence is lower than the stored one is dropped, so no retry, replay or late SDK save can move a
 task backwards; an equal sequence rewrites the same state, which keeps retries idempotent.
+
+Ownership isolation: callers with only ``a2a:diagnose_incident`` read and list only their own tasks
+(``owner == context.user.user_name``); reviewers holding ``a2a:review_incident`` set
+``context.state["can_review"] = True`` and may inspect every incident across owners.
 """
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Final, TypedDict
 
+from a2a.compat.v0_3.conversions import to_compat_task_status
 from a2a.server.context import ServerCallContext
 from a2a.server.tasks.database_task_store import DatabaseTaskStore
-from a2a.types import Artifact, Message, Part, Role, Task, TaskState, TaskStatus
+from a2a.types import (
+    Artifact,
+    ListTasksRequest,
+    ListTasksResponse,
+    Message,
+    Part,
+    Role,
+    Task,
+    TaskState,
+    TaskStatus,
+)
+from a2a.utils.task import decode_list_tasks_cursor, encode_list_tasks_cursor
 from google.protobuf import json_format, struct_pb2
+from sqlalchemy import case, func, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -25,6 +42,7 @@ from a2a_mesh.adapters.a2a_client import USAGE_METADATA_KEY, to_value
 from a2a_mesh.diagnosis.runner import IncidentResult, work_artifacts
 
 __all__ = [
+    "CAN_REVIEW_STATE_KEY",
     "CONTRACT_METADATA_KEY",
     "SEQ_METADATA_KEY",
     "WORKFLOW_METADATA_KEY",
@@ -34,6 +52,7 @@ __all__ = [
     "publish_update",
 ]
 
+CAN_REVIEW_STATE_KEY: Final = "can_review"
 SEQ_METADATA_KEY: Final = "mesh.seq"
 WORKFLOW_METADATA_KEY: Final = "mesh.workflow_id"
 CONTRACT_METADATA_KEY: Final = "mesh.contract"
@@ -72,7 +91,70 @@ def _task_seq(task: Task) -> int:
 
 
 class TaskStateStore(DatabaseTaskStore):
-    """``DatabaseTaskStore`` whose writes never lower a task's ``mesh.seq``."""
+    """``DatabaseTaskStore`` whose writes never lower ``mesh.seq`` and whose reviewers see all."""
+
+    async def get(self, task_id: str, context: ServerCallContext) -> Task | None:
+        if not context.state.get(CAN_REVIEW_STATE_KEY):
+            return await super().get(task_id, context)
+        await self._ensure_initialized()
+        async with self.async_session_maker() as session:
+            row = await session.get(self.task_model, task_id)
+            return self._from_orm(row) if row is not None else None
+
+    async def list(
+        self,
+        params: ListTasksRequest,
+        context: ServerCallContext,
+    ) -> ListTasksResponse:
+        if not context.state.get(CAN_REVIEW_STATE_KEY):
+            return await super().list(params, context)
+        await self._ensure_initialized()
+        async with self.async_session_maker() as session:
+            timestamp_col = self.task_model.last_updated
+            base_stmt = select(self.task_model)
+            if params.context_id:
+                base_stmt = base_stmt.where(self.task_model.context_id == params.context_id)
+            if params.status:
+                base_stmt = base_stmt.where(
+                    self.task_model.status["state"]
+                    .as_string()
+                    .in_(
+                        [
+                            TaskState.Name(params.status),
+                            to_compat_task_status(TaskStatus(state=params.status)).state.value,
+                        ]
+                    )
+                )
+            if params.HasField("status_timestamp_after"):
+                base_stmt = base_stmt.where(
+                    timestamp_col >= params.status_timestamp_after.ToDatetime()
+                )
+            count_stmt = select(func.count()).select_from(base_stmt.alias())
+            total_count = int((await session.execute(count_stmt)).scalar_one())
+            stmt = base_stmt.order_by(
+                case((timestamp_col.is_(None), 1), else_=0).asc(),
+                timestamp_col.desc(),
+                self.task_model.id.desc(),
+            )
+            if params.page_token:
+                cursor = decode_list_tasks_cursor(params.page_token)
+                if cursor is not None:
+                    stmt = stmt.where(self._after_cursor(cursor))
+            page_size = params.page_size or 50
+            stmt = stmt.limit(page_size + 1)
+            rows = list((await session.execute(stmt)).scalars().all())
+            page_models = rows[:page_size]
+            next_page_token = (
+                encode_list_tasks_cursor(self._cursor_for(page_models[-1]))
+                if len(rows) == page_size + 1
+                else None
+            )
+            return ListTasksResponse(
+                tasks=[self._from_orm(row) for row in page_models],
+                total_size=total_count,
+                next_page_token=next_page_token,
+                page_size=page_size,
+            )
 
     async def save(self, task: Task, context: ServerCallContext) -> None:
         sequence = _task_seq(task)
@@ -128,7 +210,8 @@ class TaskStateStore(DatabaseTaskStore):
                         # committed meanwhile and update it unlocked; this conflicts instead.
                         session.add(self._to_orm(task, owner))
                     else:
-                        await session.merge(self._to_orm(task, owner))
+                        # Preserve original task owner on subsequent updates.
+                        await session.merge(self._to_orm(task, row.owner))
                     return True
             except IntegrityError:
                 if attempt:

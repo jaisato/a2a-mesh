@@ -15,6 +15,42 @@
       "pushNotifications": false,
       "extendedAgentCard": false
     },
+    "securitySchemes": {
+      "oauth2": {
+        "oauth2SecurityScheme": {
+          "description": "Keycloak OAuth2 client credentials",
+          "flows": {
+            "clientCredentials": {
+              "tokenUrl": "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token",
+              "scopes": {
+                "a2a:publish_notice": "Publish an approved passenger notice (side effect, requires human approval token)",
+                "a2a:draft_notice": "Draft passenger notices in ca/es/en (read-only)"
+              }
+            }
+          }
+        }
+      }
+    },
+    "securityRequirements": [
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:draft_notice"
+            ]
+          }
+        }
+      },
+      {
+        "schemes": {
+          "oauth2": {
+            "list": [
+              "a2a:publish_notice"
+            ]
+          }
+        }
+      }
+    ],
     "defaultInputModes": [
       "application/json"
     ],
@@ -65,7 +101,7 @@
     "signatures": [
       {
         "protected": "eyJhbGciOiJFUzI1NiIsImprdSI6Imh0dHBzOi8vY29tbXMudGVzdC5pbnZhbGlkLy53ZWxsLWtub3duL2p3a3MuanNvbiIsImtpZCI6Ikg1dU5HTDBNVTMwcnh2TjdPTmlTaDkxYmxRMkxUQk82R1J1OTE2cDRDcU0iLCJ0eXAiOiJKT1NFIn0",
-        "signature": "Wd42R007Nq9rJhOiuHdwg7odewzz70R10v_tS4c-l4h67_iIBHDTscgc7bLATydd03s7U8zlnPUpmshMme-LLw"
+        "signature": "U8ipcVarOF1LxLbGf952GrA29ZC_5dQmn8OlMGz0VcbvNVchJq-QGAHbu3C1AA0WXyRWP-FiR9pxO4xuKrneHw"
       }
     ]
   },

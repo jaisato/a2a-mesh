@@ -16,6 +16,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/approval"
+	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/auth"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/card"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/contracts"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/telemetry"
@@ -33,13 +34,14 @@ const (
 // state with mesh.usage (usage.v1: model rules, zero tokens, no LLM) in its metadata; a failed or
 // rejected task carries a fixed reason code in mesh.reason and its status message, never input.
 type Skills struct {
-	Validator *contracts.Validator
-	Policy    tickets.Policy
-	Verifier  *approval.Verifier
-	Port      tickets.Port
-	Now       func() time.Time
-	Logger    *slog.Logger
-	Telemetry *telemetry.Recorder
+	Validator    *contracts.Validator
+	Policy       tickets.Policy
+	Verifier     *approval.Verifier
+	Port         tickets.Port
+	Now          func() time.Time
+	Logger       *slog.Logger
+	Telemetry    *telemetry.Recorder
+	AuthRequired bool
 }
 
 func (s *Skills) telemetry() *telemetry.Recorder {
@@ -74,12 +76,22 @@ func (s *Skills) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.S
 		defer agentSpan.End()
 
 		skill, _ := ec.Message.Metadata[SkillKey].(string)
+		caller, hasCaller := auth.CallerFrom(ctx)
 		var result outcome
 		data, ok := dataPart(ctx, ec.Message)
 		switch {
 		case skill != card.SkillPropose && skill != card.SkillOpen:
 			telemetry.Fail(agentSpan, "skill_unknown")
 			result = failed("skill_unknown", SkillKey+" must be "+card.SkillPropose+" or "+card.SkillOpen)
+		case s.AuthRequired && !hasCaller:
+			telemetry.Fail(agentSpan, "missing_bearer")
+			result = rejected("missing_bearer")
+		case hasCaller && skill == card.SkillPropose && !caller.HasAnyScope(card.ScopePropose):
+			telemetry.Fail(agentSpan, "insufficient_scope")
+			result = rejected("insufficient_scope")
+		case hasCaller && skill == card.SkillOpen && !caller.HasAnyScope(card.ScopeOpen):
+			telemetry.Fail(agentSpan, "insufficient_scope")
+			result = rejected("insufficient_scope")
 		case !ok:
 			result = failed("input_not_one_data_part", "send exactly one data part with the skill's input")
 		case skill == card.SkillPropose:
