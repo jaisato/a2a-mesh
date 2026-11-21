@@ -26,6 +26,10 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -39,6 +43,8 @@ import org.a2aproject.sdk.server.auth.TaskOperation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class BearerTokenVerifierTest {
 
@@ -244,6 +250,15 @@ class BearerTokenVerifierTest {
                 signRsa(
                     rsaK1,
                     "rsa-k1",
+                    validClaims(now).issueTime(Date.from(now.plusSeconds(120))).build())),
+        401,
+        "token_not_yet_valid");
+    assertAuthFailure(
+        () ->
+            verifier.verifyToken(
+                signRsa(
+                    rsaK1,
+                    "rsa-k1",
                     validClaims(now).notBeforeTime(Date.from(now.plusSeconds(120))).build())),
         401,
         "token_not_yet_valid");
@@ -252,6 +267,26 @@ class BearerTokenVerifierTest {
             verifier.verifyToken(signRsa(rsaK1, "rsa-k1", validClaims(now).subject("   ").build())),
         401,
         "missing_subject");
+
+    // Reject weak RSA keys (< 2048 bits) even if listed in the JWKS.
+    KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+    kpg.initialize(1024);
+    KeyPair weakPair = kpg.generateKeyPair();
+    RSAKey weakRsa =
+        new RSAKey.Builder((RSAPublicKey) weakPair.getPublic())
+            .privateKey((RSAPrivateKey) weakPair.getPrivate())
+            .keyID("rsa-weak")
+            .keyUse(KeyUse.SIGNATURE)
+            .algorithm(JWSAlgorithm.RS256)
+            .build();
+    publishKeys(rsaK1.toPublicJWK(), weakRsa.toPublicJWK());
+    clock.advance(Duration.ofMinutes(6));
+    SignedJWT weakJwt =
+        new SignedJWT(
+            new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("rsa-weak").build(),
+            validClaims(clock.instant()).build());
+    weakJwt.sign(new RSASSASigner(weakRsa.toRSAPrivateKey(), true));
+    assertAuthFailure(() -> verifier.verifyToken(weakJwt.serialize()), 401, "invalid_token");
   }
 
   @Test
@@ -271,6 +306,22 @@ class BearerTokenVerifierTest {
         "unknown_kid");
     assertThat(jwksCalls.get()).isEqualTo(1);
 
+    // Failed unknown-kid refresh during IdP outage still updates cooldown so retries do not flood.
+    jwksStatus.set(503);
+    clock.advance(Duration.ofSeconds(4));
+    assertAuthFailure(
+        () -> verifier.verifyToken(signRsa(rsaK1, "rsa-k2", validClaims(clock.instant()).build())),
+        401,
+        "jwks_unavailable");
+    assertThat(jwksCalls.get()).isEqualTo(2);
+    clock.advance(Duration.ofSeconds(1));
+    assertAuthFailure(
+        () -> verifier.verifyToken(signRsa(rsaK1, "rsa-k2", validClaims(clock.instant()).build())),
+        401,
+        "unknown_kid");
+    assertThat(jwksCalls.get()).isEqualTo(2);
+    jwksStatus.set(200);
+
     // Rotate key on JWKS and advance past 5s window -> refresh succeeds and verifies rsa-k2.
     RSAKey rsaK2 =
         new RSAKeyGenerator(2048)
@@ -279,11 +330,11 @@ class BearerTokenVerifierTest {
             .algorithm(JWSAlgorithm.RS256)
             .generate();
     publishKeys(rsaK1.toPublicJWK(), rsaK2.toPublicJWK());
-    clock.advance(Duration.ofSeconds(4));
+    clock.advance(Duration.ofSeconds(5));
     AuthenticatedCaller rotated =
         verifier.verifyToken(signRsa(rsaK2, "rsa-k2", validClaims(clock.instant()).build()));
     assertThat(rotated.subject()).isEqualTo("svc-worker-1");
-    assertThat(jwksCalls.get()).isEqualTo(2);
+    assertThat(jwksCalls.get()).isEqualTo(3);
 
     // After TTL expires, HTTP 503 fails closed with jwks_unavailable.
     jwksStatus.set(503);
@@ -373,26 +424,35 @@ class BearerTokenVerifierTest {
   }
 
   @Test
-  void filterScopeExtractionHandlesMalformedAndNonSendPayloads() {
-    assertThat(BearerAuthFilter.requiredScopes(null))
+  void filterScopeExtractionHandlesDefaultDraftNonSendAndUnknownSkills() {
+    JsonMapper json = JsonMapper.builder().build();
+    assertThat(BearerAuthFilter.requiredScopes(json.readTree("{\"method\":\"GetTask\"}")))
         .containsExactlyInAnyOrder(BearerAuthFilter.SCOPE_DRAFT, BearerAuthFilter.SCOPE_PUBLISH);
-    assertThat(BearerAuthFilter.requiredScopes("not json".getBytes(StandardCharsets.UTF_8)))
-        .containsExactlyInAnyOrder(BearerAuthFilter.SCOPE_DRAFT, BearerAuthFilter.SCOPE_PUBLISH);
-    assertThat(BearerAuthFilter.requiredScopes("[]".getBytes(StandardCharsets.UTF_8)))
-        .containsExactlyInAnyOrder(BearerAuthFilter.SCOPE_DRAFT, BearerAuthFilter.SCOPE_PUBLISH);
-    assertThat(BearerAuthFilter.requiredScopes(skillRpc("draft_notice")))
+    // Missing, null or empty mesh.skill defaults to draft_notice -> must require SCOPE_DRAFT.
+    assertThat(
+            BearerAuthFilter.requiredScopes(
+                json.readTree("{\"method\":\"SendMessage\",\"params\":{\"message\":{}}}")))
         .containsExactly(BearerAuthFilter.SCOPE_DRAFT);
-    assertThat(BearerAuthFilter.requiredScopes(skillRpc("publish_notice")))
+    assertThat(
+            BearerAuthFilter.requiredScopes(
+                json.readTree(
+                    "{\"method\":\"SendMessage\",\"params\":{\"message\":{\"metadata\":{\"mesh.skill\":null}}}}")))
+        .containsExactly(BearerAuthFilter.SCOPE_DRAFT);
+    assertThat(BearerAuthFilter.requiredScopes(skillRpc(json, "")))
+        .containsExactly(BearerAuthFilter.SCOPE_DRAFT);
+    assertThat(BearerAuthFilter.requiredScopes(skillRpc(json, "draft_notice")))
+        .containsExactly(BearerAuthFilter.SCOPE_DRAFT);
+    assertThat(BearerAuthFilter.requiredScopes(skillRpc(json, "publish_notice")))
         .containsExactly(BearerAuthFilter.SCOPE_PUBLISH);
-    assertThat(BearerAuthFilter.requiredScopes(skillRpc("other")))
+    assertThat(BearerAuthFilter.requiredScopes(skillRpc(json, "other")))
         .containsExactlyInAnyOrder(BearerAuthFilter.SCOPE_DRAFT, BearerAuthFilter.SCOPE_PUBLISH);
   }
 
-  private static byte[] skillRpc(String skill) {
-    return ("{\"method\":\"SendMessage\",\"params\":{\"message\":{\"metadata\":{\"mesh.skill\":\""
+  private static JsonNode skillRpc(JsonMapper json, String skill) {
+    return json.readTree(
+        "{\"method\":\"SendMessage\",\"params\":{\"message\":{\"metadata\":{\"mesh.skill\":\""
             + skill
-            + "\"}}}}")
-        .getBytes(StandardCharsets.UTF_8);
+            + "\"}}}}");
   }
 
   private BearerTokenVerifier newVerifier(Clock clock) {

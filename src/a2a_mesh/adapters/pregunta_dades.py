@@ -221,6 +221,12 @@ class PreguntaDades:
         self._transport = transport
         self._max_answer_bytes = max_answer_bytes
 
+    async def aclose(self) -> None:
+        """Close the underlying token source when it owns an async HTTP client."""
+        close = getattr(self._tokens, "aclose", None)
+        if callable(close):
+            await close()
+
     async def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """One tool call; the structured answer, or ``P4Unavailable``."""
         try:

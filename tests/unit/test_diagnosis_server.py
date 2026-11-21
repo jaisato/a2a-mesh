@@ -185,11 +185,39 @@ async def test_a_failed_start_fails_the_task_without_leaking_details() -> None:
 
 @pytest.mark.anyio
 async def test_cancel_is_not_supported_yet() -> None:
-    app = _app(TestKey(), FailingStarter())
-    body = {"jsonrpc": "2.0", "id": "2", "method": "CancelTask", "params": {"id": "missing"}}
+    store = InMemoryTaskStore()
+    await _waiting_task(store, workflow="incident-1")
+    key = TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    app = build_app(card, {"keys": [key.jwk]}, ReviewingStarter(), store)
     async with _client(app) as http:
-        response = (await http.post("/", json=body)).json()
-    assert "error" in response
+        missing = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "2",
+                    "method": "CancelTask",
+                    "params": {"id": "nope"},
+                },
+            )
+        ).json()
+        existing = (
+            await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "3",
+                    "method": "CancelTask",
+                    "params": {"id": "task-r"},
+                },
+            )
+        ).json()
+    assert missing["error"]["code"] == -32001
+    assert existing["error"]["code"] == -32004
+    stored = await store.get("task-r", ServerCallContext())
+    assert stored is not None
+    assert stored.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
 
 
 def test_own_usage_sums_only_this_agent() -> None:
@@ -637,7 +665,8 @@ async def test_bearer_auth_scopes_and_task_ownership_isolation(tmp_path: Path) -
             assert r_rev_denied.headers["www-authenticate"] == 'Bearer error="insufficient_scope"'
             assert r_rev_denied.json()["code"] == "insufficient_scope"
 
-            # Reviewer-only token CANNOT start a new incident (requires a2a:diagnose_incident).
+            # Reviewer-only token CANNOT start a new incident even with a review_id-shaped part
+            # (P1-4: 2-part payload without taskId must require a2a:diagnose_incident).
             reviewer_tok = mint(sub="console-svc", scope="a2a:review_incident")
             r_start_denied = await http.post(
                 "/",
@@ -646,6 +675,104 @@ async def test_bearer_auth_scopes_and_task_ownership_isolation(tmp_path: Path) -
             )
             assert r_start_denied.status_code == 403
             assert r_start_denied.json()["code"] == "insufficient_scope"
+
+            two_part_bypass = {
+                "jsonrpc": "2.0",
+                "id": "bypass-1",
+                "method": "SendMessage",
+                "params": {
+                    "message": {
+                        "messageId": "m-bypass",
+                        "role": "ROLE_USER",
+                        "parts": [
+                            {"data": _request(), "mediaType": "application/json"},
+                            {"data": {"review_id": "fake"}, "mediaType": "application/json"},
+                        ],
+                        "metadata": {"mesh.skill": SKILL},
+                    }
+                },
+            }
+            r_bypass_denied = await http.post(
+                "/", json=two_part_bypass, headers={"Authorization": f"Bearer {reviewer_tok}"}
+            )
+            assert r_bypass_denied.status_code == 403
+            assert r_bypass_denied.json()["code"] == "insufficient_scope"
+
+            # P2-1: snake_case task_id follow-up still requires a2a:review_incident.
+            snake_review = _send({"review_id": "rev-1", "decisions": []}, "m-snake")
+            snake_review["params"]["message"]["task_id"] = task_a["id"]
+            r_snake_denied = await http.post(
+                "/", json=snake_review, headers={"Authorization": f"Bearer {intake_tok}"}
+            )
+            assert r_snake_denied.status_code == 403
+            assert r_snake_denied.json()["code"] == "insufficient_scope"
+
+            # Malformed or non-object JSON fails closed with HTTP 400 RFC 9457.
+            r_bad_json = await http.post(
+                "/",
+                content=b"{broken",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {intake_tok}",
+                },
+            )
+            assert r_bad_json.status_code == 400
+            assert r_bad_json.headers["content-type"] == "application/problem+json"
+            r_batch = await http.post(
+                "/",
+                json=[_send(_request(), "m-batch")],
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_batch.status_code == 400
+
+            # P2-3: Oversized payload (> 256 KiB) fails closed with HTTP 413 RFC 9457.
+            r_huge = await http.post(
+                "/",
+                content=b"{" + b" " * (256 * 1024 + 16) + b"}",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {intake_tok}",
+                },
+            )
+            assert r_huge.status_code == 413
+            assert r_huge.headers["content-type"] == "application/problem+json"
+
+            # P2-2: CancelTask on another caller's task returns -32001; on own/reviewer returns
+            # -32004 without mutating state or ownership.
+            r_cancel_cross = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c1",
+                    "method": "CancelTask",
+                    "params": {"id": task_b["id"]},
+                },
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_cancel_cross.json()["error"]["code"] == -32001
+            r_cancel_rev = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "c2",
+                    "method": "CancelTask",
+                    "params": {"id": task_a["id"]},
+                },
+                headers={"Authorization": f"Bearer {reviewer_tok}"},
+            )
+            assert r_cancel_rev.json()["error"]["code"] == -32004
+            # Original owner intake-svc still owns and reads task_a!
+            r_own_after_cancel = await http.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "g-own",
+                    "method": "GetTask",
+                    "params": {"id": task_a["id"]},
+                },
+                headers={"Authorization": f"Bearer {intake_tok}"},
+            )
+            assert r_own_after_cancel.json()["result"]["id"] == task_a["id"]
 
             # Console reviewer sees ALL tasks across owners and can review intake-svc's task A!
             list_as_reviewer = await http.post(
@@ -683,3 +810,73 @@ async def test_bearer_auth_scopes_and_task_ownership_isolation(tmp_path: Path) -
     finally:
         await verifier.aclose()
         await store.engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_handler_and_executor_enforce_scopes_in_depth() -> None:
+    from a2a.server.agent_execution import RequestContext
+    from a2a.server.events import EventQueue
+    from a2a.types import Message, Part, Role, SendMessageRequest
+    from a2a.utils.errors import InvalidParamsError
+
+    from a2a_mesh.adapters.a2a_client import to_value
+    from a2a_mesh.diagnosis.server import (
+        SCOPE_DIAGNOSE,
+        SCOPE_REVIEW,
+        DiagnosisExecutor,
+        DiagnosisRequestHandler,
+    )
+    from a2a_mesh.security import AuthenticatedCaller
+
+    store = InMemoryTaskStore()
+    await _waiting_task(store, workflow="incident-1")
+    starter = ReviewingStarter()
+    key = TestKey()
+    card = key.sign(agent_card(BASE), jku=f"{BASE}/.well-known/jwks.json")
+    handler = DiagnosisRequestHandler(starter, store, card)
+
+    # Diagnose-only caller calling _dispatch_message directly with a review -> InvalidParamsError.
+    diag_ctx = ServerCallContext(
+        state={"caller": AuthenticatedCaller("intake", "intake", frozenset({SCOPE_DIAGNOSE}))}
+    )
+    review_req = SendMessageRequest(
+        message=Message(
+            message_id="m-dir-rev",
+            task_id="task-r",
+            context_id="ctx-r",
+            role=Role.ROLE_USER,
+            parts=[Part(data=to_value({"review_id": "rev-1", "decisions": []}))],
+        )
+    )
+    with pytest.raises(InvalidParamsError, match="insufficient_scope"):
+        await handler._dispatch_message(review_req, diag_ctx)
+
+    # Review-only caller calling _dispatch_message directly for a new incident -> refused.
+    rev_ctx = ServerCallContext(
+        state={"caller": AuthenticatedCaller("console", "console", frozenset({SCOPE_REVIEW}))}
+    )
+    new_req = SendMessageRequest(
+        message=Message(
+            message_id="m-dir-new",
+            role=Role.ROLE_USER,
+            parts=[Part(data=to_value(_request()))],
+        )
+    )
+    with pytest.raises(InvalidParamsError, match="insufficient_scope"):
+        await handler._dispatch_message(new_req, rev_ctx)
+
+    # Review-only caller invoking DiagnosisExecutor.execute directly -> rejected, nothing started.
+    class _RecordingQueue(EventQueue):
+        def __init__(self) -> None:
+            self.events: list[Any] = []
+
+        async def enqueue_event(self, event: Any) -> None:
+            self.events.append(event)
+
+    queue = _RecordingQueue()
+    req_ctx = RequestContext(
+        request=new_req, task_id="t-dir", context_id="c-dir", call_context=rev_ctx
+    )
+    await DiagnosisExecutor(starter).execute(req_ctx, queue)
+    assert starter.started == []
+    assert queue.events[-1].status.state == TaskState.TASK_STATE_REJECTED

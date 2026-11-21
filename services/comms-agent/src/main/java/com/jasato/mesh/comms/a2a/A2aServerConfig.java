@@ -4,8 +4,10 @@ import com.jasato.mesh.comms.AgentProperties;
 import com.jasato.mesh.comms.Problems;
 import com.jasato.mesh.comms.card.AgentCardSigner;
 import com.jasato.mesh.comms.card.SignedAgentCard;
+import com.jasato.mesh.comms.security.AuthenticatedCaller;
 import com.jasato.mesh.comms.security.BearerAuthFilter;
 import com.jasato.mesh.comms.security.BearerAuthProperties;
+import com.jasato.mesh.comms.security.CallerContext;
 import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -187,6 +189,22 @@ public class A2aServerConfig {
       @Qualifier("a2aInternalExecutor") Executor executor,
       A2AConfigProvider configProvider,
       TaskAuthorizationProvider authorizationProvider) {
+    Executor callerAware =
+        command -> {
+          AuthenticatedCaller caller = CallerContext.current();
+          executor.execute(() -> {
+            if (caller != null) {
+              CallerContext.set(caller);
+            } else {
+              CallerContext.clear();
+            }
+            try {
+              command.run();
+            } finally {
+              CallerContext.clear();
+            }
+          });
+        };
     DefaultRequestHandler delegate =
         DefaultRequestHandler.builder()
             .agentExecutor(agentExecutor)
@@ -194,7 +212,7 @@ public class A2aServerConfig {
             .queueManager(queueManager)
             .pushConfigStore(pushConfigStore)
             .mainEventBusProcessor(mainEventBusProcessor)
-            .executor(executor)
+            .executor(callerAware)
             .eventConsumerExecutor(executor)
             .authorizationProvider(authorizationProvider)
             .authorizationRequired(true)

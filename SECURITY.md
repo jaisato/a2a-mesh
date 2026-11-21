@@ -47,9 +47,10 @@ flowchart LR
   sin scripts ni estilos en línea), RBAC denegado por defecto (`incident-approver`, `incident-viewer`) y auditoría
   encadenada con triggers de inmutabilidad en Postgres.
 - **Frontera servicio ↔ agente A2A:** JSON-RPC 2.0 sobre HTTP con `A2A-Version: 1.0` obligatoria, límite de cuerpo de
-  256 KiB en `comms` y `ops`, verificación OAuth2 Bearer RS256 contra el JWKS del realm de Keycloak, validación de
-  audiencia y scope por método/skill, aislamiento de tareas por dueño (`sub`) y respuestas RFC 9457
-  (`application/problem+json` + `WWW-Authenticate`) con códigos fijos sin eco de cabeceras ni tokens.
+  256 KiB en los tres agentes (`diagnosis`, `comms` y `ops`), verificación OAuth2 Bearer RS256 contra el JWKS del realm
+  de Keycloak (claves RSA ≥ 2048 bits), validación de audiencia y scope por método/skill en frontera y en profundidad en
+  el ejecutor, aislamiento de tareas por dueño (`sub`) y respuestas RFC 9457 (`application/problem+json` +
+  `WWW-Authenticate`) con códigos fijos sin eco de cabeceras ni tokens.
 - **Frontera descubrimiento de agentes (`AgentCard`):** toda tarjeta se firma al arrancar con ES256 sobre RFC 8785 (JCS)
   incluyendo `securitySchemes` y `securityRequirements`. El registro fija cada `kid` (huella RFC 7638) en `trust.json`
   y nunca sigue el `jku` de la cabecera.
@@ -78,8 +79,9 @@ scopes extra. Cada scope opcional de agente añade únicamente la audiencia dest
 | `mesh-intake` | `client_credentials` | `diagnosis-agent` | `a2a:diagnose_incident` | Envío de incidencias desde `rodalies-pulse`; solo puede leer sus propias tareas |
 | `mesh-tools` | `client_credentials` | *(P4)* | `metrics:read` | Lectura de métricas en `pregunta-dades` (P4) con `MESH_P4_TOKEN_SOURCE=keycloak` |
 
-Rutas públicas (sin Bearer): `GET /.well-known/agent-card.json`, `GET /.well-known/jwks.json`, `GET /healthz`,
-`GET /public/notices` (`comms-agent`) y `GET /avisos` (`console`). Toda ruta `POST /` exige Bearer salvo cuando
+Rutas públicas (sin Bearer): `GET /.well-known/agent-card.json`, `GET /.well-known/jwks.json`, `GET /healthz`
+(`diagnosis-agent`, `ops-agent`, `console`), `GET /actuator/health` (`comms-agent`), `GET /public/notices`
+(`comms-agent`) y `GET /avisos` (`console`). Toda ruta no pública —en particular `POST /`— exige Bearer salvo cuando
 `MESH_AUTH_DISABLED=true` se habilita explícitamente en `MESH_ENV=local|test` (usado únicamente en `make conformance` y
 tests unitarios).
 
@@ -144,6 +146,11 @@ tests unitarios).
   payloads en reposo y tránsito descansan en `AesGcmPayloadCodec`.
 - **`mesh-tools`:** permanece accesible solo en la red interna de Compose, restringido a herramientas de solo lectura y
   protegido por lista blanca de `Host` (`MESH_TOOLS_ALLOWED_HOSTS`).
+- **Deduplicación compartida por `incident_id` en `diagnosis-agent`:** los clientes con `a2a:diagnose_incident`
+  (`mesh-intake` y `console-service`) comparten espacio de nombres de `workflow_id` derivado del `incident_id`
+  ([ADR-0005](docs/adr/0005-ejecucion-durable-en-temporal.md)). Enviar el mismo `incident_id` adjunta la nueva tarea A2A
+  como seguidora del workflow ya en curso para evitar diagnósticos y efectos duplicados; el aislamiento de tareas por
+  `sub` impide leer tareas ajenas, pero ambos servicios son clientes internos confiables dentro del mismo despliegue.
 - **Exposición pública y secretos de producción:** `compose.prod.yaml`, Cloudflare Tunnel + Access y gestión de secretos
   de despliegue llegan en la PR 15 (`feat/production`).
 

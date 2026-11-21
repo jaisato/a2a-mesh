@@ -5,6 +5,7 @@ import com.jasato.mesh.comms.a2a.ConformanceExecutor;
 import com.jasato.mesh.comms.approval.ApprovalVerifier;
 import com.jasato.mesh.comms.approval.PinnedKeys;
 import com.jasato.mesh.comms.contracts.ContractValidator;
+import com.jasato.mesh.comms.security.BearerAuthProperties;
 import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.time.Clock;
 import java.time.Duration;
@@ -129,6 +130,7 @@ public class NoticeConfig {
       NoticeStore store,
       Clock clock,
       CommsTelemetry telemetry,
+      BearerAuthProperties auth,
       @Value("${mesh.a2a.conformance-scenarios:false}") boolean conformanceScenarios,
       @Value("${mesh.a2a.repeat-timeout:45s}") Duration repeatTimeout,
       @Value("${mesh.env:production}") String env) {
@@ -149,7 +151,8 @@ public class NoticeConfig {
                 telemetry),
             agent == null ? null : agent.name(),
             agent == null ? null : agent.version(),
-            telemetry);
+            telemetry,
+            auth != null && !auth.disabled());
     if (!conformanceScenarios) {
       return skill;
     }

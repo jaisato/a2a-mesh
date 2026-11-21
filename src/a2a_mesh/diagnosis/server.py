@@ -19,7 +19,8 @@ import json
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -38,6 +39,7 @@ from a2a.types import (
     AgentCard,
     AgentInterface,
     AgentSkill,
+    CancelTaskRequest,
     ClientCredentialsOAuthFlow,
     Message,
     OAuth2SecurityScheme,
@@ -54,6 +56,7 @@ from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
 from a2a.utils.errors import (
     JSON_RPC_ERROR_CODE_MAP,
     InvalidParamsError,
+    TaskNotFoundError,
     UnsupportedOperationError,
     VersionNotSupportedError,
 )
@@ -95,6 +98,7 @@ __all__ = [
     "DEFAULT_AUDIENCE",
     "DEFAULT_TOKEN_URL",
     "INPUT_CONTRACT",
+    "MAX_REQUEST_BYTES",
     "SCOPE_DIAGNOSE",
     "SCOPE_REVIEW",
     "SKILL",
@@ -114,6 +118,7 @@ SCOPE_DIAGNOSE: Final = "a2a:diagnose_incident"
 SCOPE_REVIEW: Final = "a2a:review_incident"
 DEFAULT_AUDIENCE: Final = "diagnosis-agent"
 DEFAULT_TOKEN_URL: Final = "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token"  # noqa: S105
+MAX_REQUEST_BYTES: Final = 256 * 1024
 _JSON: Final = "application/json"
 _PROBLEM_JSON: Final = "application/problem+json"
 _VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
@@ -241,6 +246,13 @@ class DiagnosisExecutor(AgentExecutor):
         message = context.message
         history = [message] if message is not None else []
         updater = TaskUpdater(event_queue, task_id, context_id)
+        caller = context.call_context.state.get("caller")
+        if isinstance(caller, AuthenticatedCaller) and SCOPE_DIAGNOSE not in caller.scopes:
+            await event_queue.enqueue_event(
+                new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+            )
+            await updater.reject(updater.new_agent_message([Part(text="insufficient_scope")]))
+            return
         payload = _first_data(context)
         try:
             validate(INPUT_CONTRACT, payload)
@@ -290,6 +302,7 @@ class DiagnosisRequestHandler(TracedRequestHandler):
     async def _dispatch_message(
         self, params: SendMessageRequest, context: ServerCallContext
     ) -> Message | Task:
+        caller = context.state.get("caller")
         task_id = params.message.task_id
         task = await self._store.get(task_id, context) if task_id else None
         submission = _data(params.message)
@@ -299,7 +312,11 @@ class DiagnosisRequestHandler(TracedRequestHandler):
         if task is None or not (
             review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
         ):
+            if isinstance(caller, AuthenticatedCaller) and SCOPE_DIAGNOSE not in caller.scopes:
+                raise InvalidParamsError(message="insufficient_scope")
             return await super()._dispatch_message(params, context)
+        if isinstance(caller, AuthenticatedCaller) and SCOPE_REVIEW not in caller.scopes:
+            raise InvalidParamsError(message="insufficient_scope")
         workflow = from_struct(task.metadata).get(WORKFLOW_METADATA_KEY)
         try:
             if task.status.state in _FINISHED or not isinstance(workflow, str):
@@ -310,6 +327,14 @@ class DiagnosisRequestHandler(TracedRequestHandler):
         except ReviewRefused as refused:
             raise InvalidParamsError(message=refused.code) from None
         return await self._store.get(task_id, context) or task
+
+    async def on_cancel_task(
+        self, params: CancelTaskRequest, context: ServerCallContext
+    ) -> Task | None:
+        task = await self._store.get(params.id, context)
+        if task is None:
+            raise TaskNotFoundError()
+        raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
 def _problem(error: BearerAuthError) -> JSONResponse:
@@ -332,76 +357,97 @@ def _problem(error: BearerAuthError) -> JSONResponse:
     )
 
 
-def _required_scopes(raw_body: bytes) -> tuple[str, ...]:
-    try:
-        parsed = json.loads(raw_body)
-    except (ValueError, UnicodeDecodeError):
-        return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
-    if not isinstance(parsed, dict):
-        return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
+def _problem_status(status_code: int, title: str) -> JSONResponse:
+    return JSONResponse(
+        {"type": "about:blank", "title": title, "status": status_code},
+        status_code=status_code,
+        media_type=_PROBLEM_JSON,
+    )
+
+
+def _required_scopes(parsed: Mapping[str, Any]) -> tuple[str, ...]:
     if parsed.get("method") != "SendMessage":
         return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
     params = parsed.get("params")
     message = params.get("message") if isinstance(params, dict) else None
     if not isinstance(message, dict):
         return (SCOPE_DIAGNOSE,)
-    if message.get("taskId"):
+    # Only a follow-up targeting an existing task (camelCase or snake_case proto JSON) is a review;
+    # starting a new incident always requires a2a:diagnose_incident regardless of message parts.
+    task_id = message.get("taskId") or message.get("task_id")
+    if isinstance(task_id, str) and task_id.strip():
         return (SCOPE_REVIEW,)
-    for part in message.get("parts") or ():
-        if isinstance(part, dict):
-            data = part.get("data")
-            if isinstance(data, dict) and ("review_id" in data or "decisions" in data):
-                return (SCOPE_REVIEW,)
     return (SCOPE_DIAGNOSE,)
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes | None:
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            declared = int(raw_len)
+        except ValueError:
+            declared = -1
+        if declared > max_bytes:
+            return None
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            return None
+    body = bytes(buf)
+    request._body = body
+    return body
 
 
 def _guard_rpc(
     endpoint: Callable[[Request], Awaitable[Response]],
     verifier: BearerTokenVerifier | None,
 ) -> Callable[[Request], Awaitable[Response]]:
-    """Enforce OAuth2 Bearer + skill scope (when enabled) and ``A2A-Version: 1.x``."""
+    """Enforce OAuth2 Bearer + skill scope (when enabled), 256 KiB cap and ``A2A-Version: 1.x``."""
 
     async def guarded(request: Request) -> Response:
+        caller: AuthenticatedCaller | None = None
         if verifier is not None:
             try:
                 caller = await verifier.verify_header(request.headers.get("authorization"))
             except BearerAuthError as error:
                 A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": error.code})
                 return _problem(error)
-            if not _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
-                A2A_ERRORS.add(
-                    1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"}
-                )
-                return JSONResponse(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": None,
-                        "error": {
-                            "code": _VERSION_NOT_SUPPORTED,
-                            "message": "A2A-Version 1.0 is required",
-                        },
-                    }
-                )
-            body = await request.body()
+        if not _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
+            A2A_ERRORS.add(
+                1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"}
+            )
+            # The body is not read: refusing must not parse untrusted input, so the id is null.
+            return JSONResponse(
+                {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": _VERSION_NOT_SUPPORTED,
+                        "message": "A2A-Version 1.0 is required",
+                    },
+                }
+            )
+        body = await _read_bounded_body(request, MAX_REQUEST_BYTES)
+        if body is None:
+            A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "PayloadTooLarge"})
+            return _problem_status(413, "Payload Too Large")
+        if caller is not None:
             try:
-                require_any_scope(caller, _required_scopes(body))
+                parsed: Any = json.loads(body)
+            except (ValueError, UnicodeDecodeError):
+                A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "InvalidRequest"})
+                return _problem_status(400, "Bad Request")
+            if not isinstance(parsed, dict):
+                A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "InvalidRequest"})
+                return _problem_status(400, "Bad Request")
+            try:
+                require_any_scope(caller, _required_scopes(parsed))
             except BearerAuthError as error:
                 A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": error.code})
                 return _problem(error)
             request.state.caller = caller
-            return await endpoint(request)
-
-        if _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
-            return await endpoint(request)
-        A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"})
-        # The body is not read: refusing must not parse untrusted input, so the id is null.
-        return JSONResponse(
-            {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": _VERSION_NOT_SUPPORTED, "message": "A2A-Version 1.0 is required"},
-            }
-        )
+        return await endpoint(request)
 
     return guarded
 
@@ -424,7 +470,16 @@ def build_app(
     async def serve_jwks(_request: Request) -> JSONResponse:
         return JSONResponse(document)
 
+    @asynccontextmanager
+    async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if verifier is not None:
+                await verifier.aclose()
+
     return Starlette(
+        lifespan=lifespan,
         routes=[
             *create_agent_card_routes(card),
             Route("/.well-known/jwks.json", serve_jwks, methods=["GET"]),
@@ -438,7 +493,7 @@ def build_app(
                     enable_v0_3_compat=False,
                 )
             ),
-        ]
+        ],
     )
 
 

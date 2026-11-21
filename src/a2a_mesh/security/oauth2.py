@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 import jwt
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwt import PyJWK, PyJWKSet
 
 __all__ = [
@@ -250,6 +251,8 @@ class BearerTokenVerifier:
             raise BearerAuthError(401, "invalid_jwk_use")
         if jwk.algorithm_name not in (None, alg):
             raise BearerAuthError(401, "jwk_alg_mismatch")
+        if isinstance(jwk.key, RSAPublicKey) and jwk.key.key_size < 2048:
+            raise BearerAuthError(401, "invalid_token")
         try:
             claims: dict[str, Any] = jwt.decode(
                 token,
@@ -329,10 +332,13 @@ class BearerTokenVerifier:
             key_set = PyJWKSet.from_dict(document)
         except Exception:  # noqa: BLE001 - map any HTTP/JSON/JWK failure to a fixed code
             raise BearerAuthError(401, "jwks_unavailable") from None
-        now = self._clock()
-        self._jwks = {key.key_id: key for key in key_set.keys if key.key_id}
-        self._jwks_expires = now + self._jwks_ttl
-        self._last_refresh = now
+        else:
+            now = self._clock()
+            self._jwks = {key.key_id: key for key in key_set.keys if key.key_id}
+            self._jwks_expires = now + self._jwks_ttl
+        finally:
+            # Rate-limit unknown-kid refreshes even while the IdP JWKS endpoint is down.
+            self._last_refresh = self._clock()
 
 
 def require_any_scope(caller: AuthenticatedCaller, required_scopes: Collection[str]) -> None:

@@ -25,6 +25,15 @@ public class BearerAuthFilter extends OncePerRequestFilter {
   public static final String SCOPE_DRAFT = "a2a:draft_notice";
   public static final String SCOPE_PUBLISH = "a2a:publish_notice";
   private static final Set<String> ANY_COMMS_SCOPE = Set.of(SCOPE_DRAFT, SCOPE_PUBLISH);
+  private static final Set<String> PUBLIC_GET_PATHS =
+      Set.of(
+          "/.well-known/agent-card.json",
+          "/card",
+          "/.well-known/jwks.json",
+          "/public/notices",
+          "/actuator/health",
+          "/actuator/health/liveness",
+          "/actuator/health/readiness");
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
   private final BearerTokenVerifier verifier;
@@ -40,26 +49,54 @@ public class BearerAuthFilter extends OncePerRequestFilter {
 
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
-    return verifier == null
-        || !"POST".equals(request.getMethod())
-        || !"/".equals(request.getRequestURI());
+    if (verifier == null) {
+      return true;
+    }
+    String method = request.getMethod();
+    String rawUri = request.getRequestURI();
+    return ("GET".equals(method) || "HEAD".equals(method))
+        && rawUri != null
+        && PUBLIC_GET_PATHS.contains(rawUri);
   }
 
   @Override
   protected void doFilterInternal(
       HttpServletRequest request, HttpServletResponse response, FilterChain chain)
       throws ServletException, IOException {
+    String rawUri = request.getRequestURI();
     AuthenticatedCaller caller;
     try {
       caller = verifier.verifyHeader(request.getHeader(HttpHeaders.AUTHORIZATION));
-      byte[] body = request.getInputStream().readAllBytes();
-      Set<String> required = requiredScopes(body);
-      if (!caller.hasAnyScope(required)) {
-        throw new BearerAuthException(403, "insufficient_scope");
-      }
     } catch (BearerAuthException e) {
       Problems.write(response, e.status(), e.code(), e.wwwAuthenticate());
       return;
+    }
+    // Reject RFC 3986 path parameters (e.g. POST /;x=1) and double slashes after authentication so
+    // Spring MVC path normalization can never route alternate URIs around the perimeter.
+    if (rawUri == null || rawUri.contains(";") || rawUri.contains("//")) {
+      Problems.write(response, 400);
+      return;
+    }
+    if ("POST".equals(request.getMethod())) {
+      byte[] body = request.getInputStream().readAllBytes();
+      JsonNode root;
+      try {
+        root = JSON.readTree(body);
+      } catch (JacksonException e) {
+        // Fail closed: never let lenient downstream Gson parse bytes strict Jackson rejected.
+        Problems.write(response, 400);
+        return;
+      }
+      if (root == null || !root.isObject()) {
+        Problems.write(response, 400);
+        return;
+      }
+      Set<String> required = requiredScopes(root);
+      if (!caller.hasAnyScope(required)) {
+        BearerAuthException e = new BearerAuthException(403, "insufficient_scope");
+        Problems.write(response, e.status(), e.code(), e.wwwAuthenticate());
+        return;
+      }
     }
     CallerContext.set(caller);
     try {
@@ -69,25 +106,17 @@ public class BearerAuthFilter extends OncePerRequestFilter {
     }
   }
 
-  static Set<String> requiredScopes(byte[] body) {
-    if (body == null || body.length == 0) {
-      return ANY_COMMS_SCOPE;
-    }
-    JsonNode root;
-    try {
-      root = JSON.readTree(body);
-    } catch (JacksonException e) {
-      return ANY_COMMS_SCOPE;
-    }
-    if (root == null || !root.isObject()) {
-      return ANY_COMMS_SCOPE;
-    }
+  static Set<String> requiredScopes(JsonNode root) {
     if (!"SendMessage".equals(root.path("method").asString(""))) {
       return ANY_COMMS_SCOPE;
     }
-    String skill =
-        root.path("params").path("message").path("metadata").path("mesh.skill").asString("");
-    if ("draft_notice".equals(skill)) {
+    JsonNode skillNode = root.path("params").path("message").path("metadata").path("mesh.skill");
+    if (skillNode.isMissingNode() || skillNode.isNull()) {
+      // Matches SkillRouter's default: absent mesh.skill routes to draft_notice.
+      return Set.of(SCOPE_DRAFT);
+    }
+    String skill = skillNode.asString("");
+    if (skill.isEmpty() || "draft_notice".equals(skill)) {
       return Set.of(SCOPE_DRAFT);
     }
     if ("publish_notice".equals(skill)) {

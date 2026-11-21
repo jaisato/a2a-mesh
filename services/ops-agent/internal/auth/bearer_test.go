@@ -29,13 +29,18 @@ type rsaKey struct {
 	key *rsa.PrivateKey
 }
 
-func newRSAKey(t *testing.T, kid, use, alg string) rsaKey {
+func newRSAKeySized(t *testing.T, kid, use, alg string, bits int) rsaKey {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	k, err := rsa.GenerateKey(rand.Reader, bits)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return rsaKey{kid: kid, use: use, alg: alg, key: k}
+}
+
+func newRSAKey(t *testing.T, kid, use, alg string) rsaKey {
+	t.Helper()
+	return newRSAKeySized(t, kid, use, alg, 2048)
 }
 
 func (k rsaKey) jwk() map[string]any {
@@ -149,12 +154,13 @@ func TestVerifierAttackMatrix(t *testing.T) {
 	k1 := newRSAKey(t, "k1", "sig", "RS256")
 	kEnc := newRSAKey(t, "k-enc", "enc", "RS256")
 	kAlg := newRSAKey(t, "k-384", "sig", "RS384")
+	kWeak := newRSAKeySized(t, "k-weak", "sig", "RS256", 1024)
 	stranger := newRSAKey(t, "k1", "sig", "RS256")
 	ecJWK := map[string]any{"kty": "EC", "kid": "k-ec", "use": "sig", "crv": "P-256", "x": "AA", "y": "AA"}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"keys": []any{k1.jwk(), kEnc.jwk(), kAlg.jwk(), ecJWK},
+			"keys": []any{k1.jwk(), kEnc.jwk(), kAlg.jwk(), kWeak.jwk(), ecJWK},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -212,8 +218,12 @@ func TestVerifierAttackMatrix(t *testing.T) {
 	delete(missingIat, "iat")
 	expired := baseClaims(now)
 	expired["exp"] = now.Add(-2 * time.Minute).Unix()
+	futureIat := baseClaims(now)
+	futureIat["iat"] = now.Add(2 * time.Minute).Unix()
 	futureNbf := baseClaims(now)
 	futureNbf["nbf"] = now.Add(2 * time.Minute).Unix()
+	overflowExp := baseClaims(now)
+	overflowExp["exp"] = 1e20
 	wrongIss := baseClaims(now)
 	wrongIss["iss"] = "https://evil.invalid/realms/mesh"
 	wrongAud := baseClaims(now)
@@ -230,13 +240,16 @@ func TestVerifierAttackMatrix(t *testing.T) {
 		{"unknown kid", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "nope"}, baseClaims(now)), "unknown_kid"},
 		{"invalid jwk use", signToken(t, kEnc.key, map[string]any{"alg": "RS256", "kid": "k-enc"}, baseClaims(now)), "invalid_jwk_use"},
 		{"jwk alg mismatch", signToken(t, kAlg.key, map[string]any{"alg": "RS256", "kid": "k-384"}, baseClaims(now)), "jwk_alg_mismatch"},
+		{"weak rsa key", signToken(t, kWeak.key, map[string]any{"alg": "RS256", "kid": "k-weak"}, baseClaims(now)), "invalid_token"},
 		{"non rsa jwk", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k-ec"}, baseClaims(now)), "invalid_token"},
 		{"forged signature", signToken(t, stranger.key, map[string]any{"alg": "RS256", "kid": "k1"}, baseClaims(now)), "invalid_token"},
 		{"wrong issuer", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, wrongIss), "invalid_issuer"},
 		{"wrong audience", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, wrongAud), "invalid_audience"},
 		{"missing exp", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, missingExp), "invalid_token"},
 		{"missing iat", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, missingIat), "invalid_token"},
+		{"overflow exp", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, overflowExp), "invalid_token"},
 		{"expired", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, expired), "token_expired"},
+		{"future iat", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, futureIat), "token_not_yet_valid"},
 		{"future nbf", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, futureNbf), "token_not_yet_valid"},
 		{"blank sub", signToken(t, k1.key, map[string]any{"alg": "RS256", "kid": "k1"}, blankSub), "missing_subject"},
 	} {
@@ -299,14 +312,30 @@ func TestVerifierRateLimitsRefreshRotatesAndFailsClosedOnOutage(t *testing.T) {
 		t.Fatalf("rate limit failed: calls = %d, want 1", calls.Load())
 	}
 
+	// Failed unknown-kid refresh during IdP outage still enforces the 5s cooldown.
+	status.Store(http.StatusServiceUnavailable)
+	now = now.Add(4 * time.Second)
+	_, err = v.VerifyToken(t.Context(), signToken(t, k2.key, map[string]any{"alg": "RS256", "kid": "k2"}, baseClaims(now)))
+	assertAuthCode(t, err, http.StatusUnauthorized, "jwks_unavailable")
+	if calls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2", calls.Load())
+	}
+	now = now.Add(time.Second)
+	_, err = v.VerifyToken(t.Context(), signToken(t, k2.key, map[string]any{"alg": "RS256", "kid": "k2"}, baseClaims(now)))
+	assertAuthCode(t, err, http.StatusUnauthorized, "unknown_kid")
+	if calls.Load() != 2 {
+		t.Fatalf("outage cooldown failed: calls = %d, want 2", calls.Load())
+	}
+	status.Store(http.StatusOK)
+
 	// After 5s, key rotation refreshes JWKS and verifies k2.
 	rotate.Store(true)
-	now = now.Add(4 * time.Second)
+	now = now.Add(5 * time.Second)
 	if _, err := v.VerifyToken(t.Context(), signToken(t, k2.key, map[string]any{"alg": "RS256", "kid": "k2"}, baseClaims(now))); err != nil {
 		t.Fatal(err)
 	}
-	if calls.Load() != 2 {
-		t.Fatalf("calls = %d, want 2", calls.Load())
+	if calls.Load() != 3 {
+		t.Fatalf("calls = %d, want 3", calls.Load())
 	}
 
 	// After TTL, 503 fails closed with jwks_unavailable.

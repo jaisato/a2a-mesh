@@ -172,4 +172,22 @@ func TestTasksIsolateOwners(t *testing.T) {
 	if err != nil || len(listA.Tasks) != 1 || listA.Tasks[0].ID != "ta" {
 		t.Fatalf("listA = %+v, %v", listA, err)
 	}
+
+	// Auth-required task store fails closed when no verified caller is in context.
+	strict := NewTasksWithAuth(10, time.Hour, c.Now, true)
+	if _, err := strict.Create(t.Context(), newTask("t-noauth", a2a.TaskStateWorking)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("strict unauth create = %v, want ErrUnauthenticated", err)
+	}
+	if _, err := strict.Create(ctxA, newTask("t-auth", a2a.TaskStateWorking)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := strict.Get(t.Context(), "t-auth"); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("strict unauth get = %v, want ErrTaskNotFound", err)
+	}
+	if _, err := strict.Update(t.Context(), &taskstore.UpdateRequest{Task: newTask("t-auth", a2a.TaskStateCompleted), PrevVersion: 1}); !errors.Is(err, a2a.ErrTaskNotFound) {
+		t.Fatalf("strict unauth update = %v, want ErrTaskNotFound", err)
+	}
+	if _, err := strict.List(t.Context(), &a2a.ListTasksRequest{}); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("strict unauth list = %v, want ErrUnauthenticated", err)
+	}
 }

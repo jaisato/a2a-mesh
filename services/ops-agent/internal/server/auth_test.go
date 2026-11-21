@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -18,6 +19,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/approval"
 	"github.com/jaisato/a2a-mesh/services/ops-agent/internal/approvaltest"
@@ -91,14 +95,15 @@ func startSecured(t *testing.T) *securedAgent {
 	a := &agent{signed: signed, approver: approvaltest.NewKey(t), store: tickets.NewMemory(time.Now), v: v}
 	pinned := map[string]*ecdsa.PublicKey{a.approver.Kid: &a.approver.Private.PublicKey}
 	skills := &Skills{
-		Validator: v,
-		Policy:    policy,
-		Port:      a.store,
-		Now:       time.Now,
-		Logger:    slog.New(slog.DiscardHandler),
-		Verifier:  approval.NewVerifier(pinned, v, card.Name, time.Now),
+		Validator:    v,
+		Policy:       policy,
+		Port:         a.store,
+		Now:          time.Now,
+		Logger:       slog.New(slog.DiscardHandler),
+		Verifier:     approval.NewVerifier(pinned, v, card.Name, time.Now),
+		AuthRequired: true,
 	}
-	tasks := NewTasks(DefaultMaxTasks, DefaultTaskTTL, time.Now)
+	tasks := NewTasksWithAuth(DefaultMaxTasks, DefaultTaskTTL, time.Now, true)
 	srv := httptest.NewServer(NewWithAuth(signed, skills, tasks, slog.New(slog.DiscardHandler), nil, verifier))
 	t.Cleanup(srv.Close)
 	a.url = srv.URL
@@ -246,5 +251,41 @@ func TestSecuredOpsAgentAuthMatrixTaskIsolationAndTwoCredentials(t *testing.T) {
 	okTask := okOut["result"].(map[string]any)["task"].(map[string]any)
 	if state(okTask) != "TASK_STATE_COMPLETED" || s.store.Len() != 1 {
 		t.Fatalf("approved open = %v, store len = %d", okTask, s.store.Len())
+	}
+}
+
+func TestSkillsEnforcesScopesInDepth(t *testing.T) {
+	skills := &Skills{
+		Now:          time.Now,
+		Logger:       slog.New(slog.DiscardHandler),
+		AuthRequired: true,
+	}
+	run := func(ctx context.Context, skill string) *a2a.Task {
+		msg := a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("x"))
+		msg.Metadata = map[string]any{SkillKey: skill}
+		ec := &a2asrv.ExecutorContext{TaskID: "t-1", ContextID: "c-1", Message: msg}
+		for ev, err := range skills.Execute(ctx, ec) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task, ok := ev.(*a2a.Task); ok {
+				return task
+			}
+		}
+		t.Fatal("no task yielded")
+		return nil
+	}
+
+	noCaller := run(t.Context(), card.SkillPropose)
+	if noCaller.Status.State != a2a.TaskStateRejected || noCaller.Metadata[ReasonKey] != "missing_bearer" {
+		t.Fatalf("no caller = %+v", noCaller)
+	}
+	wrongForOpen := run(auth.WithCaller(t.Context(), auth.Caller{Subject: "w", Scopes: map[string]bool{card.ScopePropose: true}}), card.SkillOpen)
+	if wrongForOpen.Status.State != a2a.TaskStateRejected || wrongForOpen.Metadata[ReasonKey] != "insufficient_scope" {
+		t.Fatalf("wrong scope for open = %+v", wrongForOpen)
+	}
+	wrongForPropose := run(auth.WithCaller(t.Context(), auth.Caller{Subject: "w", Scopes: map[string]bool{card.ScopeOpen: true}}), card.SkillPropose)
+	if wrongForPropose.Status.State != a2a.TaskStateRejected || wrongForPropose.Metadata[ReasonKey] != "insufficient_scope" {
+		t.Fatalf("wrong scope for propose = %+v", wrongForPropose)
 	}
 }

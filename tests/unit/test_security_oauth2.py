@@ -37,9 +37,14 @@ class _RsaIdp:
         self.jwks_status = 200
 
     def add_key(
-        self, kid: str, *, use: str | None = "sig", alg: str | None = "RS256"
+        self,
+        kid: str,
+        *,
+        use: str | None = "sig",
+        alg: str | None = "RS256",
+        key_size: int = 2048,
     ) -> rsa.RSAPrivateKey:
-        private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        private = rsa.generate_private_key(public_exponent=65537, key_size=key_size)
         jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key()))
         jwk["kid"] = kid
         if use is not None:
@@ -346,25 +351,54 @@ async def test_bearer_verifier_jwk_use_alg_rate_limit_rotation_and_unavailable()
             await verifier.verify_token(idp.sign(idp.valid_claims(), kid="wrong-alg-key"))
         assert alg_exc.value.code == "jwk_alg_mismatch"
 
+        # Reject weak RSA keys (< 2048 bits) even if present in JWKS.
+        idp.add_key("weak-1024", key_size=1024)
+        # Force refresh via TTL expiry to load weak-1024 alongside k1.
+        clock[0] = 1350.0
+        with pytest.warns(jwt.InsecureKeyLengthWarning):
+            weak_tok = idp.sign(idp.valid_claims(), kid="weak-1024")
+        with pytest.raises(BearerAuthError) as weak_exc:
+            await verifier.verify_token(weak_tok)
+        assert (weak_exc.value.status_code, weak_exc.value.code) == (401, "invalid_token")
+        assert idp.jwks_requests == 2
+
         # Unknown kid within 5s rate-limit window must NOT hammer JWKS.
-        clock[0] = 1002.0
+        clock[0] = 1352.0
         with pytest.raises(BearerAuthError) as unk1:
             await verifier.verify_token(
                 idp.sign(idp.valid_claims(), kid="k2", key_override=idp.keys["k1"][0])
             )
         assert unk1.value.code == "unknown_kid"
-        assert idp.jwks_requests == 1
+        assert idp.jwks_requests == 2
+
+        # Failed unknown-kid refresh during IdP outage still enforces the 5s cooldown.
+        idp.jwks_status = 503
+        clock[0] = 1356.0
+        with pytest.raises(BearerAuthError) as outage_exc:
+            await verifier.verify_token(
+                idp.sign(idp.valid_claims(), kid="k2", key_override=idp.keys["k1"][0])
+            )
+        assert outage_exc.value.code == "jwks_unavailable"
+        assert idp.jwks_requests == 3
+        clock[0] = 1358.0
+        with pytest.raises(BearerAuthError) as cooled_exc:
+            await verifier.verify_token(
+                idp.sign(idp.valid_claims(), kid="k2", key_override=idp.keys["k1"][0])
+            )
+        assert cooled_exc.value.code == "unknown_kid"
+        assert idp.jwks_requests == 3
+        idp.jwks_status = 200
 
         # Key rotation: after 5s, unknown kid triggers a single refresh and succeeds with new k2.
         idp.add_key("k2")
-        clock[0] = 1006.0
+        clock[0] = 1362.0
         caller = await verifier.verify_token(idp.sign(idp.valid_claims(), kid="k2"))
         assert caller.subject == "svc-account-uuid-1"
-        assert idp.jwks_requests == 2
+        assert idp.jwks_requests == 4
 
         # After TTL expires, JWKS unavailable fails closed with jwks_unavailable.
         idp.jwks_status = 503
-        clock[0] = 1400.0
+        clock[0] = 1700.0
         with pytest.raises(BearerAuthError) as unavail:
             await verifier.verify_token(idp.sign(idp.valid_claims(), kid="k2"))
         assert (unavail.value.status_code, unavail.value.code) == (401, "jwks_unavailable")

@@ -134,3 +134,25 @@ def test_verify_encrypted_payloads_accepts_encrypted_and_rejects_plaintext() -> 
     )
     with pytest.raises(ValueError, match="unencrypted Temporal payload"):
         mod.verify_encrypted_payloads([plaintext_event])
+
+
+@pytest.mark.anyio
+async def test_temporal_encryption_check_fails_closed_when_zero_workflows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mod = _load_check_security()
+
+    class _EmptyTemporalClient:
+        async def list_workflows(self, page_size: int = 1) -> Any:  # noqa: ARG002
+            empty: tuple[Any, ...] = ()
+            for item in empty:
+                yield item
+
+    async def fake_connect(_address: str) -> _EmptyTemporalClient:
+        return _EmptyTemporalClient()
+
+    monkeypatch.setattr(mod.TemporalClient, "connect", fake_connect)
+    with pytest.raises(SystemExit, match="0 workflows"):
+        await mod._check_temporal_encryption("127.0.0.1:18090")
+    msg = await mod._check_temporal_encryption("127.0.0.1:18090", allow_no_workflows=True)
+    assert "skipped" in msg

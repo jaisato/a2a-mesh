@@ -171,3 +171,24 @@ async def test_p4_maps_keycloak_token_failure_to_token_unavailable() -> None:
         assert exc.value.reason == "token_unavailable"
     finally:
         await tokens.aclose()
+
+
+@pytest.mark.anyio
+async def test_tools_app_lifespan_closes_keycloak_token_source() -> None:
+    from a2a_mesh.tools.server import build_app
+
+    closed = False
+
+    class _TrackingTokens:
+        async def token(self) -> str:
+            return TOKEN
+
+        async def aclose(self) -> None:
+            nonlocal closed
+            closed = True
+
+    client_p4 = PreguntaDades("http://p4.test/mcp", TENANT, _TrackingTokens())
+    app = build_app(RecordedWorld(), ["mesh-tools:*"], client_p4)
+    async with app.router.lifespan_context(app):
+        assert not closed
+    assert closed

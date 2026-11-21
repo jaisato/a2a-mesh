@@ -146,7 +146,7 @@ public class BearerTokenVerifier {
     if (jwkAlg != null && !JWSAlgorithm.RS256.equals(jwkAlg)) {
       throw new BearerAuthException(401, "jwk_alg_mismatch");
     }
-    if (!(jwk instanceof RSAKey rsaKey)) {
+    if (!(jwk instanceof RSAKey rsaKey) || rsaKey.size() < 2048) {
       throw new BearerAuthException(401, "invalid_token");
     }
     try {
@@ -185,6 +185,9 @@ public class BearerTokenVerifier {
     Date iat = claims.getIssueTime();
     if (iat == null) {
       throw new BearerAuthException(401, "invalid_token");
+    }
+    if (now.isBefore(iat.toInstant().minus(clockSkew))) {
+      throw new BearerAuthException(401, "token_not_yet_valid");
     }
     Date nbf = claims.getNotBeforeTime();
     if (nbf != null && now.isBefore(nbf.toInstant().minus(clockSkew))) {
@@ -274,7 +277,6 @@ public class BearerTokenVerifier {
       Instant now = clock.instant();
       cachedKeys = Map.copyOf(loaded);
       cacheExpires = now.plus(jwksCacheTtl);
-      lastRefresh = now;
     } catch (BearerAuthException e) {
       throw e;
     } catch (InterruptedException e) {
@@ -282,6 +284,9 @@ public class BearerTokenVerifier {
       throw new BearerAuthException(401, "jwks_unavailable");
     } catch (IOException | ParseException e) {
       throw new BearerAuthException(401, "jwks_unavailable");
+    } finally {
+      // Rate-limit retries during IdP outages too, not only on successful JWKS loads.
+      lastRefresh = clock.instant();
     }
   }
 

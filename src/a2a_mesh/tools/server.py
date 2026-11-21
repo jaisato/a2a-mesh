@@ -10,7 +10,8 @@ summarised. A sibling that fails is a fixed-text tool error, never its own text.
 """
 
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
@@ -194,6 +195,18 @@ def build_app(
             allowed_origins=[],
         ),
     )
+    if p4 is not None:
+        inner_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(starlette_app: Starlette) -> AsyncIterator[Any]:
+            try:
+                async with inner_lifespan(starlette_app) as state:
+                    yield state
+            finally:
+                await p4.aclose()
+
+        app.router.lifespan_context = lifespan
     app.router.routes.append(Route("/healthz", _healthz, methods=["GET"]))
     return app
 

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -27,6 +28,9 @@ const (
 	defaultHTTPTimeout        = 10 * time.Second
 	maxTokenLen               = 16384
 	maxJWKSBytes              = 256 << 10
+	minRSABits                = 2048
+	minUnixSeconds            = -62135596800 // 0001-01-01T00:00:00Z
+	maxUnixSeconds            = 253402300799 // 9999-12-31T23:59:59Z
 )
 
 var b64 = base64.RawURLEncoding.Strict()
@@ -266,12 +270,29 @@ func (v *Verifier) validateClaims(claims jwtClaims) (Caller, error) {
 	if claims.Exp == nil || claims.Iat == nil {
 		return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
 	}
+	exp, ok := parseUnixFloat(*claims.Exp)
+	if !ok {
+		return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
+	}
+	iat, ok := parseUnixFloat(*claims.Iat)
+	if !ok {
+		return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
+	}
 	now := v.now()
-	if now.After(unixFloat(*claims.Exp).Add(v.clockSkew)) {
+	if now.After(exp.Add(v.clockSkew)) {
 		return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "token_expired"}
 	}
-	if claims.Nbf != nil && now.Before(unixFloat(*claims.Nbf).Add(-v.clockSkew)) {
+	if now.Before(iat.Add(-v.clockSkew)) {
 		return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "token_not_yet_valid"}
+	}
+	if claims.Nbf != nil {
+		nbf, ok := parseUnixFloat(*claims.Nbf)
+		if !ok {
+			return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "invalid_token"}
+		}
+		if now.Before(nbf.Add(-v.clockSkew)) {
+			return Caller{}, &Error{Status: http.StatusUnauthorized, Code: "token_not_yet_valid"}
+		}
 	}
 	sub := strings.TrimSpace(claims.Sub)
 	if sub == "" {
@@ -311,6 +332,8 @@ func (v *Verifier) lookupKey(ctx context.Context, kid string) (jwkEntry, error) 
 }
 
 func (v *Verifier) refreshLocked(ctx context.Context) error {
+	// Rate-limit unknown-kid retries during IdP outages as well as after successful refreshes.
+	defer func() { v.lastRefresh = v.now() }()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.jwksURL, nil)
 	if err != nil {
 		return &Error{Status: http.StatusUnauthorized, Code: "jwks_unavailable"}
@@ -357,7 +380,6 @@ func (v *Verifier) refreshLocked(ctx context.Context) error {
 	now := v.now()
 	v.keys = loaded
 	v.expires = now.Add(v.jwksTTL)
-	v.lastRefresh = now
 	return nil
 }
 
@@ -366,18 +388,22 @@ func parseRSAPublicKey(nEnc, eEnc string) (*rsa.PublicKey, error) {
 	if err != nil || len(nBytes) == 0 {
 		return nil, errors.New("bad modulus")
 	}
+	n := new(big.Int).SetBytes(nBytes)
+	if n.BitLen() < minRSABits {
+		return nil, errors.New("modulus too small")
+	}
 	eBytes, err := decodeSegment(eEnc)
 	if err != nil || len(eBytes) == 0 || len(eBytes) > 4 {
 		return nil, errors.New("bad exponent")
 	}
-	var e int
+	var e uint64
 	for _, b := range eBytes {
-		e = (e << 8) | int(b)
+		e = (e << 8) | uint64(b)
 	}
-	if e < 3 || e%2 == 0 {
+	if e < 3 || e%2 == 0 || e > math.MaxInt32 {
 		return nil, errors.New("invalid exponent")
 	}
-	return &rsa.PublicKey{N: new(big.Int).SetBytes(nBytes), E: e}, nil
+	return &rsa.PublicKey{N: n, E: int(e)}, nil
 }
 
 // decodeSegment strictly decodes an unpadded base64url segment, rejecting CR/LF which Go's
@@ -426,7 +452,10 @@ type jwtClaims struct {
 	Nbf      *float64      `json:"nbf"`
 }
 
-func unixFloat(sec float64) time.Time {
-	whole := int64(sec)
-	return time.Unix(whole, int64((sec-float64(whole))*1e9))
+func parseUnixFloat(sec float64) (time.Time, bool) {
+	if math.IsNaN(sec) || math.IsInf(sec, 0) || sec < minUnixSeconds || sec > maxUnixSeconds {
+		return time.Time{}, false
+	}
+	whole, frac := math.Modf(sec)
+	return time.Unix(int64(whole), int64(frac*1e9)), true
 }

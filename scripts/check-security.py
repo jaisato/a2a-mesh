@@ -256,7 +256,7 @@ def _get_task(task_id: str) -> dict[str, Any]:
     }
 
 
-async def _check_temporal_encryption(address: str) -> str:
+async def _check_temporal_encryption(address: str, *, allow_no_workflows: bool = False) -> str:
     client = await TemporalClient.connect(address)
     async for wf in client.list_workflows(page_size=1):
         history = await client.get_workflow_handle(wf.id, run_id=wf.run_id).fetch_history()
@@ -264,7 +264,12 @@ async def _check_temporal_encryption(address: str) -> str:
         if count == 0:
             raise ValueError(f"workflow {wf.id} history had 0 payloads to inspect")
         return f"Temporal history encrypted ({wf.id}: {count} binary/encrypted payloads)"
-    return "Temporal encryption check skipped (no workflow executions yet)"
+    if allow_no_workflows:
+        return "Temporal encryption check skipped (--allow-no-workflows: 0 workflows)"
+    raise SystemExit(
+        "Temporal encryption check found 0 workflows; run make check first or pass "
+        "--allow-no-workflows"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -278,6 +283,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
     parser.add_argument("--temporal", default="127.0.0.1:18090")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
+    parser.add_argument(
+        "--allow-no-workflows",
+        action="store_true",
+        help="Allow Temporal encryption check to pass when 0 workflows exist yet.",
+    )
     args = parser.parse_args(argv)
 
     env = _read_env_file(args.env_file)
@@ -289,35 +299,38 @@ def main(argv: list[str] | None = None) -> int:
     issuer = f"{args.keycloak_url.rstrip('/')}/realms/mesh"
     token_url = f"{issuer}/protocol/openid-connect/token"
 
-    agents: list[tuple[str, str, str, tuple[str, ...]]] = [
+    agents: list[tuple[str, str, str, str, tuple[str, ...]]] = [
         (
             "diagnosis-agent",
             args.diagnosis_url.rstrip("/"),
             "diagnosis-agent",
+            "/healthz",
             ("a2a:diagnose_incident", "a2a:review_incident"),
         ),
         (
             "comms-agent",
             args.comms_url.rstrip("/"),
             "comms-agent",
+            "/actuator/health",
             ("a2a:draft_notice", "a2a:publish_notice"),
         ),
         (
             "ops-agent",
             args.ops_url.rstrip("/"),
             "ops-agent",
+            "/healthz",
             ("a2a:propose_ticket", "a2a:open_ticket"),
         ),
     ]
 
     with httpx.Client(timeout=20.0) as http:
         # 1. Public endpoints (no Bearer) + securitySchemes on every Agent Card
-        for name, base, _aud, scopes in agents:
+        for name, base, _aud, health_path, scopes in agents:
             card_resp = http.get(f"{base}/.well-known/agent-card.json")
             if card_resp.status_code != 200:
                 raise SystemExit(f"[{name}] card returned HTTP {card_resp.status_code}")
             assert_card_declares_oauth2(card_resp.json(), scopes, label=name)
-            for path in ("/.well-known/jwks.json", "/healthz"):
+            for path in ("/.well-known/jwks.json", health_path):
                 pub = http.get(f"{base}{path}")
                 if pub.status_code != 200:
                     raise SystemExit(f"[{name}] public {path} returned HTTP {pub.status_code}")
@@ -332,15 +345,24 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"[{label}] returned HTTP {pub.status_code}")
         print("1/8 public endpoints OK and all 3 Agent Cards declare OAuth2 securitySchemes")
 
-        # 2. Missing Bearer token -> 401 on all 3 agents
+        # 2. Missing Bearer token -> 401 on all 3 agents (including path-parameter variants)
         probe_body = _get_task("task-does-not-exist")
-        for name, base, _aud, _scopes in agents:
+        for name, base, _aud, _health, _scopes in agents:
             resp = http.post(f"{base}/", json=probe_body, headers=VERSION)
             assert_auth_problem(resp, expected_status=401, label=f"{name} missing bearer")
+        comms_param_unauth = http.post(
+            f"{args.comms_url.rstrip('/')}/;x=1", json=probe_body, headers=VERSION
+        )
+        assert_auth_problem(
+            comms_param_unauth,
+            expected_status=401,
+            expected_code="missing_bearer",
+            label="comms path-param unauthenticated",
+        )
         print("2/8 missing Bearer token refused with 401 RFC 9457 + WWW-Authenticate")
 
         # 3. Forged tokens (alg:none, HS256, untrusted RS256) -> 401 on all 3 agents
-        for name, base, aud, scopes in agents:
+        for name, base, aud, _health, scopes in agents:
             for kind, tok in (
                 ("alg:none", forged_alg_none_token(issuer, aud, scopes[0])),
                 ("HS256", forged_hs256_token(issuer, aud, scopes[0])),
@@ -357,6 +379,9 @@ def main(argv: list[str] | None = None) -> int:
         # Mint real Keycloak tokens for each service client
         tok_draft = _mint_token(
             http, token_url, "diagnosis-worker", worker_secret, "a2a:draft_notice"
+        )
+        tok_publish = _mint_token(
+            http, token_url, "diagnosis-worker", worker_secret, "a2a:publish_notice"
         )
         tok_propose = _mint_token(
             http, token_url, "diagnosis-worker", worker_secret, "a2a:propose_ticket"
@@ -392,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         print("4/8 wrong-audience tokens refused with 401 (invalid_audience) across all 3 agents")
 
-        # 5. Wrong skill scope (valid audience) -> 403 insufficient_scope on all 3 agents
+        # 5. Wrong skill scope & parser/routing bypass probes across all 3 agents
         comms_pub = http.post(
             f"{args.comms_url.rstrip('/')}/",
             json=_send_message("publish_notice", {"action_id": "act-1"}),
@@ -405,6 +430,32 @@ def main(argv: list[str] | None = None) -> int:
             expect_insufficient_scope=True,
             label="comms draft token -> publish_notice",
         )
+        comms_omitted_skill = http.post(
+            f"{args.comms_url.rstrip('/')}/",
+            json=_send_message(None, {"incident": {"incident_id": "x"}}),
+            headers={**VERSION, "Authorization": f"Bearer {tok_publish}"},
+        )
+        assert_auth_problem(
+            comms_omitted_skill,
+            expected_status=403,
+            expected_code="insufficient_scope",
+            expect_insufficient_scope=True,
+            label="comms publish token -> omitted mesh.skill",
+        )
+        comms_comment = http.post(
+            f"{args.comms_url.rstrip('/')}/",
+            content=b"/* bypass */"
+            + json.dumps(_send_message("publish_notice", {"action_id": "act-1"})).encode("utf-8"),
+            headers={
+                **VERSION,
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {tok_draft}",
+            },
+        )
+        if comms_comment.status_code != 400:
+            raise SystemExit(
+                f"[comms lenient-JSON bypass] expected HTTP 400, got {comms_comment.status_code}"
+            )
         ops_open = http.post(
             f"{args.ops_url.rstrip('/')}/",
             json=_send_message("open_ticket", {"action_id": "act-1"}),
@@ -433,7 +484,19 @@ def main(argv: list[str] | None = None) -> int:
             expect_insufficient_scope=True,
             label="diagnosis diagnose token -> review submission",
         )
-        print("5/8 insufficient skill scopes refused with 403 (insufficient_scope) on all 3 agents")
+        diag_review_no_task = http.post(
+            f"{args.diagnosis_url.rstrip('/')}/",
+            json=_send_message("diagnose_incident", {"review_id": "rev-1"}),
+            headers={**VERSION, "Authorization": f"Bearer {tok_console_review}"},
+        )
+        assert_auth_problem(
+            diag_review_no_task,
+            expected_status=403,
+            expected_code="insufficient_scope",
+            expect_insufficient_scope=True,
+            label="diagnosis review token -> SendMessage without taskId",
+        )
+        print("5/8 insufficient skill scopes & bypass probes refused on all 3 agents")
 
         # 6. Keycloak least-privilege client boundaries
         for cid, secret, forbidden_scope in (
@@ -508,7 +571,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"7/8 cross-caller task isolation OK ({task_id}: intake -32001, reviewer 200)")
 
     # 8. Temporal payload encryption at rest
-    enc_summary = asyncio.run(_check_temporal_encryption(args.temporal))
+    enc_summary = asyncio.run(
+        _check_temporal_encryption(args.temporal, allow_no_workflows=args.allow_no_workflows)
+    )
     print(f"8/8 {enc_summary}")
     print("security-check OK")
     return 0

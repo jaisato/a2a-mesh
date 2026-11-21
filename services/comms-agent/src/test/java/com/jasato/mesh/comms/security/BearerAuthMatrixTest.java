@@ -226,6 +226,51 @@ class BearerAuthMatrixTest {
     assertThat(get("/public/notices").body()).contains(notice.path("notice_id").asString());
   }
 
+  @Test
+  void blocksLenientJsonOmittedSkillAndPathParameterPerimeterBypasses() throws Exception {
+    String draftOnly = mintToken(idpKey, "worker-d", "comms-agent", "a2a:draft_notice", 300);
+    String publishOnly = mintToken(idpKey, "worker-p", "comms-agent", "a2a:publish_notice", 300);
+
+    // P1-1: lenient JSON comments (accepted by Gson, rejected by Jackson) must fail closed 400.
+    String commentedPublish = "/* comment */" + sendBody("publish_notice", validNotice());
+    HttpResponse<String> lenient = post(commentedPublish, draftOnly);
+    assertThat(lenient.statusCode()).isEqualTo(400);
+    assertThat(lenient.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+
+    // Non-object JSON array must also fail closed 400.
+    HttpResponse<String> arrayBody = post("[]", draftOnly);
+    assertThat(arrayBody.statusCode()).isEqualTo(400);
+    assertThat(arrayBody.headers().firstValue("Content-Type")).hasValue("application/problem+json");
+
+    // P1-2: omitted mesh.skill defaults to draft_notice -> publish_notice-only token gets 403.
+    ObjectNode omittedParams = JSON.createObjectNode();
+    ObjectNode omittedMsg = omittedParams.putObject("message");
+    omittedMsg.put("messageId", "m-omit-" + System.nanoTime());
+    omittedMsg.put("role", "ROLE_USER");
+    omittedMsg.putArray("parts").addObject().set("data", draftFixture());
+    HttpResponse<String> omittedRes = post(rpc("SendMessage", omittedParams), publishOnly);
+    assertProblem(omittedRes, 403, "insufficient_scope", "Bearer error=\"insufficient_scope\"");
+
+    // P1-3: path parameter /;x=1 and double slash // must not bypass BearerAuthFilter.
+    HttpResponse<String> paramUnauth =
+        postAt("/;x=1", sendBody("draft_notice", draftFixture()), null);
+    assertProblem(paramUnauth, 401, "missing_bearer", "Bearer realm=\"a2a-mesh\"");
+
+    HttpResponse<String> paramAuthed =
+        postAt("/;x=1", sendBody("draft_notice", draftFixture()), draftOnly);
+    assertThat(paramAuthed.statusCode()).isEqualTo(400);
+    assertThat(paramAuthed.headers().firstValue("Content-Type"))
+        .hasValue("application/problem+json");
+
+    HttpResponse<String> doubleSlashUnauth =
+        postAt("//", sendBody("draft_notice", draftFixture()), null);
+    assertProblem(doubleSlashUnauth, 401, "missing_bearer", "Bearer realm=\"a2a-mesh\"");
+
+    HttpResponse<String> doubleSlashAuthed =
+        postAt("//", sendBody("draft_notice", draftFixture()), draftOnly);
+    assertThat(doubleSlashAuthed.statusCode()).isEqualTo(400);
+  }
+
   private static String mintToken(
       RSAKey key, String sub, String aud, String scope, long expOffsetSeconds) throws Exception {
     Instant now = Instant.now();
@@ -278,8 +323,13 @@ class BearerAuthMatrixTest {
   }
 
   private HttpResponse<String> post(String body, String bearerToken) throws Exception {
+    return postAt("/", body, bearerToken);
+  }
+
+  private HttpResponse<String> postAt(String path, String body, String bearerToken)
+      throws Exception {
     HttpRequest.Builder req =
-        HttpRequest.newBuilder(uri("/"))
+        HttpRequest.newBuilder(uri(path))
             .header("Content-Type", "application/json")
             .header("A2A-Version", "1.0")
             .POST(HttpRequest.BodyPublishers.ofString(body));

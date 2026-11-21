@@ -273,7 +273,7 @@ func buildWithTelemetry(
 		return nil, nil, err
 	}
 	skills := &server.Skills{Validator: validator, Policy: policy, Port: port, Now: time.Now, Logger: logger,
-		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now), Telemetry: rec}
+		Verifier: approval.NewVerifier(approvers, validator, card.Name, time.Now), Telemetry: rec, AuthRequired: !cfg.authDisabled}
 	var executor a2asrv.AgentExecutor = skills
 	if cfg.conformance {
 		executor = &server.Conformance{Skills: skills, Now: time.Now}
@@ -281,7 +281,7 @@ func buildWithTelemetry(
 	logger.Info("ops-agent ready", "kid", jose.Thumbprint(&key.PublicKey), "approver_keys", len(approvers),
 		"ticket_port", cfg.ticketPort, "ticket_store", storeName,
 		"auth_enabled", !cfg.authDisabled, "conformance_scenarios", cfg.conformance)
-	return server.NewWithAuth(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger, rec, verifier), closeStore, nil
+	return server.NewWithAuth(signed, executor, server.NewTasksWithAuth(cfg.maxTasks, cfg.taskTTL, time.Now, !cfg.authDisabled), logger, rec, verifier), closeStore, nil
 }
 
 // ticketPort builds the store (Postgres with a database URL, memory otherwise) and, for

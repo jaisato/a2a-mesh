@@ -175,6 +175,41 @@ def test_the_backends_need_a_database_password() -> None:
     assert test_backends.payload_codec is None
 
 
+@pytest.mark.anyio
+async def test_updating_an_existing_task_preserves_its_original_owner(tmp_path: Path) -> None:
+    from a2a.auth.user import User
+
+    class _User(User):
+        def __init__(self, name: str) -> None:
+            self._name = name
+
+        @property
+        def is_authenticated(self) -> bool:
+            return True
+
+        @property
+        def user_name(self) -> str:
+            return self._name
+
+    store = await sqlite_store(tmp_path)
+    try:
+        owner_ctx = ServerCallContext(user=_User("intake-svc"))
+        reviewer_ctx = ServerCallContext(user=_User("console-svc"), state={"can_review": True})
+        task = new_task("t-own", "ctx-own", TaskState.TASK_STATE_WORKING)
+        task.metadata.update({"mesh.seq": 0})
+        await store.save(task, owner_ctx)
+
+        # A subsequent save from another context must never overwrite the original owner column.
+        updated = new_task("t-own", "ctx-own", TaskState.TASK_STATE_INPUT_REQUIRED)
+        updated.metadata.update({"mesh.seq": 1})
+        await store.save(updated, reviewer_ctx)
+
+        assert await store.get("t-own", owner_ctx) is not None
+        assert await store.get("t-own", ServerCallContext(user=_User("console-svc"))) is None
+    finally:
+        await store.engine.dispose()
+
+
 def test_the_password_never_appears_in_the_engine_url() -> None:
     engine = database_engine("postgresql+asyncpg://u@db:5432/mesh", "s3cret-value")
     assert "s3cret-value" not in str(engine.url)

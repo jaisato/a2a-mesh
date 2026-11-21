@@ -210,7 +210,8 @@ class TaskStateStore(DatabaseTaskStore):
                         # committed meanwhile and update it unlocked; this conflicts instead.
                         session.add(self._to_orm(task, owner))
                     else:
-                        await session.merge(self._to_orm(task, owner))
+                        # Preserve original task owner on subsequent updates.
+                        await session.merge(self._to_orm(task, row.owner))
                     return True
             except IntegrityError:
                 if attempt:
