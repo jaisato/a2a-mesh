@@ -26,14 +26,9 @@ import (
 // MaxRequestBytes caps every JSON-RPC body, as in comms-agent.
 const MaxRequestBytes = 256 << 10
 
-// New mounts the signed card, its JWKS, the liveness probe and the JSON-RPC endpoint at "/".
-func New(signed card.Signed, executor a2asrv.AgentExecutor, logger *slog.Logger) http.Handler {
-	// TODO(PR 9): callers are anonymous until Keycloak client credentials arrive, so every task has
-	// one shared owner (comms-agent runs with authorization off for the same reason); without an
-	// owner the SDK's store refuses ListTasks as unauthenticated.
-	tasks := taskstore.NewInMemory(&taskstore.InMemoryStoreConfig{
-		Authenticator: func(context.Context) (string, error) { return "anonymous", nil },
-	})
+// New mounts the signed card, its JWKS, the liveness probe and the JSON-RPC endpoint at "/", with
+// tasks kept in tasks (see Tasks: bounded, and owned by one anonymous caller until PR 9).
+func New(signed card.Signed, executor a2asrv.AgentExecutor, tasks taskstore.Store, logger *slog.Logger) http.Handler {
 	handler := a2asrv.NewHandler(executor, a2asrv.WithTaskStore(tasks),
 		a2asrv.WithCallInterceptors(a2asrv.NewErrorSanitizer()), a2asrv.WithLogger(logger))
 	mux := http.NewServeMux()

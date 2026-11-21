@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +37,8 @@ const (
 	approvalEnv    = "MESH_APPROVAL_JWKS_FILE"
 	databaseEnv    = "MESH_TICKET_DATABASE_URL"
 	conformanceEnv = "MESH_A2A_CONFORMANCE_SCENARIOS"
+	maxTasksEnv    = "MESH_A2A_MAX_TASKS"
+	taskTTLEnv     = "MESH_A2A_TASK_TTL"
 	defaultAddr    = "127.0.0.1:18302"
 	// Below Docker's default 10 s stop timeout, so the drain finishes before SIGKILL.
 	shutdownTimeout = 8 * time.Second
@@ -44,7 +47,8 @@ const (
 type config struct {
 	addr, publicURL, signingKey, approvalJWKS, databaseURL string
 	conformance                                            bool
-	shutdownTimeout                                        time.Duration
+	maxTasks                                               int
+	taskTTL, shutdownTimeout                               time.Duration
 }
 
 func main() {
@@ -92,6 +96,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 	for name, value := range map[string]string{signingKeyEnv: cfg.signingKey, approvalEnv: cfg.approvalJWKS} {
 		if value == "" {
 			return config{}, fmt.Errorf("%s is required", name)
+		}
+	}
+	cfg.maxTasks, cfg.taskTTL = server.DefaultMaxTasks, server.DefaultTaskTTL
+	if value := getenv(maxTasksEnv); value != "" {
+		if cfg.maxTasks, err = strconv.Atoi(value); err != nil || cfg.maxTasks < 1 {
+			return config{}, fmt.Errorf("%s must be a positive integer", maxTasksEnv)
+		}
+	}
+	if value := getenv(taskTTLEnv); value != "" {
+		if cfg.taskTTL, err = time.ParseDuration(value); err != nil || cfg.taskTTL <= 0 {
+			return config{}, fmt.Errorf("%s must be a positive duration such as 30m", taskTTLEnv)
 		}
 	}
 	switch getenv(conformanceEnv) {
@@ -178,7 +193,7 @@ func build(ctx context.Context, cfg config, logger *slog.Logger) (http.Handler, 
 	logger.Info("ops-agent ready", "kid", jose.Thumbprint(&key.PublicKey), "approver_keys", len(approvers),
 		"ticket_store", storeName,
 		"conformance_scenarios", cfg.conformance)
-	return server.New(signed, executor, logger), closeStore, nil
+	return server.New(signed, executor, server.NewTasks(cfg.maxTasks, cfg.taskTTL, time.Now), logger), closeStore, nil
 }
 
 func newServer(handler http.Handler) *http.Server {

@@ -117,6 +117,12 @@ func TestLoadConfig(t *testing.T) {
 	if cfg.addr != defaultAddr || cfg.publicURL != "http://ops-agent:8080" || cfg.conformance || cfg.shutdownTimeout <= 0 {
 		t.Fatalf("cfg = %+v", cfg)
 	}
+	if cfg, err := loadConfig(env(with(with(base, maxTasksEnv, "50"), taskTTLEnv, "10m"))); err != nil || cfg.maxTasks != 50 || cfg.taskTTL != 10*time.Minute {
+		t.Fatalf("task bounds: %+v, %v", cfg, err)
+	}
+	if cfg.maxTasks != 1000 || cfg.taskTTL != time.Hour {
+		t.Fatalf("default task bounds: %+v", cfg)
+	}
 	if cfg, err := loadConfig(env(with(base, conformanceEnv, "true"))); err != nil || !cfg.conformance {
 		t.Fatalf("conformance in test env: %+v, %v", cfg, err)
 	}
@@ -137,6 +143,10 @@ func TestLoadConfig(t *testing.T) {
 		"memory store in production":     production,
 		"memory store in staging":        with(base, envEnv, "staging"),
 		"conformance in production":      with(with(production, databaseEnv, "postgres://ops@db/ops"), conformanceEnv, "true"),
+		"max tasks not a number":         with(base, maxTasksEnv, "many"),
+		"max tasks zero":                 with(base, maxTasksEnv, "0"),
+		"task ttl not a duration":        with(base, taskTTLEnv, "1 hour"),
+		"task ttl negative":              with(base, taskTTLEnv, "-1m"),
 		"conformance with MESH_ENV=prod": with(with(base, envEnv, "production"), conformanceEnv, "true"),
 	} {
 		t.Run(name, func(t *testing.T) {

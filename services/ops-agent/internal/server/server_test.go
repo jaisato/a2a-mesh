@@ -63,9 +63,10 @@ func start(t *testing.T, port tickets.Port, conformance bool) *agent {
 	pinned := map[string]*ecdsa.PublicKey{a.approver.Kid: &a.approver.Private.PublicKey}
 	skills := &Skills{Validator: v, Policy: policy, Port: port, Now: time.Now, Logger: slog.New(slog.DiscardHandler),
 		Verifier: approval.NewVerifier(pinned, v, card.Name, time.Now)}
-	var handler = New(signed, skills, slog.New(slog.DiscardHandler))
+	tasks := NewTasks(DefaultMaxTasks, DefaultTaskTTL, time.Now)
+	var handler = New(signed, skills, tasks, slog.New(slog.DiscardHandler))
 	if conformance {
-		handler = New(signed, &Conformance{Skills: skills, Now: time.Now}, slog.New(slog.DiscardHandler))
+		handler = New(signed, &Conformance{Skills: skills, Now: time.Now}, tasks, slog.New(slog.DiscardHandler))
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
@@ -423,6 +424,14 @@ func TestOpenTicketIsIdempotent(t *testing.T) {
 	}
 	if n := a.store.Len(); n != 1 {
 		t.Fatalf("%d tickets, want 1", n)
+	}
+	// The stored task keeps digests of the input and of the token, never the token or the input.
+	stored := a.rpc(t, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"`+first["id"].(string)+`"}}`, withV1)
+	history := string(mustJSON(stored["result"].(map[string]any)["history"]))
+	token := strings.Split(strings.Split(body, `"approval":"`)[1], `"`)[0]
+	if strings.Contains(history, token[len(token)-40:]) || strings.Contains(history, "Fallo de enclavamiento") ||
+		!strings.Contains(history, `"approval_sha256":"`+sha256Hex([]byte(token))+`"`) || !strings.Contains(history, `"input_sha256"`) {
+		t.Fatalf("history = %s", history)
 	}
 }
 

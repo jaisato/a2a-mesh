@@ -3,6 +3,8 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"iter"
@@ -74,7 +76,7 @@ func (s *Skills) Execute(ctx context.Context, ec *a2asrv.ExecutorContext) iter.S
 		if result.reason != "" {
 			s.Logger.Info("task not completed", "skill", skill, "task", ec.TaskID, "state", result.state, "reason", result.reason)
 		}
-		yield(s.task(ec, skill, result), nil)
+		yield(s.task(ec, skill, result, data), nil)
 	}
 }
 
@@ -171,10 +173,10 @@ func invalid(err error) outcome {
 	return failed("input_invalid", contractErr.Contract+" rejected: "+strings.Join(parts, "; "))
 }
 
-func (s *Skills) task(ec *a2asrv.ExecutorContext, skill string, result outcome) *a2a.Task {
+func (s *Skills) task(ec *a2asrv.ExecutorContext, skill string, result outcome, data []byte) *a2a.Task {
 	now := s.Now().UTC()
 	task := &a2a.Task{
-		ID: ec.TaskID, ContextID: ec.ContextID, History: []*a2a.Message{ec.Message},
+		ID: ec.TaskID, ContextID: ec.ContextID, History: []*a2a.Message{digest(ec.Message, data)},
 		Status:   a2a.TaskStatus{State: result.state, Timestamp: &now},
 		Metadata: map[string]any{UsageKey: map[string]any{"model": "rules", "input_tokens": 0, "output_tokens": 0, "cost_usd": 0}},
 	}
@@ -192,6 +194,30 @@ func (s *Skills) task(ec *a2asrv.ExecutorContext, skill string, result outcome) 
 		task.Status.Message = a2a.NewMessageForTask(a2a.MessageRoleAgent, ec, a2a.NewTextPart(text))
 	}
 	return task
+}
+
+// digest is the request message as the task history keeps it: the input replaced by its SHA-256
+// and size, and an approval token by its SHA-256. Tasks are readable by any caller until PR 9 and
+// inputs reach 256 KiB, so the store holds neither tokens nor inputs, only what identifies them.
+func digest(message *a2a.Message, data []byte) *a2a.Message {
+	kept := *message
+	summary := map[string]any{"input_parts": len(message.Parts)}
+	if data != nil {
+		summary = map[string]any{"input_sha256": sha256Hex(data), "input_bytes": len(data)}
+		var input struct {
+			Approval string `json:"approval"`
+		}
+		if json.Unmarshal(data, &input) == nil && input.Approval != "" {
+			summary["approval_sha256"] = sha256Hex([]byte(input.Approval))
+		}
+	}
+	kept.Parts = []*a2a.Part{a2a.NewDataPart(summary)}
+	return &kept
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // dataPart returns the bytes of the message's only part, which must be a data part, exactly as
