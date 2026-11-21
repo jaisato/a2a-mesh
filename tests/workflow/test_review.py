@@ -300,6 +300,12 @@ async def test_the_validator_refuses_every_bad_submission_before_it_enters_the_h
             ),
             "edit_off_contract": one(edit(ca, {**ca["payload"], "title": ""})),
             "edit_identity": one(edit(ca, {**ca["payload"], "notice_id": "ntc-someone-else"})),
+            "edit_drops_the_label": one(
+                edit(ca, {**ca["payload"], "ai_disclosure": {"generated": True, "text": "Avís."}})
+            ),
+            "approval_expiring": one(
+                {**approve(ca), "approval": APPROVER.approve(review, ca, now=now - 500)}
+            ),
             "edit_payload_signed_as_proposed": one(edit(ca, tampered, signed=ca["payload"])),
             "edit_ticket_as_notice": one(edit(ticket, ca["payload"])),
             "approval_jti_reused": {
@@ -312,6 +318,7 @@ async def test_the_validator_refuses_every_bad_submission_before_it_enters_the_h
             "edit_off_contract": "submission_malformed",  # the submission schema sees it
             "edit_payload_signed_as_proposed": "approval_payload",
             "edit_ticket_as_notice": "edit_invalid",
+            "edit_drops_the_label": "edit_identity",  # AI Act art. 50: an edit keeps it as drafted
         }
         for name, submission in cases.items():
             with pytest.raises(ReviewRefused) as refused:
@@ -381,3 +388,28 @@ async def test_a_task_attached_during_the_review_sees_the_review(
         await runner.review(wid, decide_all(review, now=await env_now(env)))
         await env.client.get_workflow_handle(wid).result()
     assert await _report(store, late["task_id"]) == await _report(store, first["task_id"])
+
+
+@pytest.mark.anyio
+async def test_an_approval_that_expired_before_the_agent_took_it_may_be_given_again(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    comms = FakeComms(publish_mode="reject-once", publish_reason="approval_expired")
+    ops, queue = FakeOps(), _queue()
+    deps = make_deps(comms, ops=ops)
+    async with running_worker(env.client, deps, store, task_queue=queue):
+        runner, wid, ref, review = await _open(env, store, comms, ops, queue)
+        ca = review["actions"][0]
+        rest = {**review, "actions": review["actions"][1:]}
+        await runner.review(wid, decide_all(rest, now=await env_now(env)))
+        first = {"review_id": review["review_id"], "decisions": [_item(review, ca, "approve", 0)]}
+        first["decisions"][0]["approval"] = APPROVER.approve(review, ca, now=await env_now(env))
+        await runner.review(wid, first)
+        again = await review_of(store, ref["task_id"])  # undecided again: nothing was published
+        assert [a["action_id"] for a in again["actions"]] == [ca["action_id"]]
+        await runner.review(wid, decide_all(again, "approve", now=await env_now(env)))
+        await env.client.get_workflow_handle(wid).result()
+    report = await _report(store, ref["task_id"])
+    assert report["review"]["decisions"][0]["status"] == "published"
+    assert len(comms.publish_calls) == 2  # the expired attempt and the fresh approval
+    assert comms.publish_calls[0]["approval"] != comms.publish_calls[1]["approval"]

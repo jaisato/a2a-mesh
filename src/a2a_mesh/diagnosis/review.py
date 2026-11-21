@@ -47,7 +47,8 @@ SIDE_EFFECTS: Final = {
         "published-notice.v1",
         "notice",
         "notice-draft.v1",
-        ("notice_id", "incident_id", "action_id", "language"),
+        # An edit changes the text and the channels; never the identity or the AI Act art. 50 label.
+        ("notice_id", "incident_id", "action_id", "language", "ai_disclosure", "generated_by"),
     ),
     "open_ticket": (
         "open-ticket-input.v1",
@@ -66,6 +67,7 @@ REVIEW_REASONS: Final = (
     "edit_invalid",
     "edit_identity",
     "approval_jti_reused",
+    "approval_expiring",
 )
 
 
@@ -77,9 +79,14 @@ class ReviewRejected(ValueError):  # noqa: N818 - a verdict on a submission, lik
         self.code = code
 
 
-def review_id(workflow_id: str) -> str:
-    """One review per run: ``rev-<the workflow id's hash>-1``."""
-    return f"rev-{workflow_id.removeprefix('incident-')}-1"
+def review_id(workflow_id: str, run_id: str) -> str:
+    """One review per run: ``rev-<the workflow id's hash>-<sha256(run id)[:12]>``.
+
+    A failed run started again under the same workflow id gets another review, so a submission
+    for the first one is stale there.
+    """
+    run = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:12]
+    return f"rev-{workflow_id.removeprefix('incident-')}-{run}"
 
 
 def publish_action_id(draft: Mapping[str, Any]) -> str:
@@ -126,6 +133,7 @@ def _record(
     incident_id: str,
     keys: Mapping[str, ec.EllipticCurvePublicKey],
     now: float,
+    min_remaining: float,
 ) -> dict[str, Any]:
     """The decision on ``action`` as the workflow keeps it, after every check it needs."""
     decision = item["review"]["decision"]
@@ -158,6 +166,8 @@ def _record(
         )
     except ApprovalRejected as rejection:
         raise ReviewRejected(rejection.code) from None
+    if claims["exp"] - now < min_remaining:
+        raise ReviewRejected("approval_expiring")  # it could expire before the agent sees it
     return record | {
         "approver": claims["sub"],
         "jti": claims["jti"],
@@ -187,8 +197,12 @@ def check_submission(
     decided: Mapping[str, Mapping[str, Any]],
     keys: Mapping[str, ec.EllipticCurvePublicKey],
     now: float,
+    min_remaining: float = 0,
 ) -> list[dict[str, Any]]:
     """The new decisions of ``submission``, or ``ReviewRejected`` for the whole submission.
+
+    An approval must still have ``min_remaining`` seconds before its ``exp`` when it is accepted,
+    so it reaches the agent valid.
 
     ``review``: the open review (``review_id``, ``incident_id``) or None once closed; ``actions``
     every action of the review by id; ``decided`` the records already accepted. Repeating an
@@ -216,7 +230,7 @@ def check_submission(
             if not _same(decided[action_id], item):
                 raise ReviewRejected("action_decided")
             continue
-        record = _record(item, action, review["incident_id"], keys, now)
+        record = _record(item, action, review["incident_id"], keys, now, min_remaining)
         jti = record.get("jti")
         if jti is not None:
             if jtis.get(jti, action_id) != action_id:
@@ -228,7 +242,10 @@ def check_submission(
 
 def _failure(error: Exception) -> dict[str, Any]:
     # The messages of these types are ours or fixed agent reason codes, never payload values.
-    return {"status": "failed", "error": f"{type(error).__name__}: {error}"[:200]}
+    failure = {"status": "failed", "error": f"{type(error).__name__}: {error}"[:200]}
+    if isinstance(error, AgentRejected) and error.reason is not None:
+        failure["reason"] = error.reason  # approval_expired: the workflow may ask again
+    return failure
 
 
 async def execute_side_effect(

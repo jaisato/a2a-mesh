@@ -266,6 +266,8 @@ def test_review_timers_must_strictly_increase(
         lambda d: d["review"]["escalation"]["SEVERE"].update(expire_after=0),
         lambda d: d["review"]["escalation"].update(CRITICAL=d["review"]["escalation"]["INFO"]),
         lambda d: d.pop("review"),
+        lambda d: d["review"].pop("min_approval_seconds"),
+        lambda d: d["review"].update(min_approval_seconds=-1),
     ],
 )
 def test_a_malformed_review_section_fails_closed(

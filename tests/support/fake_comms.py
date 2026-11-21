@@ -41,7 +41,8 @@ class FakeComms:
 
     key: TestKey = field(default_factory=TestKey)
     mode: str = "ok"  # ok fail invalid no-artifacts bad-usage non-data one-language other-action
-    publish_mode: str = "ok"  # ok reject fail
+    publish_mode: str = "ok"  # ok reject reject-once fail
+    publish_reason: str = "approval_payload"  # the mesh.reason of a rejected publish
     requests: list[dict[str, Any]] = field(default_factory=list)
     publish_calls: list[dict[str, Any]] = field(default_factory=list)
     board: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -109,11 +110,13 @@ async def _publish(
     updater = TaskUpdater(event_queue, context.task_id, context.context_id)
     if agent.publish_mode != "ok":
         state = (
-            TaskState.TASK_STATE_REJECTED
-            if agent.publish_mode == "reject"
-            else TaskState.TASK_STATE_FAILED
+            TaskState.TASK_STATE_FAILED
+            if agent.publish_mode == "fail"
+            else TaskState.TASK_STATE_REJECTED
         )
-        await updater.update_status(state, metadata={"mesh.reason": "approval_payload"})
+        if agent.publish_mode == "reject-once":
+            agent.publish_mode = "ok"
+        await updater.update_status(state, metadata={"mesh.reason": agent.publish_reason})
         return
     notice = request["notice"]
     published = agent.board.setdefault(

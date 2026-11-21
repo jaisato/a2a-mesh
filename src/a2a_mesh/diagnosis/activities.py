@@ -180,7 +180,12 @@ class IncidentActivities:
             "actions": proposed_actions(request["drafts"], request["proposals"], agents),
         }
         validate("review-request.v1", document)
-        return {"request": document, "timers": list(timers), "jwks": self._approver_jwks}
+        return {
+            "request": document,
+            "timers": list(timers),
+            "jwks": self._approver_jwks,
+            "min_approval_seconds": self._deps.policy.min_approval_seconds,
+        }
 
     @activity.defn(name=REPORT_REVIEWED)
     async def report_reviewed(self, state: IncidentState) -> IncidentState:

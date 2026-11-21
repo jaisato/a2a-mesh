@@ -44,7 +44,7 @@ ACTIONS = proposed_actions(
     [NOTICE], [PROPOSAL], {"publish_notice": "comms-agent", "open_ticket": "ops-agent"}
 )
 REVIEW = {
-    "review_id": review_id("incident-0123456789abcdef"),
+    "review_id": review_id("incident-0123456789abcdef", "run-1"),
     "incident_id": INCIDENT["incident_id"],
 }
 
@@ -74,7 +74,7 @@ def _record(action: dict[str, Any], **changes: Any) -> dict[str, Any]:
 
 
 def test_each_language_and_proposal_is_its_own_action() -> None:
-    assert REVIEW["review_id"] == "rev-0123456789abcdef-1"
+    assert REVIEW["review_id"].startswith("rev-0123456789abcdef-")
     assert [(a["action_id"], a["skill"], a["agent"]) for a in ACTIONS] == [
         ("act-r1-notice-1-ca", "publish_notice", "comms-agent"),
         ("act-r1-ticket-2", "open_ticket", "ops-agent"),
@@ -245,3 +245,37 @@ def _answering(outputs: list[dict[str, Any]]) -> Any:
         return Delegation("task-1", tuple(outputs), None)
 
     return call
+
+
+def test_every_run_has_its_own_review() -> None:
+    first = review_id("incident-0123456789abcdef", "run-1")
+    assert first == review_id("incident-0123456789abcdef", "run-1")
+    assert first != review_id("incident-0123456789abcdef", "run-2")
+    assert first.startswith("rev-0123456789abcdef-")
+
+
+def test_an_edit_keeps_the_ai_act_label_and_an_approval_keeps_some_life() -> None:
+    action = ACTIONS[0]
+    for changed in (
+        {"ai_disclosure": {"generated": True, "text": "Revisat per una persona."}},
+        {"generated_by": {"agent": "someone-else", "model": "fake-comms"}},
+    ):
+        edited = {**NOTICE, **changed}
+        item = {
+            "review": {
+                "action_id": action["action_id"],
+                "decision": "edit",
+                "edited_payload": edited,
+            },
+            "approval": APPROVER.approve(REVIEW, action, edited),
+        }
+        with pytest.raises(ReviewRejected, match="edit_identity"):
+            _check({"review_id": REVIEW["review_id"], "decisions": [item]})
+    late = {
+        "review": {"action_id": action["action_id"], "decision": "approve"},
+        "approval": APPROVER.approve(REVIEW, action, now=time.time() - 500),  # 100 s left
+    }
+    submission = {"review_id": REVIEW["review_id"], "decisions": [late]}
+    with pytest.raises(ReviewRejected, match="approval_expiring"):
+        _check(submission, min_remaining=120)
+    assert len(_check(submission, min_remaining=60)) == 1

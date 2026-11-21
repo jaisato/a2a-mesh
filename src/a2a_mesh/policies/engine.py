@@ -121,14 +121,15 @@ _SCHEMA: Final = {
         "review": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["escalation"],
+            "required": ["escalation", "min_approval_seconds"],
             "properties": {
+                "min_approval_seconds": {"type": "integer", "minimum": 0, "maximum": 840},
                 "escalation": {
                     "type": "object",
                     "additionalProperties": False,
                     "required": list(SEVERITIES),
                     "properties": dict.fromkeys(SEVERITIES, _TIMERS),
-                }
+                },
             },
         },
     },
@@ -181,6 +182,7 @@ class PolicyEngine:
             )
             for name, spec in document["skills"].items()
         }
+        self.min_approval_seconds: int = document["review"]["min_approval_seconds"]
         self._review_timers: dict[str, tuple[int, int, int]] = {
             severity: (
                 timers["remind_after"] * 60,

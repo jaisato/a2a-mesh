@@ -151,6 +151,7 @@ class IncidentResponseWorkflow:
         self._review: dict[str, Any] | None = None
         self._actions: dict[str, dict[str, Any]] = {}
         self._keys: dict[str, Any] = {}
+        self._min_remaining: float = 0
         self._decided: dict[str, dict[str, Any]] = {}
         self._results: dict[str, dict[str, Any]] = {}
         self._queue: list[str] = []  # accepted decisions whose side effect has not run yet
@@ -188,6 +189,7 @@ class IncidentResponseWorkflow:
                 decided=self._decided,
                 keys=self._keys,
                 now=workflow.now().timestamp(),
+                min_remaining=self._min_remaining,
             )
         except ReviewRejected as rejection:
             # The code only: the client sees why, and the submission is never echoed.
@@ -242,7 +244,7 @@ class IncidentResponseWorkflow:
         opened: dict[str, Any] = await workflow.execute_activity(  # type: ignore[call-overload]
             OPEN_REVIEW,
             {
-                "review_id": review_id(workflow.info().workflow_id),
+                "review_id": review_id(workflow.info().workflow_id, workflow.info().run_id),
                 "opened_at": opened_at.isoformat(),
                 "incident": state["request"]["incident"],
                 "drafts": state.get("drafts", []),
@@ -252,6 +254,7 @@ class IncidentResponseWorkflow:
         )
         request: dict[str, Any] = opened["request"]
         self._keys = parse_jwks(opened["jwks"])
+        self._min_remaining = opened.get("min_approval_seconds", 0)  # absent before PR 7a review
         self._actions = {action["action_id"]: action for action in request["actions"]}
         self._review = {"review_id": request["review_id"], "incident_id": request["incident_id"]}
         marks = [opened_at + timedelta(seconds=seconds) for seconds in opened["timers"]]
@@ -267,8 +270,8 @@ class IncidentResponseWorkflow:
                 self._fresh = False
                 await self._publish_review(state, request, stage, AWAITING)
                 continue
-            if await self._woken(marks[reached]):
-                continue
+            if await self._woken(marks[reached]) or self._queue:
+                continue  # a decision accepted as the time came is applied first
             if reached == len(_STAGES):  # expire_after: cancel what nobody decided
                 break
             stage, text = _STAGES[reached]
@@ -301,6 +304,10 @@ class IncidentResponseWorkflow:
             outcome: dict[str, Any] = await workflow.execute_activity(  # type: ignore[call-overload]
                 SIDE_EFFECT, {"record": record}, **_DELEGATION
             )
+            if outcome.get("reason") == "approval_expired":
+                # Expired before the agent took it, so nothing happened: a human may decide again.
+                del self._decided[action_id]
+                continue
             self._results[action_id] = outcome
 
     def _closing(self, request: dict[str, Any], opened_at: datetime, reached: int) -> IncidentState:

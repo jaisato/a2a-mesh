@@ -33,6 +33,9 @@ skills:
 # GTFS-RT severity. Defaults we chose, not a Renfe rule: remind the approvers, then escalate, then
 # cancel every undecided action. Nothing is ever approved automatically.
 review:
+  # An approval must still have this many seconds before its exp when the review takes it, so it
+  # reaches comms or ops valid (they accept at most 900 s of lifetime and 60 s of skew).
+  min_approval_seconds: 120
   escalation:
     SEVERE: {remind_after: 5, escalate_after: 15, expire_after: 60}
     WARNING: {remind_after: 15, escalate_after: 45, expire_after: 180}
