@@ -59,6 +59,6 @@ services:
 
 secrets:
   # The TEST approver of `make keys` (marked mesh_test_only, refused unless MESH_ENV=local|test);
-  # PR 7 replaces it with the console's key.
-  ops_approval_jwks:
+  # scripts/approve-test.py mints the approvals of `make check` with it until the console (PR 7b).
+  approval_jwks:
     file: .local/keys/approver-test.jwks.json

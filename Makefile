@@ -15,14 +15,14 @@ export COMPOSE_PROJECT_NAME ?= a2a-mesh
 export MESH_UID := $(shell id -u)
 export MESH_GID := $(shell id -g)
 # One ES256 card signing key per agent and the trust file that pins them, plus a TEST approver key
-# whose public JWKS ops-agent pins for open_ticket (PR 7 replaces it with the console's key).
+# whose public JWKS ops, comms and the diagnosis worker pin in local (the console's key, PR 7b).
 AGENT_KEYS := .local/keys/comms-agent.pem .local/keys/diagnosis-agent.pem .local/keys/ops-agent.pem
 TRUST_FILE := .local/keys/trust.json
 APPROVER_JWKS := .local/keys/approver-test.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs check resume-check conformance
+	down logs check resume-check hitl-expiry-check conformance
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -95,7 +95,7 @@ repo-checks: sync lint-compose
 # Validates the Compose files without secrets or keys: .env.example stands in for .env.local and
 # the passwords `make bootstrap` generates get an obviously fake value, so no real one is needed.
 BOOTSTRAP_PASSWORDS := POSTGRES_PASSWORD TEMPORAL_DB_PASSWORD TEMPORAL_VISIBILITY_DB_PASSWORD \
-	MESH_DIAGNOSIS_DB_PASSWORD
+	MESH_DIAGNOSIS_DB_PASSWORD MESH_COMMS_DB_PASSWORD MESH_OPS_DB_PASSWORD
 lint-compose:
 	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
 		docker compose --env-file docker/versions.env --env-file .env.example \
@@ -131,19 +131,30 @@ logs:
 # Against `make up`: comms-agent's signed card and one draft_notice round trip; ops-agent's signed
 # card, propose_ticket and an open_ticket sent twice (one ticket) with a test approval; then the
 # five eval scenarios through diagnosis-agent and its Temporal workflow, which delegates the drafts
-# to the real comms-agent.
+# to the real comms-agent and the proposals to ops-agent, waits for the human review that
+# scripts/approve-test.py plays with the TEST approver key, then publishes and opens what it approved.
 check:
 	$(UV) python scripts/check-comms.py
 	$(UV) python scripts/check-ops.py
 	$(UV) python scripts/check-diagnosis.py
 
 # Against `make up`: durable execution. diagnosis-worker is recreated with a fault point that stops
-# it after the diagnose activity; the check kills it, starts it again without the fault point and
-# expects the incident to finish with one set of drafts and no LLM activity run twice. The worker is
-# left as `make up` started it whatever the outcome.
+# it after the diagnose activity; the check kills it there, again while the run waits for its review
+# and once more right after its first approved side effect, and expects the incident to finish with
+# one set of drafts, no LLM activity run twice and each side effect done once. The worker is left as
+# `make up` started it whatever the outcome.
 resume-check:
 	MESH_FAULT_POINT=worker.after:diagnose $(COMPOSE) up --detach --wait diagnosis-worker
 	MESH_COMPOSE="$(COMPOSE)" $(UV) python scripts/check-diagnosis.py --resume; status=$$?; \
+		$(COMPOSE) up --detach --wait diagnosis-worker; exit $$status
+
+# Against `make up`: a review nobody decides. diagnosis-worker is recreated with the review timers
+# shortened to seconds (MESH_REVIEW_TIMERS_SECONDS, refused outside local and test); the incident
+# must be reminded, escalated and end expired with nothing published or opened. The worker is left
+# as `make up` started it whatever the outcome.
+hitl-expiry-check:
+	MESH_REVIEW_TIMERS_SECONDS=5,10,20 $(COMPOSE) up --detach --wait diagnosis-worker
+	$(UV) python scripts/check-diagnosis.py --expiry; status=$$?; \
 		$(COMPOSE) up --detach --wait diagnosis-worker; exit $$status
 
 # The A2A TCK at the MUST level against `make up` (not part of `make ci`): comms-agent and
