@@ -549,7 +549,7 @@ func (b brokenPort) Get(context.Context, string) (contracts.TicketRef, error) {
 	return contracts.TicketRef{}, b.err
 }
 
-func (b brokenPort) Redelivered(context.Context, string, string, string) (contracts.TicketRef, error) {
+func (b brokenPort) Redelivered(context.Context, string, string, contracts.TicketProposal) (contracts.TicketRef, error) {
 	return contracts.TicketRef{}, b.err
 }
 
@@ -591,6 +591,13 @@ func TestStoreFailuresFailTheTask(t *testing.T) {
 			task := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), a.approve(t, proposal, nil)))
 			if state(task) != "TASK_STATE_FAILED" || reason(task) != want || strings.Contains(statusText(task), "refused") {
 				t.Fatalf("state %s reason %q text %q", state(task), reason(task), statusText(task))
+			}
+			expired := a.approve(t, proposal, func(c map[string]any) {
+				c["iat"], c["exp"] = time.Now().Add(-16*time.Minute).Unix(), time.Now().Add(-2*time.Minute).Unix()
+			})
+			redelivered := a.sendRaw(t, card.SkillOpen, openInput("act-r2n-ticket", string(proposal), expired))
+			if state(redelivered) != "TASK_STATE_FAILED" || reason(redelivered) != want {
+				t.Fatalf("redelivered state %s reason %q, want %s", state(redelivered), reason(redelivered), want)
 			}
 		})
 	}

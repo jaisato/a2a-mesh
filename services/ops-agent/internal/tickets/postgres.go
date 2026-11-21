@@ -35,8 +35,10 @@ CREATE TABLE IF NOT EXISTS legacy_used_jti (
 	jti            text PRIMARY KEY,
 	external_ref   text NOT NULL,
 	payload_sha256 text NOT NULL,
-	used_at        timestamptz NOT NULL
-);`
+	used_at        timestamptz NOT NULL,
+	confirmed      boolean NOT NULL DEFAULT false
+);
+ALTER TABLE legacy_used_jti ADD COLUMN IF NOT EXISTS confirmed boolean NOT NULL DEFAULT false;`
 
 // Postgres is the durable internal store.
 type Postgres struct {
@@ -125,26 +127,27 @@ func (p *Postgres) BindJTI(ctx context.Context, jti, externalRef, payloadSHA256 
 	return nil
 }
 
-// JTIBound implements JTIBinder: whether jti authorised exactly payloadSHA256 in legacy_used_jti.
-func (p *Postgres) JTIBound(ctx context.Context, jti, payloadSHA256 string) (bool, error) {
-	return p.bound(ctx, `SELECT payload_sha256 FROM legacy_used_jti WHERE jti = $1`, jti, payloadSHA256)
-}
-
-// Redelivered implements Port with used_jti, which the internal store writes with each ticket.
-func (p *Postgres) Redelivered(ctx context.Context, jti, payloadSHA256, externalRef string) (contracts.TicketRef, error) {
-	bound, err := p.bound(ctx, `SELECT payload_sha256 FROM used_jti WHERE jti = $1`, jti, payloadSHA256)
-	switch {
-	case err != nil:
-		return contracts.TicketRef{}, err
-	case !bound:
-		return contracts.TicketRef{}, ErrNotFound
+// ConfirmJTI implements JTIBinder: marks a legacy_used_jti row as confirmed by P2.
+func (p *Postgres) ConfirmJTI(ctx context.Context, jti string) error {
+	if _, err := p.pool.Exec(ctx, `UPDATE legacy_used_jti SET confirmed = true WHERE jti = $1`, jti); err != nil {
+		return fmt.Errorf("ticket store: %w", err)
 	}
-	return p.Get(ctx, externalRef)
+	return nil
 }
 
-func (p *Postgres) bound(ctx context.Context, query, jti, payloadSHA256 string) (bool, error) {
+// ReleaseJTI implements JTIBinder: removes an unconfirmed legacy_used_jti row after a definite refusal.
+func (p *Postgres) ReleaseJTI(ctx context.Context, jti string) error {
+	if _, err := p.pool.Exec(ctx, `DELETE FROM legacy_used_jti WHERE jti = $1 AND NOT confirmed`, jti); err != nil {
+		return fmt.Errorf("ticket store: %w", err)
+	}
+	return nil
+}
+
+// JTIBound implements JTIBinder: whether jti authorised exactly payloadSHA256 for externalRef.
+func (p *Postgres) JTIBound(ctx context.Context, jti, externalRef, payloadSHA256 string) (bool, error) {
 	var stored string
-	err := p.pool.QueryRow(ctx, query, jti).Scan(&stored)
+	err := p.pool.QueryRow(ctx, `SELECT payload_sha256 FROM legacy_used_jti WHERE jti = $1 AND external_ref = $2`,
+		jti, externalRef).Scan(&stored)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return false, nil
@@ -152,6 +155,27 @@ func (p *Postgres) bound(ctx context.Context, query, jti, payloadSHA256 string) 
 		return false, fmt.Errorf("ticket store: %w", err)
 	}
 	return stored == payloadSHA256, nil
+}
+
+// Redelivered implements Port with a single read-only join over used_jti and tickets.
+func (p *Postgres) Redelivered(ctx context.Context, jti, payloadSHA256 string, proposal contracts.TicketProposal) (contracts.TicketRef, error) {
+	content, err := ContentSHA256(proposal)
+	if err != nil {
+		return contracts.TicketRef{}, err
+	}
+	var id, status string
+	var opened time.Time
+	err = p.pool.QueryRow(ctx, `SELECT t.ticket_id, t.status, t.opened_at
+		FROM used_jti u JOIN tickets t ON t.external_ref = u.external_ref
+		WHERE u.jti = $1 AND u.payload_sha256 = $2 AND u.external_ref = $3 AND t.content_sha256 = $4`,
+		jti, payloadSHA256, proposal.DedupeKey, content).Scan(&id, &status, &opened)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return contracts.TicketRef{}, ErrNotFound
+	case err != nil:
+		return contracts.TicketRef{}, fmt.Errorf("ticket store: %w", err)
+	}
+	return ticketRef(id, proposal.DedupeKey, status, opened), nil
 }
 
 // Get implements Port.
