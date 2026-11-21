@@ -3,7 +3,8 @@
 Detects A2A tasks stuck in non-terminal states (``submitted``, ``working``, ``input-required``) in
 ``mesh_diagnosis`` whose underlying Temporal ``IncidentResponseWorkflow`` has already closed
 (terminated, timed out, failed, canceled, completed without publishing its final state, or missing)
-and advances them monotonically to their terminal A2A state without executing any side effects.
+and advances them monotonically under row locks to their terminal A2A state without executing any
+side effects.
 """
 
 import argparse
@@ -11,22 +12,25 @@ import asyncio
 import json
 import logging
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
+from a2a.types import TaskState
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.service import RPCError, RPCStatusCode
 
 from a2a_mesh.adapters.a2a_client import from_struct
+from a2a_mesh.diagnosis.graph import IncidentState
+from a2a_mesh.diagnosis.runner import IncidentResult
 from a2a_mesh.diagnosis.settings import Backends
 from a2a_mesh.diagnosis.task_state import (
     SEQ_METADATA_KEY,
     WORKFLOW_METADATA_KEY,
     TaskRef,
     TaskStateStore,
-    publish_update,
+    publish_reconciled,
 )
 
 __all__ = [
@@ -82,7 +86,7 @@ class ReconciliationReport:
 
 async def _describe_workflow(
     client: Client, wid: str
-) -> tuple[WorkflowExecutionStatus | None, dict[str, Any] | None]:
+) -> tuple[WorkflowExecutionStatus | None, Any]:
     """Return ``(status, completed_result)`` for ``wid``; ``(None, None)`` when NOT_FOUND."""
     handle = client.get_workflow_handle(wid)
     try:
@@ -97,9 +101,7 @@ async def _describe_workflow(
             outcome = await handle.result()
         except WorkflowFailureError:
             return WorkflowExecutionStatus.FAILED, None
-        if isinstance(outcome, dict):
-            return status, outcome
-        return status, None
+        return status, outcome
     return status, None
 
 
@@ -108,9 +110,55 @@ async def _count_open_workflows(client: Client) -> int:
     try:
         async for _ in client.list_workflows('ExecutionStatus = "Running"'):
             count += 1
-    except Exception:  # noqa: BLE001 - test doubles without visibility query support
+    except NotImplementedError:
         return -1
+    except RPCError as error:
+        if error.status == RPCStatusCode.UNIMPLEMENTED:
+            return -1
+        raise
     return count
+
+
+def _resolve_completed(
+    outcome: Any, default_seq: int
+) -> tuple[str, str, str | None, int, Mapping[str, Any] | None]:
+    """Classify a ``COMPLETED`` workflow outcome safely without letting malformed data crash."""
+    if not isinstance(outcome, Mapping):
+        return (
+            "failed",
+            "workflow_completed_invalid_result",
+            "workflow completed with invalid result; reconciled",
+            default_seq,
+            None,
+        )
+    raw_seq = outcome.get("seq")
+    min_seq = (
+        max(default_seq, raw_seq)
+        if isinstance(raw_seq, int) and not isinstance(raw_seq, bool)
+        else default_seq
+    )
+    raw_state = outcome.get("state")
+    if raw_state is None:
+        return "completed", "workflow_completed", None, min_seq, None
+    if not isinstance(raw_state, Mapping):
+        return (
+            "failed",
+            "workflow_completed_invalid_result",
+            "workflow completed with invalid result; reconciled",
+            min_seq,
+            None,
+        )
+    try:
+        IncidentResult.from_state(cast("IncidentState", raw_state))
+    except (KeyError, TypeError, ValueError):
+        return (
+            "failed",
+            "workflow_completed_invalid_result",
+            "workflow completed with invalid result; reconciled",
+            min_seq,
+            None,
+        )
+    return "completed", "workflow_completed", None, min_seq, raw_state
 
 
 async def reconcile(
@@ -123,7 +171,7 @@ async def reconcile(
     """Reconcile stuck non-terminal tasks in ``store`` against Temporal execution statuses."""
     clock = now or (lambda: datetime.now(UTC))
     active = await store.list_active_tasks()
-    cache: dict[str, tuple[WorkflowExecutionStatus | None, dict[str, Any] | None]] = {}
+    cache: dict[str, tuple[WorkflowExecutionStatus | None, Any]] = {}
 
     still_running = 0
     reconciled_completed = 0
@@ -148,52 +196,60 @@ async def reconcile(
             still_running += 1
             continue
 
-        current_seq = int(metadata.get(SEQ_METADATA_KEY, 0))
-        prev_state = str(task.status.state)
+        raw_current_seq = metadata.get(SEQ_METADATA_KEY, 0)
+        current_seq = (
+            raw_current_seq
+            if isinstance(raw_current_seq, int) and not isinstance(raw_current_seq, bool)
+            else 0
+        )
+        prev_state = TaskState.Name(task.status.state)
         ref: TaskRef = {
             "task_id": task.id,
             "context_id": task.context_id,
             "owner": owner,
         }
-        next_seq = current_seq + 1
-        final_state: dict[str, Any] | None = None
-        if status == WorkflowExecutionStatus.COMPLETED and outcome is not None:
-            new_state = "completed"
-            reason = "workflow_completed"
-            text: str | None = None
-            next_seq = max(next_seq, int(outcome.get("seq", next_seq)))
-            final_state = outcome.get("state")
-            reconciled_completed += 1
+        min_seq = current_seq + 1
+        final_state: Mapping[str, Any] | None = None
+        if status == WorkflowExecutionStatus.COMPLETED:
+            new_state, reason, text, min_seq, final_state = _resolve_completed(outcome, min_seq)
         elif status == WorkflowExecutionStatus.CANCELED:
             new_state = "canceled"
             reason = "workflow_canceled"
             text = "workflow canceled; reconciled"
-            reconciled_canceled += 1
         elif status is None:
             new_state = "failed"
             reason = "workflow_not_found"
             text = "workflow not found during reconciliation"
-            reconciled_failed += 1
         else:
             status_name = status.name.lower() if hasattr(status, "name") else "closed"
             new_state = "failed"
             reason = f"workflow_{status_name}"
             text = f"workflow {status_name}; reconciled"
-            reconciled_failed += 1
 
-        if not dry_run:
-            await publish_update(
+        if dry_run:
+            applied = False
+            counted = True
+        else:
+            applied = await publish_reconciled(
                 store,
-                {
-                    "tasks": [ref],
-                    "seq": next_seq,
-                    "state": new_state,
-                    "text": text,
-                    "at": clock().isoformat(),
-                    "workflow_id": wid,
-                    "final": final_state,
-                },
+                ref,
+                min_seq=min_seq,
+                state=new_state,
+                text=text,
+                at=clock().isoformat(),
+                workflow_id=wid,
+                final=final_state,
             )
+            counted = applied
+
+        if counted:
+            if new_state == "completed":
+                reconciled_completed += 1
+            elif new_state == "canceled":
+                reconciled_canceled += 1
+            else:
+                reconciled_failed += 1
+
         entries.append(
             ReconciledTask(
                 task_id=task.id,
@@ -201,7 +257,7 @@ async def reconcile(
                 previous_state=prev_state,
                 new_state=new_state,
                 reason=reason,
-                applied=not dry_run,
+                applied=applied,
             )
         )
 

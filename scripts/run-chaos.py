@@ -1,7 +1,7 @@
 """`make chaos`: 7 failure scenarios x 50 incidents against the live Compose stack.
 
-Verifies durability, idempotency and reconciliation across every service kill and forced workflow
-termination:
+Verifies durability, idempotency, side-effect completeness and reconciliation across every service
+kill and forced workflow termination:
   1. ``worker-after-diagnose``: kill ``diagnosis-worker`` mid-batch after diagnose starts.
   2. ``worker-during-review``: kill ``diagnosis-worker`` while 50 workflows wait at HITL review.
   3. ``worker-mid-side-effects``: kill ``diagnosis-worker`` mid-side-effect execution.
@@ -12,7 +12,8 @@ termination:
   7. ``force-terminate-and-reconcile``: forcefully terminate 50 active Temporal workflows and run
      ``mesh-reconcile`` inside ``diagnosis-agent`` to advance all stuck tasks to terminal state.
 
-Proves 100% recovery (completed or reconciled), 0 duplicate notices in ``mesh_comms``, 0 duplicate
+Proves 100% recovery (completed or reconciled), 100% side-effect completeness (every approved notice
+and ticket persisted with outcome="completed"), 0 duplicate notices in ``mesh_comms``, 0 duplicate
 tickets in ``mesh_ops`` and 0 open workflows left in Temporal.
 """
 
@@ -34,12 +35,14 @@ from typing import Any
 import httpx
 from temporalio.client import Client as TemporalClient
 from temporalio.converter import DataConverter
+from temporalio.service import RPCError, RPCStatusCode
 
 from a2a_mesh.chaos import (
     SCENARIO_NAMES,
     ScenarioChaosResult,
     build_incident_batch,
     summarize_chaos,
+    verify_unique_keys,
 )
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.security import codec_from_env
@@ -52,6 +55,25 @@ BASE_SCENARIO_IDS = (
     "renfe-r3-road-service",
     "renfe-r7-low-information",
     "injection-r2n-airport",
+)
+CORE_SERVICES = (
+    "diagnosis-agent",
+    "diagnosis-worker",
+    "comms-agent",
+    "ops-agent",
+    "mesh-tools",
+)
+NON_RETRYABLE_REVIEW_ERRORS = frozenset(
+    {
+        "approval_payload",
+        "approval_expired",
+        "approval_expiring",
+        "approval_jti_reused",
+        "review_stale",
+        "insufficient_scope",
+        "submission_malformed",
+        "action_unknown",
+    }
 )
 VERSION = {"A2A-Version": "1.0"}
 
@@ -143,9 +165,14 @@ def _compose_run(
     capture: bool = False,
     stdin: str | None = None,
 ) -> str:
+    env = dict(os.environ)
+    env.setdefault("COMPOSE_PROJECT_NAME", "a2a-mesh")
+    env.setdefault("MESH_UID", str(os.getuid()))
+    env.setdefault("MESH_GID", str(os.getgid()))
     proc = subprocess.run(  # noqa: S603
         [*compose, *args],
         input=stdin,
+        env=env,
         check=True,
         capture_output=capture,
         text=True,
@@ -167,11 +194,31 @@ async def _kill_and_restart(compose: list[str], services: list[str]) -> int:
     return len(services)
 
 
-async def _psql_counts(compose: list[str], incident_prefix: str) -> tuple[int, int, int, int]:
-    """Query Postgres ``mesh_comms`` and ``mesh_ops`` for notices, tickets and any duplicates."""
-    pattern = f"%{incident_prefix}%"
+class _ManagedKill:
+    """Schedules a delayed kill/restart; cancels cleanly if the phase fails before kill starts."""
 
-    def _query() -> tuple[int, int, int, int]:
+    def __init__(self, compose: list[str], services: list[str], delay: float) -> None:
+        self._started = asyncio.Event()
+        self._task = asyncio.create_task(self._run(compose, services, delay))
+
+    async def _run(self, compose: list[str], services: list[str], delay: float) -> int:
+        await asyncio.sleep(delay)
+        self._started.set()
+        return await _kill_and_restart(compose, services)
+
+    async def finish(self, *, cancel_if_unstarted: bool = False) -> int:
+        if cancel_if_unstarted and not self._started.is_set():
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            return 0
+        return await self._task
+
+
+async def _psql_keys(compose: list[str], incident_prefix: str) -> tuple[list[str], list[str]]:
+    """Fetch logical notice and ticket keys from Postgres for ``incident_prefix``."""
+
+    def _query() -> tuple[list[str], list[str]]:
         comms_out = _compose_run(
             compose,
             [
@@ -184,15 +231,17 @@ async def _psql_counts(compose: list[str], incident_prefix: str) -> tuple[int, i
                 "-d",
                 "mesh_comms",
                 "-v",
-                f"pat={pattern}",
+                "ON_ERROR_STOP=1",
+                "-v",
+                f"pat={incident_prefix}",
                 "-tA",
             ],
             stdin=(
-                "SELECT count(*), count(DISTINCT (incident_id, language)) "
-                "FROM published_notices WHERE incident_id LIKE :'pat';\n"
+                "SELECT incident_id || '|' || language "
+                "FROM published_notices WHERE strpos(incident_id, :'pat') > 0;\n"
             ),
             capture=True,
-        ).strip()
+        )
         ops_out = _compose_run(
             compose,
             [
@@ -205,19 +254,20 @@ async def _psql_counts(compose: list[str], incident_prefix: str) -> tuple[int, i
                 "-d",
                 "mesh_ops",
                 "-v",
-                f"pat={pattern}",
+                "ON_ERROR_STOP=1",
+                "-v",
+                f"pat={incident_prefix}",
                 "-tA",
             ],
             stdin=(
-                "SELECT count(*), "
-                "count(DISTINCT (proposal->>'incident_id', proposal->>'category')) "
-                "FROM tickets WHERE proposal->>'incident_id' LIKE :'pat';\n"
+                "SELECT (proposal->>'incident_id') || '|' || (proposal->>'category') "
+                "FROM tickets WHERE strpos(proposal->>'incident_id', :'pat') > 0;\n"
             ),
             capture=True,
-        ).strip()
-        c_total, c_uniq = (int(x) for x in comms_out.split("|"))
-        o_total, o_uniq = (int(x) for x in ops_out.split("|"))
-        return c_uniq, c_total - c_uniq, o_uniq, o_total - o_uniq
+        )
+        notice_keys = [line.strip() for line in comms_out.splitlines() if line.strip()]
+        ticket_keys = [line.strip() for line in ops_out.splitlines() if line.strip()]
+        return notice_keys, ticket_keys
 
     return await asyncio.to_thread(_query)
 
@@ -339,9 +389,13 @@ async def _approve_task(
     task: dict[str, Any],
     approver: Any,
     tokens: _TokenCache,
-) -> None:
+) -> tuple[int, int]:
+    """Approve every action in ``task`` and return ``(approved_notices, approved_tickets)``."""
     review = approve_test.review_of(task)
-    decisions = {action["action_id"]: ("approve", None) for action in review["actions"]}
+    actions = list(review["actions"])
+    expected_notices = sum(1 for a in actions if a.get("skill") == "publish_notice")
+    expected_tickets = sum(1 for a in actions if a.get("skill") == "open_ticket")
+    decisions = {action["action_id"]: ("approve", None) for action in actions}
     submission, _ = approve_test.decide(approver, review, decisions)
     body = {
         "jsonrpc": "2.0",
@@ -364,12 +418,37 @@ async def _approve_task(
             http, f"{diagnosis_url}/", body, tokens, "console-service", "a2a:review_incident"
         )
         if "error" not in res:
-            return
+            return expected_notices, expected_tickets
         code = str(res["error"].get("message", ""))
-        if code in {"review_closed"}:
-            return
+        if code == "review_closed":
+            return expected_notices, expected_tickets
+        if code in NON_RETRYABLE_REVIEW_ERRORS:
+            raise RuntimeError(f"approval for task {task['id']} refused with {code}")
         await asyncio.sleep(0.5)
     raise RuntimeError(f"approval for task {task['id']} never succeeded")
+
+
+def _check_completed_report(task: dict[str, Any]) -> str | None:
+    """Verify ``incident-report.v2`` has ``outcome == 'completed'`` and no failed decisions."""
+    artifacts = task.get("artifacts") or []
+    report: dict[str, Any] | None = None
+    for art in artifacts:
+        if isinstance(art, dict) and art.get("name") == "incident-report":
+            parts = art.get("parts") or []
+            if parts and isinstance(parts[0], dict) and isinstance(parts[0].get("data"), dict):
+                report = parts[0]["data"]
+                break
+    if report is None:
+        return f"{task.get('id')}:missing_incident_report"
+    outcome = report.get("outcome")
+    if outcome != "completed":
+        return f"{task.get('id')}:report_outcome_{outcome}"
+    review = report.get("review")
+    if isinstance(review, dict):
+        for dec in review.get("decisions") or []:
+            if isinstance(dec, dict) and dec.get("status") not in {"published", "opened"}:
+                return f"{task.get('id')}:decision_{dec.get('action_id')}_{dec.get('status')}"
+    return None
 
 
 async def _verify_durable_draft_replay(
@@ -402,7 +481,12 @@ async def _verify_durable_draft_replay(
     first = await _rpc_retry(
         http, f"{comms_url}/", body, tokens, "diagnosis-worker", "a2a:draft_notice"
     )
-    first_artifacts = first["result"]["task"]["artifacts"]
+    first_task = first.get("result", {}).get("task", {})
+    if first_task.get("status", {}).get("state") != "TASK_STATE_COMPLETED":
+        raise RuntimeError(f"durable draft first call did not complete: {first_task.get('status')}")
+    first_artifacts = first_task.get("artifacts") or []
+    if not first_artifacts:
+        raise RuntimeError("durable draft first call returned empty artifacts")
 
     kills = await _kill_and_restart(compose, ["comms-agent"])
 
@@ -410,11 +494,15 @@ async def _verify_durable_draft_replay(
     second = await _rpc_retry(
         http, f"{comms_url}/", body, tokens, "diagnosis-worker", "a2a:draft_notice"
     )
-    second_artifacts = second["result"]["task"]["artifacts"]
-    if [a["parts"] for a in first_artifacts] != [a["parts"] for a in second_artifacts]:
+    second_task = second.get("result", {}).get("task", {})
+    if second_task.get("status", {}).get("state") != "TASK_STATE_COMPLETED":
+        raise RuntimeError(f"durable draft replay did not complete: {second_task.get('status')}")
+    second_artifacts = second_task.get("artifacts") or []
+    if not second_artifacts or [a["parts"] for a in first_artifacts] != [
+        a["parts"] for a in second_artifacts
+    ]:
         raise RuntimeError("durable draft_notice replay mismatch after comms-agent restart")
 
-    # Verify Postgres mesh_comms.drafted_messages holds the persisted row.
     def _count_draft_row() -> int:
         out = _compose_run(
             compose,
@@ -427,6 +515,8 @@ async def _verify_durable_draft_replay(
                 "postgres",
                 "-d",
                 "mesh_comms",
+                "-v",
+                "ON_ERROR_STOP=1",
                 "-v",
                 f"mid={fixed_msg_id}",
                 "-tA",
@@ -442,11 +532,17 @@ async def _verify_durable_draft_replay(
     return kills, 1
 
 
-async def _count_open_workflows(temporal: TemporalClient) -> int:
+async def _count_open_workflows(temporal: TemporalClient, *, settle_seconds: float = 10.0) -> int:
+    """Count running workflows, waiting briefly for Temporal SQL visibility to settle to zero."""
+    deadline = time.monotonic() + settle_seconds
     count = 0
-    async for _ in temporal.list_workflows('ExecutionStatus = "Running"'):
-        count += 1
-    return count
+    while True:
+        count = 0
+        async for _ in temporal.list_workflows('ExecutionStatus = "Running"'):
+            count += 1
+        if count == 0 or time.monotonic() >= deadline:
+            return count
+        await asyncio.sleep(0.5)
 
 
 async def _run_scenario(
@@ -479,8 +575,7 @@ async def _run_scenario(
             kills += k_dur
 
         if scenario_name == "force-terminate-and-reconcile":
-            # Start all N workflows, wait briefly so tasks are persisted, terminate all via gRPC,
-            # then run mesh-reconcile and verify every stuck task transitions to FAILED.
+
             async def _start_one(inc: dict[str, Any]) -> dict[str, Any]:
                 async with sem:
                     return await _start_incident(http, diagnosis_url, inc, tokens)
@@ -491,10 +586,13 @@ async def _run_scenario(
             async def _terminate_one(inc: dict[str, Any]) -> None:
                 async with sem:
                     wid = workflow_id(str(inc["incident_id"]))
-                    with contextlib.suppress(Exception):
+                    try:
                         await temporal.get_workflow_handle(wid).terminate(
                             reason="chaos_forced_termination"
                         )
+                    except RPCError as err:
+                        if err.status != RPCStatusCode.NOT_FOUND:
+                            raise
 
             await asyncio.gather(*(_terminate_one(inc) for inc in incidents))
             await asyncio.sleep(1.0)
@@ -522,15 +620,24 @@ async def _run_scenario(
 
             states = await asyncio.gather(*(_verify_terminal(t) for t in tasks))
             for st in states:
-                if st in {"TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_COMPLETED"}:
+                if st == "TASK_STATE_FAILED":
                     reconciled += 1
                 else:
                     failed += 1
                     failures.append(f"unreconciled_state:{st}")
 
-            pub, dup_n, tkt, dup_t = await _psql_counts(compose, prefix)
+            if int(rec.get("reconciled_failed", 0)) < count:
+                failures.append(f"reconciler_failed_count:{rec.get('reconciled_failed')}<{count}")
+            after_rec = await _run_reconciler(compose)
+            notice_keys, ticket_keys = await _psql_keys(compose, prefix)
+            pub, dup_n = verify_unique_keys(notice_keys)
+            tkt, dup_t = verify_unique_keys(ticket_keys)
             open_wf = await _count_open_workflows(temporal)
-            unreconciled = int(rec.get("still_running", 0))
+            unreconciled = (
+                int(rec.get("still_running", 0))
+                + int(rec.get("skipped_no_workflow", 0))
+                + int(after_rec.get("checked_tasks", 0))
+            )
             if pub != 0 or tkt != 0:
                 failures.append(f"unexpected_side_effects:notices={pub},tickets={tkt}")
             return ScenarioChaosResult(
@@ -549,6 +656,8 @@ async def _run_scenario(
                 durable_draft_replays=durable_replays,
                 duration_seconds=round(time.perf_counter() - started, 2),
                 failures=tuple(failures[:10]),
+                expected_notices=0,
+                expected_tickets=0,
             )
 
         # Standard kill-and-resume scenarios (1..6)
@@ -559,29 +668,17 @@ async def _run_scenario(
 
             return await asyncio.gather(*(_one(inc) for inc in incidents))
 
-        kill_event = asyncio.Event()
-
-        async def _inject_mid_phase_kill(services: list[str], delay: float) -> int:
-            await asyncio.sleep(delay)
-            k = await _kill_and_restart(compose, services)
-            kill_event.set()
-            return k
-
-        # Phase 1: submit all incidents and wait for HITL review (injecting phase-1 kills).
-        phase1_kill_task: asyncio.Task[int] | None = None
+        phase1_kill: _ManagedKill | None = None
         if scenario_name == "worker-after-diagnose":
-            phase1_kill_task = asyncio.create_task(
-                _inject_mid_phase_kill(["diagnosis-worker"], 1.5)
-            )
+            phase1_kill = _ManagedKill(compose, ["diagnosis-worker"], 1.5)
         elif scenario_name == "comms-kill-mid-draft-and-publish":
-            phase1_kill_task = asyncio.create_task(_inject_mid_phase_kill(["comms-agent"], 1.5))
+            phase1_kill = _ManagedKill(compose, ["comms-agent"], 1.5)
         elif scenario_name == "ops-kill-mid-ticket":
-            phase1_kill_task = asyncio.create_task(_inject_mid_phase_kill(["ops-agent"], 1.5))
+            phase1_kill = _ManagedKill(compose, ["ops-agent"], 1.5)
         elif scenario_name == "diagnosis-and-tools-kill":
-            phase1_kill_task = asyncio.create_task(
-                _inject_mid_phase_kill(["diagnosis-agent", "mesh-tools"], 1.2)
-            )
+            phase1_kill = _ManagedKill(compose, ["diagnosis-agent", "mesh-tools"], 1.2)
 
+        phase1_failed = False
         try:
             started_tasks = await _submit_all()
 
@@ -596,55 +693,84 @@ async def _run_scenario(
                     )
 
             waiting_tasks = await asyncio.gather(*(_wait_review(t) for t in started_tasks))
+        except BaseException:
+            phase1_failed = True
+            raise
         finally:
-            if phase1_kill_task is not None:
-                kills += await phase1_kill_task
+            if phase1_kill is not None:
+                kills += await phase1_kill.finish(cancel_if_unstarted=phase1_failed)
 
         # Phase 2: worker-during-review kill while all workflows sit at INPUT_REQUIRED.
         if scenario_name == "worker-during-review":
             kills += await _kill_and_restart(compose, ["diagnosis-worker"])
 
         # Phase 3: approve all waiting tasks, injecting side-effect kills mid-flight where needed.
-        phase3_kill_task: asyncio.Task[int] | None = None
+        phase3_kill: _ManagedKill | None = None
         if scenario_name == "worker-mid-side-effects":
-            phase3_kill_task = asyncio.create_task(
-                _inject_mid_phase_kill(["diagnosis-worker"], 1.0)
-            )
+            phase3_kill = _ManagedKill(compose, ["diagnosis-worker"], 1.0)
         elif scenario_name == "comms-kill-mid-draft-and-publish":
-            phase3_kill_task = asyncio.create_task(_inject_mid_phase_kill(["comms-agent"], 1.0))
+            phase3_kill = _ManagedKill(compose, ["comms-agent"], 1.0)
         elif scenario_name == "ops-kill-mid-ticket":
-            phase3_kill_task = asyncio.create_task(_inject_mid_phase_kill(["ops-agent"], 1.0))
+            phase3_kill = _ManagedKill(compose, ["ops-agent"], 1.0)
 
+        phase3_failed = False
         try:
 
-            async def _approve_and_finish(t: dict[str, Any]) -> dict[str, Any]:
+            async def _approve_and_finish(
+                t: dict[str, Any],
+            ) -> tuple[dict[str, Any], int, int]:
                 async with sem:
+                    exp_n, exp_t = 0, 0
                     if t["status"]["state"] == "TASK_STATE_INPUT_REQUIRED":
-                        await _approve_task(http, diagnosis_url, t, approver, tokens)
-                    return await _wait_for_states(
+                        exp_n, exp_t = await _approve_task(http, diagnosis_url, t, approver, tokens)
+                    final = await _wait_for_states(
                         http,
                         diagnosis_url,
                         t["id"],
                         {"TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"},
                         tokens,
                     )
+                    return final, exp_n, exp_t
 
-            final_tasks = await asyncio.gather(*(_approve_and_finish(t) for t in waiting_tasks))
+            finished = await asyncio.gather(*(_approve_and_finish(t) for t in waiting_tasks))
+        except BaseException:
+            phase3_failed = True
+            raise
         finally:
-            if phase3_kill_task is not None:
-                kills += await phase3_kill_task
+            if phase3_kill is not None:
+                kills += await phase3_kill.finish(cancel_if_unstarted=phase3_failed)
 
         completed = 0
         failed = 0
-        for ft in final_tasks:
+        expected_notices = 0
+        expected_tickets = 0
+        for ft, exp_n, exp_t in finished:
+            expected_notices += exp_n
+            expected_tickets += exp_t
             st = ft["status"]["state"]
             if st == "TASK_STATE_COMPLETED":
-                completed += 1
+                report_err = _check_completed_report(ft)
+                if report_err is None:
+                    completed += 1
+                else:
+                    failed += 1
+                    failures.append(report_err)
             else:
                 failed += 1
                 failures.append(f"{ft['id']}:{st}")
 
-        pub, dup_n, tkt, dup_t = await _psql_counts(compose, prefix)
+        notice_keys, ticket_keys = await _psql_keys(compose, prefix)
+        try:
+            pub, dup_n = verify_unique_keys(notice_keys, expected_count=expected_notices)
+        except ValueError as err:
+            pub, dup_n = verify_unique_keys(notice_keys)
+            failures.append(f"notices:{err}")
+        try:
+            tkt, dup_t = verify_unique_keys(ticket_keys, expected_count=expected_tickets)
+        except ValueError as err:
+            tkt, dup_t = verify_unique_keys(ticket_keys)
+            failures.append(f"tickets:{err}")
+
         rec = await _run_reconciler(compose)
         open_wf = await _count_open_workflows(temporal)
         unreconciled = int(rec.get("reconciled_total", 0)) + int(rec.get("still_running", 0))
@@ -665,6 +791,17 @@ async def _run_scenario(
             durable_draft_replays=durable_replays,
             duration_seconds=round(time.perf_counter() - started, 2),
             failures=tuple(failures[:10]),
+            expected_notices=expected_notices,
+            expected_tickets=expected_tickets,
+        )
+
+
+def _restore_stack(compose: list[str]) -> None:
+    """Best-effort restore of core services if chaos aborts mid-scenario."""
+    with contextlib.suppress(subprocess.SubprocessError):
+        _compose_run(
+            compose,
+            ["up", "--detach", "--no-deps", "--wait", "--wait-timeout", "180", *CORE_SERVICES],
         )
 
 
@@ -679,60 +816,80 @@ async def _run_all(args: argparse.Namespace) -> int:
     )
     approver = approve_test.Approver()
     tokens = _TokenCache(args.keycloak_url, env)
-    compose = shlex.split(os.environ.get("MESH_COMPOSE", "docker compose"))
+    default_compose = (
+        "docker compose --env-file docker/versions.env "
+        f"--env-file {args.env_file} -f compose.yaml -f compose.local.yaml"
+    )
+    compose = shlex.split(os.environ.get("MESH_COMPOSE", default_compose))
     run_id = uuid.uuid4().hex[:8]
     selected = tuple(args.scenarios) if args.scenarios else SCENARIO_NAMES
     results: list[ScenarioChaosResult] = []
-    for name in selected:
-        print(f"[chaos] running {name} ({args.incidents_per_scenario} incidents)...", flush=True)
-        res = await _run_scenario(
-            name,
-            count=args.incidents_per_scenario,
-            concurrency=args.concurrency,
-            run_id=run_id,
-            diagnosis_url=args.diagnosis_url.rstrip("/"),
-            comms_url=args.comms_url.rstrip("/"),
-            compose=compose,
-            temporal=temporal,
-            approver=approver,
-            tokens=tokens,
-        )
-        results.append(res)
-        verdict = "PASS" if res.passed else "FAIL"
-        print(
-            f"[chaos] {name}: {res.recovered}/{res.total} recovered "
-            f"(completed={res.completed}, reconciled={res.reconciled}, failed={res.failed}), "
-            f"notices={res.published_notices} (dup={res.duplicate_notices}), "
-            f"tickets={res.opened_tickets} (dup={res.duplicate_tickets}), "
-            f"kills={res.kills_performed}, open_wf={res.open_workflows}, "
-            f"duration={res.duration_seconds:.1f}s -> {verdict}",
-            flush=True,
-        )
+    aborted = False
+    try:
+        for name in selected:
+            print(
+                f"[chaos] running {name} ({args.incidents_per_scenario} incidents)...",
+                flush=True,
+            )
+            res = await _run_scenario(
+                name,
+                count=args.incidents_per_scenario,
+                concurrency=args.concurrency,
+                run_id=run_id,
+                diagnosis_url=args.diagnosis_url.rstrip("/"),
+                comms_url=args.comms_url.rstrip("/"),
+                compose=compose,
+                temporal=temporal,
+                approver=approver,
+                tokens=tokens,
+            )
+            results.append(res)
+            verdict = "PASS" if res.passed else "FAIL"
+            print(
+                f"[chaos] {name}: {res.recovered}/{res.total} recovered "
+                f"(completed={res.completed}, reconciled={res.reconciled}, failed={res.failed}), "
+                f"notices={res.published_notices}/{res.expected_notices} "
+                f"(dup={res.duplicate_notices}), "
+                f"tickets={res.opened_tickets}/{res.expected_tickets} "
+                f"(dup={res.duplicate_tickets}), "
+                f"kills={res.kills_performed}, open_wf={res.open_workflows}, "
+                f"duration={res.duration_seconds:.1f}s -> {verdict}",
+                flush=True,
+            )
+    except BaseException:
+        aborted = True
+        await asyncio.to_thread(_restore_stack, compose)
+        raise
+    finally:
+        if results:
+            summary = summarize_chaos(
+                results,
+                run_id=run_id,
+                incidents_per_scenario=args.incidents_per_scenario,
+            )
+            if args.json_out:
+                args.json_out.parent.mkdir(parents=True, exist_ok=True)
+                args.json_out.write_text(
+                    json.dumps(summary.to_dict(), indent=2) + "\n", encoding="utf-8"
+                )
+            if args.markdown_out:
+                args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+                args.markdown_out.write_text(summary.to_markdown(), encoding="utf-8")
+            if not aborted:
+                print(
+                    f"chaos ({summary.run_id}): "
+                    f"{summary.total_completed + summary.total_reconciled}/"
+                    f"{summary.total_incidents} recovered "
+                    f"({summary.recovery_rate * 100:.1f}%), "
+                    f"dup_notices={summary.total_duplicate_notices}, "
+                    f"dup_tickets={summary.total_duplicate_tickets}, "
+                    f"open_workflows={summary.open_workflows}, "
+                    f"kills={summary.total_kills}, "
+                    f"durable_draft_replays={summary.total_durable_draft_replays}, "
+                    f"duration={summary.total_duration_seconds:.1f}s -> "
+                    f"{'PASS' if summary.gates_passed else 'FAIL'}"
+                )
 
-    summary = summarize_chaos(
-        results,
-        run_id=run_id,
-        incidents_per_scenario=args.incidents_per_scenario,
-    )
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(json.dumps(summary.to_dict(), indent=2) + "\n", encoding="utf-8")
-    if args.markdown_out:
-        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown_out.write_text(summary.to_markdown(), encoding="utf-8")
-
-    print(
-        f"chaos ({summary.run_id}): "
-        f"{summary.total_completed + summary.total_reconciled}/{summary.total_incidents} recovered "
-        f"({summary.recovery_rate * 100:.1f}%), "
-        f"dup_notices={summary.total_duplicate_notices}, "
-        f"dup_tickets={summary.total_duplicate_tickets}, "
-        f"open_workflows={summary.open_workflows}, "
-        f"kills={summary.total_kills}, "
-        f"durable_draft_replays={summary.total_durable_draft_replays}, "
-        f"duration={summary.total_duration_seconds:.1f}s -> "
-        f"{'PASS' if summary.gates_passed else 'FAIL'}"
-    )
     return 0 if summary.gates_passed else 1
 
 

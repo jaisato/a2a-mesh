@@ -49,6 +49,7 @@ __all__ = [
     "TaskRef",
     "TaskStateStore",
     "database_engine",
+    "publish_reconciled",
     "publish_update",
 ]
 
@@ -57,6 +58,14 @@ SEQ_METADATA_KEY: Final = "mesh.seq"
 WORKFLOW_METADATA_KEY: Final = "mesh.workflow_id"
 CONTRACT_METADATA_KEY: Final = "mesh.contract"
 _JSON: Final = "application/json"
+_TERMINAL_STATES: Final = frozenset(
+    {
+        TaskState.TASK_STATE_COMPLETED,
+        TaskState.TASK_STATE_FAILED,
+        TaskState.TASK_STATE_CANCELED,
+        TaskState.TASK_STATE_REJECTED,
+    }
+)
 _STATES: Final = {
     "working": TaskState.TASK_STATE_WORKING,
     "input-required": TaskState.TASK_STATE_INPUT_REQUIRED,
@@ -181,8 +190,11 @@ class TaskStateStore(DatabaseTaskStore):
         """Write ``status`` and ``artifacts`` at ``seq`` over the stored task; keep its history."""
 
         def build(stored: Task | None) -> Task | None:
-            if stored is not None and _task_seq(stored) > seq:
-                return None
+            if stored is not None:
+                if stored.status.state in _TERMINAL_STATES and status.state != stored.status.state:
+                    return None
+                if _task_seq(stored) > seq:
+                    return None
             task = stored or Task(id=ref["task_id"], context_id=ref["context_id"])
             task.status.CopyFrom(status)
             if artifacts is not None:
@@ -190,6 +202,37 @@ class TaskStateStore(DatabaseTaskStore):
                 task.artifacts.extend(artifacts)
             task.metadata.update({**(metadata or {}), SEQ_METADATA_KEY: seq})
             return task
+
+        return await self._write(ref["task_id"], ref["owner"], build)
+
+    async def reconcile_publish(
+        self,
+        ref: TaskRef,
+        *,
+        min_seq: int,
+        state: str,
+        text: str | None,
+        at: str,
+        artifacts: Sequence[Artifact] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Atomically advance a non-terminal stored task to ``state`` under a row lock.
+
+        Returns ``False`` without writing if the task is missing or already in a terminal state,
+        preventing stale snapshots from overwriting concurrent completions or changing terminal
+        outcomes. The assigned ``mesh.seq`` is strictly greater than the locked stored sequence.
+        """
+
+        def build(stored: Task | None) -> Task | None:
+            if stored is None or stored.status.state in _TERMINAL_STATES:
+                return None
+            seq = max(_task_seq(stored) + 1, min_seq)
+            stored.status.CopyFrom(_status(ref, seq, state, text, at))
+            if artifacts is not None:
+                del stored.artifacts[:]
+                stored.artifacts.extend(artifacts)
+            stored.metadata.update({**(metadata or {}), SEQ_METADATA_KEY: seq})
+            return stored
 
         return await self._write(ref["task_id"], ref["owner"], build)
 
@@ -300,3 +343,33 @@ async def publish_update(store: TaskStateStore, update: Mapping[str, Any]) -> No
         await store.publish(
             ref, seq=update["seq"], status=status, artifacts=artifacts, metadata=metadata
         )
+
+
+async def publish_reconciled(
+    store: TaskStateStore,
+    ref: TaskRef,
+    *,
+    min_seq: int,
+    state: str,
+    text: str | None,
+    at: str,
+    workflow_id: str,
+    final: Any | None = None,
+) -> bool:
+    """Atomically reconcile one stuck non-terminal task against its closed Temporal workflow."""
+    artifacts = None
+    metadata: dict[str, Any] = {WORKFLOW_METADATA_KEY: workflow_id}
+    if final is not None:
+        result = IncidentResult.from_state(final)
+        artifacts = [_artifact(*artifact) for artifact in result.artifacts()]
+        if result.usage is not None:
+            metadata[USAGE_METADATA_KEY] = result.usage
+    return await store.reconcile_publish(
+        ref,
+        min_seq=min_seq,
+        state=state,
+        text=text,
+        at=at,
+        artifacts=artifacts,
+        metadata=metadata,
+    )

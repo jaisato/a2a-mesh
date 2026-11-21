@@ -70,15 +70,17 @@ def test_chaos_gates_validation_and_summary_pass_fail() -> None:
             completed=0 if name == "force-terminate-and-reconcile" else 50,
             reconciled=50 if name == "force-terminate-and-reconcile" else 0,
             failed=0,
-            published_notices=0 if name == "force-terminate-and-reconcile" else 110,
+            published_notices=0 if name == "force-terminate-and-reconcile" else 120,
             duplicate_notices=0,
-            opened_tickets=0 if name == "force-terminate-and-reconcile" else 40,
+            opened_tickets=0 if name == "force-terminate-and-reconcile" else 20,
             duplicate_tickets=0,
             open_workflows=0,
             unreconciled_tasks=0,
             kills_performed=1,
             durable_draft_replays=1 if name == "comms-kill-mid-draft-and-publish" else 0,
             duration_seconds=12.5,
+            expected_notices=0 if name == "force-terminate-and-reconcile" else 120,
+            expected_tickets=0 if name == "force-terminate-and-reconcile" else 20,
         )
         for name in SCENARIO_NAMES
     ]
@@ -93,8 +95,9 @@ def test_chaos_gates_validation_and_summary_pass_fail() -> None:
     md = summary.to_markdown()
     assert "350/350 recovered" in md
     assert "PASS" in md
+    assert "Scenario failures" not in md
 
-    # Any duplicate ticket or open workflow fails the release gates immediately.
+    # Any duplicate, open workflow or failure fails the exact corresponding gates independently.
     bad = ScenarioChaosResult(
         scenario="ops-kill-mid-ticket",
         total=50,
@@ -103,7 +106,7 @@ def test_chaos_gates_validation_and_summary_pass_fail() -> None:
         failed=1,
         published_notices=100,
         duplicate_notices=1,
-        opened_tickets=40,
+        opened_tickets=19,
         duplicate_tickets=1,
         open_workflows=1,
         unreconciled_tasks=1,
@@ -111,6 +114,8 @@ def test_chaos_gates_validation_and_summary_pass_fail() -> None:
         durable_draft_replays=0,
         duration_seconds=10.0,
         failures=("task-1:TASK_STATE_FAILED",),
+        expected_notices=120,
+        expected_tickets=20,
     )
     failed_summary = summarize_chaos([bad], run_id="bad01", incidents_per_scenario=50)
     assert failed_summary.gates_passed is False
@@ -121,5 +126,85 @@ def test_chaos_gates_validation_and_summary_pass_fail() -> None:
         "duplicate_tickets",
         "open_workflows",
         "unreconciled_tasks",
+        "scenario_failures",
     }
-    assert "FAIL" in failed_summary.to_markdown()
+    bad_md = failed_summary.to_markdown()
+    assert "FAIL" in bad_md
+    assert "task-1:TASK_STATE_FAILED" in bad_md
+    assert "side_effects_incomplete:notices=100/120,tickets=19/20" in bad_md
+
+
+def test_chaos_gates_independent_and_reject_bad_workflows_or_missing_effects() -> None:
+    # 100% recovery with incomplete side effects fails scenario_failures, NOT recovery_rate.
+    missing_se = ScenarioChaosResult(
+        scenario="comms-kill-mid-draft-and-publish",
+        total=50,
+        completed=50,
+        reconciled=0,
+        failed=0,
+        published_notices=118,
+        duplicate_notices=0,
+        opened_tickets=20,
+        duplicate_tickets=0,
+        open_workflows=0,
+        unreconciled_tasks=0,
+        kills_performed=3,
+        durable_draft_replays=1,
+        duration_seconds=10.0,
+        expected_notices=120,
+        expected_tickets=20,
+    )
+    assert missing_se.side_effects_complete is False
+    assert missing_se.passed is False
+    summary = summarize_chaos([missing_se], run_id="se01", incidents_per_scenario=50)
+    by_name = {g.name: g.passed for g in summary.gates}
+    assert by_name["recovery_rate"] is True
+    assert by_name["scenario_failures"] is False
+    assert summary.gates_passed is False
+
+    # Negative open_workflows (failed visibility query) fails open_workflows gate.
+    neg_wf = ScenarioChaosResult(
+        scenario="worker-after-diagnose",
+        total=50,
+        completed=50,
+        reconciled=0,
+        failed=0,
+        published_notices=120,
+        duplicate_notices=0,
+        opened_tickets=20,
+        duplicate_tickets=0,
+        open_workflows=-1,
+        unreconciled_tasks=0,
+        kills_performed=1,
+        durable_draft_replays=0,
+        duration_seconds=10.0,
+    )
+    neg_summary = summarize_chaos([neg_wf], run_id="neg01", incidents_per_scenario=50)
+    assert neg_summary.open_workflows == -1
+    assert {g.name: g.passed for g in neg_summary.gates}["open_workflows"] is False
+    assert neg_summary.gates_passed is False
+
+    # Relaxed custom ChaosGates are honoured independently.
+    relaxed = ScenarioChaosResult(
+        scenario="ops-kill-mid-ticket",
+        total=50,
+        completed=49,
+        reconciled=0,
+        failed=1,
+        published_notices=120,
+        duplicate_notices=0,
+        opened_tickets=20,
+        duplicate_tickets=0,
+        open_workflows=0,
+        unreconciled_tasks=0,
+        kills_performed=1,
+        durable_draft_replays=0,
+        duration_seconds=10.0,
+    )
+    rel_summary = summarize_chaos(
+        [relaxed],
+        run_id="rel01",
+        incidents_per_scenario=50,
+        gates=ChaosGates(min_recovery_rate=0.95),
+    )
+    assert rel_summary.gates_passed is True

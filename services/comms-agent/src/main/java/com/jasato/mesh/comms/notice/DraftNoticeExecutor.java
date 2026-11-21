@@ -25,8 +25,8 @@ import org.a2aproject.sdk.spec.TaskStatusUpdateEvent;
 import org.a2aproject.sdk.spec.TextPart;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataAccessException;
 import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -101,7 +101,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
       fail(emitter, "unsupported language(s): " + String.join(", ", unsupported));
       return;
     }
-    String messageId = message == null ? null : message.messageId();
+    String messageId = message.messageId();
     // A delegation retried with the same messageId gets the same drafts, paid once — even across
     // a comms-agent restart when backed by PostgresNoticeStore.
     List<NoticeService.Drafted> drafts;
@@ -160,7 +160,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
         if (stored.isPresent()) {
           return stored.get();
         }
-      } catch (DataAccessException e) {
+      } catch (RuntimeException e) {
         throw new DraftStoreUnavailableException(e);
       }
     }
@@ -170,7 +170,7 @@ public class DraftNoticeExecutor implements AgentExecutor {
     }
     try {
       return store.saveDrafted(messageId, inputSha256, fresh, clock.instant());
-    } catch (DataAccessException e) {
+    } catch (RuntimeException e) {
       throw new DraftStoreUnavailableException(e);
     }
   }
@@ -182,9 +182,9 @@ public class DraftNoticeExecutor implements AgentExecutor {
           "draft_notice expects exactly one data part with a " + INPUT + " payload");
     }
     byte[] rawBytes = JSON.writeValueAsBytes(exactNumbers(data.data()));
-    DraftNoticeInput input;
+    JsonNode tree;
     try {
-      input = validator.read(INPUT, rawBytes, DraftNoticeInput.class);
+      tree = validator.validate(INPUT, rawBytes);
     } catch (ContractViolationException e) {
       throw new InvalidInputException(
           "input breaks "
@@ -194,10 +194,11 @@ public class DraftNoticeExecutor implements AgentExecutor {
                   .map(v -> (v.pointer().isEmpty() ? "/" : v.pointer()) + " " + v.keyword())
                   .collect(Collectors.joining(", ")));
     }
+    DraftNoticeInput input = SNAKE.treeToValue(tree, DraftNoticeInput.class);
     if (!input.incident().incidentId().equals(input.diagnosis().incidentId())) {
       throw new InvalidInputException("the diagnosis belongs to another incident");
     }
-    return new ValidatedInput(input, CanonicalJson.sha256Hex(CanonicalJson.parse(rawBytes)));
+    return new ValidatedInput(input, CanonicalJson.sha256Hex(tree));
   }
 
   /**

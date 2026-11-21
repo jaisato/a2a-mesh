@@ -33,6 +33,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.dao.DataRetrievalFailureException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -125,6 +126,74 @@ class DurableDraftIdempotencyTest {
     assertThat(failed.getValue().parts().getFirst().toString()).contains("draft_store_unavailable");
     assertThat(failed.getValue().parts().getFirst().toString())
         .doesNotContain("connection refused");
+  }
+
+  @Test
+  void failsClosedOnTransactionExceptionDuringSaveAndCorruptJsonDuringFind() throws Exception {
+    NoticeStore txFailStore =
+        new NoticeStore() {
+          @Override
+          public Published publish(Publication publication) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public Optional<Published> redelivered(String jti, String payloadSha256) {
+            return Optional.empty();
+          }
+
+          @Override
+          public List<FeedEntry> latest(int limit) {
+            return List.of();
+          }
+
+          @Override
+          public List<NoticeService.Drafted> saveDrafted(
+              String messageId,
+              String inputSha256,
+              List<NoticeService.Drafted> drafts,
+              Instant createdAt) {
+            throw new CannotCreateTransactionException("hikari pool exhausted secret-host");
+          }
+        };
+    NoticeStore corruptJsonStore =
+        new NoticeStore() {
+          @Override
+          public Published publish(Publication publication) {
+            throw new UnsupportedOperationException();
+          }
+
+          @Override
+          public Optional<Published> redelivered(String jti, String payloadSha256) {
+            return Optional.empty();
+          }
+
+          @Override
+          public List<FeedEntry> latest(int limit) {
+            return List.of();
+          }
+
+          @Override
+          public Optional<List<NoticeService.Drafted>> findDrafted(
+              String messageId, String inputSha256) {
+            JSON.readValue("{corrupt-json", new TypeReference<Map<String, Object>>() {});
+            return Optional.empty();
+          }
+        };
+    Map<String, Object> inputMap =
+        JSON.readValue(Files.readAllBytes(FIXTURE), new TypeReference<>() {});
+
+    for (NoticeStore badStore : List.of(txFailStore, corruptJsonStore)) {
+      DraftNoticeExecutor executor =
+          newExecutor(new FakeChatModel(FakeChatModel.Mode.OK), badStore);
+      AgentEmitter emitter = mockEmitter();
+      executor.execute(requestContext("msg-bad-store-" + badStore.hashCode(), inputMap), emitter);
+      ArgumentCaptor<Message> failed = ArgumentCaptor.forClass(Message.class);
+      verify(emitter).fail(failed.capture());
+      String rendered = failed.getValue().parts().getFirst().toString();
+      assertThat(rendered).contains("draft_store_unavailable");
+      assertThat(rendered).doesNotContain("secret-host").doesNotContain("corrupt-json");
+    }
   }
 
   private static DraftNoticeExecutor newExecutor(ChatModel model, NoticeStore store) {

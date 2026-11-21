@@ -26,6 +26,7 @@ def test_the_committed_expectation_is_only_the_known_false_positive() -> None:
     assert {agent: sorted(failures) for agent, failures in expected.items()} == {
         "comms-agent": ["DM-SERIAL-001"],
         "ops-agent": ["DM-SERIAL-001"],
+        "diagnosis-agent": [],
     }
     assert all(
         "a2a-tck#275" in reason for failures in expected.values() for reason in failures.values()

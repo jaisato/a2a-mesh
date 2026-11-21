@@ -84,10 +84,12 @@ from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import (
+    MESH_ENV,
     AuthenticatedCaller,
     BearerAuthError,
     BearerTokenVerifier,
     load_private_key,
+    mesh_env,
     public_jwk,
     require_any_scope,
     require_test_env,
@@ -305,6 +307,9 @@ class ConformanceExecutor(AgentExecutor):
         is_tck_task = context.current_task is not None and WORKFLOW_METADATA_KEY not in from_struct(
             context.current_task.metadata
         )
+        if context.current_task is not None and not is_tck_task:
+            await self._delegate.execute(context, event_queue)
+            return
 
         # Longest prefixes first: tck-artifact-file-url also starts with tck-artifact-file.
         if message_id.startswith("tck-message-response"):
@@ -638,6 +643,14 @@ class ServerSettings:
     auth_audience: str = DEFAULT_AUDIENCE
     card_token_url: str = DEFAULT_TOKEN_URL
     conformance: bool = False
+    env: str = "production"
+
+    def __post_init__(self) -> None:
+        env_map = {MESH_ENV: self.env}
+        if self.auth_disabled:
+            require_test_env("MESH_AUTH_DISABLED=true", env_map)
+        if self.conformance:
+            require_test_env("MESH_A2A_CONFORMANCE_SCENARIOS=true", env_map)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "ServerSettings":
@@ -679,6 +692,7 @@ class ServerSettings:
             auth_audience=auth_audience,
             card_token_url=card_token_url,
             conformance=conformance,
+            env=mesh_env(values),
         )
 
 
