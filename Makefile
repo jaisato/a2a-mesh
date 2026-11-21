@@ -22,7 +22,7 @@ APPROVER_JWKS := .local/keys/approver-test.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs check resume-check conformance up-siblings siblings-check
+	down logs check resume-check conformance up-siblings down-siblings siblings-check
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -161,9 +161,13 @@ conformance:
 
 # The siblings profile (docs/integracion-hermanos.md): the stack of `make up` wired to
 # rodalies-pulse, legacy-to-ai and pregunta-dades running on this host. Needs .local/siblings/
-# and MESH_LEGACY_TENANT_ID in .env.local; `make down` also removes its extra services.
+# and MESH_LEGACY_TENANT_ID in .env.local. Stop it with `make down-siblings`: `make down` does not
+# know the overlay's network.
 up-siblings: bootstrap keys
 	$(COMPOSE) -f compose.siblings.yaml up --build --detach --wait --wait-timeout 300
+
+down-siblings:
+	$(COMPOSE) -f compose.siblings.yaml down --remove-orphans
 
 # Against `make up-siblings`: probes the three siblings read-only and SKIPS (exit 0) when one is
 # down or unconfigured, then checks the live world, P4's tools through mesh-tools, one ticket

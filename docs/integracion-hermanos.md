@@ -12,10 +12,33 @@ propios comandos:
 Sin el perfil, la malla funciona igual que siempre: sin red, con el mundo grabado y el almacén de tickets propio
 ([ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md)). La CI nunca levanta ni necesita a los hermanos.
 
-Los tres publican sus puertos solo en el `127.0.0.1` del equipo, donde un contenedor no llega. Por eso el perfil añade
-`siblings-relay`: un proceso en la red del equipo que escucha **solo** en la dirección de `host-gateway` (la de
-`docker0`, la que resuelve `host.docker.internal`) y reenvía cada conexión al mismo puerto de `127.0.0.1`. Ningún servicio
-del perfil publica puertos.
+Los tres publican sus puertos solo en el `127.0.0.1` del equipo, donde un contenedor no llega. El perfil crea una red
+propia, `siblings` (`10.217.61.0/29`, puerta de enlace `10.217.61.1`), a la que solo se unen `ops-agent`
+(`10.217.61.2`), `mesh-tools` (`10.217.61.3`) y `mesh-intake` (`10.217.61.4`), y añade `siblings-relay`: un proceso en la
+red del equipo que escucha **solo** en `10.217.61.1` y reenvía una conexión al mismo puerto de `127.0.0.1` únicamente si
+la dirección de origen está en la lista de ese puerto. Ningún servicio del perfil publica puertos. La subred está fuera
+de los rangos que Docker reparte por defecto (`172.17–31.x`, `192.168.x`) y de la NAT de WSL; si choca con una red
+tuya, cámbiala a la vez en `compose.siblings.yaml` y en `src/a2a_mesh/relay.py` (un test comprueba que coinciden).
+
+| Puerto | Hermano | Quién puede usarlo |
+|---|---|---|
+| 18081 | `legacy-to-ai` | `ops-agent` |
+| 18084 | `pregunta-dades` | `mesh-tools` |
+| 18085 | `rodalies-pulse` | `mesh-tools` y `mesh-intake` |
+
+### Qué protege el relé y qué no
+
+- **Protege** de los demás contenedores del equipo: cualquiera puede llegar a `10.217.61.1` (es una dirección del
+  equipo), pero el relé cierra la conexión antes de tocar al hermano si su origen no es el de la tabla para ese puerto.
+  Tampoco escucha en `docker0` ni en `0.0.0.0`, y rechaza arrancar con otra dirección o con orígenes fuera de la red.
+  Como mucho 32 conexiones a la vez; una conexión sin tráfico durante 120 s en cualquier sentido se cierra.
+- **No protege** de lo que corra dentro de un contenedor permitido: un `mesh-tools` comprometido llegaría a P1 y a todo
+  P4, incluido `POST /oauth/demo-token`, que no pide credenciales; un `ops-agent` comprometido, a toda la aplicación de P2
+  (aunque su API interna sigue exigiendo el token de servicio). Cada conexión reenviada llega al hermano desde
+  `127.0.0.1`, así que un hermano que confíe en el loopback confía en esos tres contenedores. Tampoco protege de alguien
+  con root en el equipo o con `NET_ADMIN` en la red `siblings`, que podría hacerse pasar por una de esas direcciones.
+- **Más fuerte** sería que cada hermano escuchara en un socket Unix dentro de un volumen compartido solo con el
+  contenedor que lo usa: sin puertos TCP ni listas de direcciones. Hoy ninguno de los tres lo ofrece.
 
 ## 1. Arrancar cada hermano con sus propios comandos
 
@@ -113,7 +136,7 @@ mesh-intake: 5 P1 incidents have their workflow (AVISO_525910, …)
   ticket en P2, con `port: legacy-to-ai`, que la búsqueda de P2 devuelve. **Escribe un ticket sintético en el tenant
   «a» de P2**, siempre el mismo (la `dedupe_key` es fija), así que repetir la comprobación no crea otro.
 - `mesh-intake` ha entregado a `diagnosis-agent` cada incidencia de P1 de las últimas 12 horas
-  (`MESH_INTAKE_MAX_AGE_MINUTES`): cada una tiene su workflow `incident-<hash>` en Temporal. Si P1 no tiene ninguna
+  (`MESH_RODALIES_MAX_AGE_MINUTES`): cada una tiene su workflow `incident-<hash>` en Temporal. Si P1 no tiene ninguna
   reciente (su *replay* las fecha al generarlo), lo dice y no falla.
 
 Con el perfil levantado, `make check` también abre su ticket en P2. Para ver el ticket desde P2:
@@ -125,7 +148,8 @@ curl -fsS -G http://127.0.0.1:18081/internal/v1/support-tickets \
   --data-urlencode "external_ref=<external_ref que imprime make check>"
 ```
 
-`make down` para el perfil entero (también `mesh-intake` y `siblings-relay`). Los hermanos siguen como estaban.
+`make down-siblings` para el perfil entero (también `mesh-intake`, `siblings-relay` y la red `siblings`; `make down` no
+conoce esa red). Los hermanos siguen como estaban.
 
 ## Qué hace cada adaptador
 
@@ -133,14 +157,17 @@ curl -fsS -G http://127.0.0.1:18081/internal/v1/support-tickets \
   4 MiB como mucho por respuesta y modelos estrictos (tipos, enumeraciones, longitudes y listas acotadas). Cualquier otra
   cosa es un error de herramienta con un código fijo (`gold_not_ready`, `unreachable`, `malformed_response`,
   `response_too_large`, …): el LLM nunca ve el texto de P1, salvo el resumen recortado de cada aviso, que viaja como dato
-  no confiable. En producción `mesh-tools` solo sirve este mundo; el grabado sigue siendo solo para `local` y `test`.
+  no confiable. `get_line_status` solo lee el mart de líneas (`alert_on_record` dice si la línea tiene un aviso guardado,
+  sea de cuando sea); `get_active_incidents` cuenta como activos los avisos detectados en los últimos
+  `MESH_RODALIES_MAX_AGE_MINUTES` (720 por defecto) y nunca uno fechado más de 5 minutos en el futuro. En producción
+  `mesh-tools` solo sirve este mundo; el grabado sigue siendo solo para `local` y `test`.
 - **P1, incidencias** (`mesh-intake`): cada aviso pasa a `incident.v1` con el `alert_id` como id, su línea, su parada si
   cabe en el contrato, efecto `UNKNOWN_EFFECT` (P1 no lo da) y la descripción etiquetada `ca` (P1 no dice el idioma; los
   avisos de Renfe le llegan en ca o es y su *replay* está en ca). Causas: `WEATHER`, `TECHNICAL_PROBLEM`, `STRIKE`,
   `ACCIDENT` y `OTHER_CAUSE` pasan igual; `INFRASTRUCTURE` (señalización, catenaria) es `TECHNICAL_PROBLEM`; cualquier
   otra, `UNKNOWN_CAUSE`. Gravedad: `INFO`, `WARNING` y `SEVERE` igual; otra, `UNKNOWN_SEVERITY`. Un aviso que el
-  contrato no admite se descarta. Se envían como mucho 20 por sondeo, las más antiguas primero; la deduplicación es la
-  del workflow (`incident-<hash del id>`) más un conjunto local acotado. Sin `MESH_ENV` (producción) solo reenvía si P1
+  contrato no admite se descarta. Usa la misma ventana que el mundo vivo y envía como mucho 20 por sondeo y
+  `MESH_INTAKE_MAX_PER_HOUR` (60) por hora, las más antiguas primero; la deduplicación es la del workflow (`incident-<hash del id>`) más un conjunto local acotado. Sin `MESH_ENV` (producción) solo reenvía si P1
   dice `ingestion_mode: live`: su *replay* es sintético y no debe abrir incidencias reales.
 - **P2, tickets**: `POST /internal/v1/support-tickets` con `Idempotency-Key` = `dedupe_key`, así la idempotencia de P2 y
   su deduplicación por contenido coinciden; envía el tenant, el contenido, el `sub` del aprobador (`approved_by`) y el
@@ -151,7 +178,8 @@ curl -fsS -G http://127.0.0.1:18081/internal/v1/support-tickets \
   `legacy_used_jti` en Postgres, o en memoria con `MESH_ENV=local|test`).
 - **P4, métricas**: con `MESH_P4_URL`, `mesh-tools` añade `list_metrics` y `query_metric` (argumentos acotados: como
   mucho 6 métricas, 4 dimensiones, 5 filtros y 50 filas pedidas). Cada llamada abre una conexión sin estado con
-  `MCP-Protocol-Version: 2026-07-28`, el token y `X-Tenant-Id`. Las respuestas se resumen antes de llegar al LLM: sin
+  `MCP-Protocol-Version: 2026-07-28`, el token y `X-Tenant-Id`; una respuesta de más de 1 MiB se corta
+  (`response_too_large`) y un 401 o 403 es `token_rejected` (renueva el token del paso 3). Las respuestas se resumen antes de llegar al LLM: sin
   SQL, parámetros ni ids de traza, como mucho 25 métricas o 20 filas de 12 campos escalares y textos recortados. El tope
   de 4 llamadas extra del grafo sigue igual: son herramientas más entre las que elegir, no más llamadas.
 - **`find_similar_tickets`** sigue devolviendo una lista vacía, y lo dice: P2 indexa productos y pedidos

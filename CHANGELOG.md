@@ -17,9 +17,14 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 - `mesh-intake`: sondea `/api/v1/incidents` de P1, convierte los avisos en `incident.v1` y entrega cada incidencia nueva
   a `diagnosis-agent` por A2A (`A2AClient.submit`), con conjunto local acotado, backoff y, en producción, solo si P1
   está en `ingestion_mode: live`.
-- Perfil `siblings` (`compose.siblings.yaml`, `make up-siblings`, `make siblings-check`) con `siblings-relay`, que
-  reenvía `host.docker.internal` al `127.0.0.1` del equipo, secretos desde `.local/siblings/` y ningún puerto publicado;
-  pasos para el usuario en `docs/integracion-hermanos.md`.
+- Perfil `siblings` (`compose.siblings.yaml`, `make up-siblings`, `make siblings-check`, `make down-siblings`): la red
+  `siblings` (`10.217.61.0/29`) con direcciones fijas para `ops-agent`, `mesh-tools` y `mesh-intake`, y
+  `siblings-relay`, que escucha solo en su puerta de enlace y reenvía al `127.0.0.1` del equipo solo a los orígenes
+  permitidos para cada puerto (como mucho 32 conexiones y 120 s sin tráfico); secretos desde `.local/siblings/` y ningún
+  puerto publicado; pasos para el usuario en `docs/integracion-hermanos.md`.
+- `mesh-intake` y el mundo vivo comparten la ventana `MESH_RODALIES_MAX_AGE_MINUTES` (sin avisos fechados más de 5 min en
+  el futuro); `mesh-intake` envía como mucho `MESH_INTAKE_MAX_PER_HOUR` por hora; P4 corta respuestas de más de 1 MiB y
+  nombra un 401/403 como `token_rejected`.
 - Tests de contrato contra dobles derivados del código de cada hermano: el contrato compartido de `TicketPort` corre
   también contra un P2 en `httptest` (incluidas dos aperturas en paralelo → un ticket), un P1 con filas reales de sus
   marts y un P4 MCP en proceso.
