@@ -5,27 +5,28 @@ The Agent Card ``diagnosis-agent`` offers one skill, ``diagnose_incident`` (inpu
 ``MESH_AGENT_SIGNING_KEY_PATH`` (``kid`` = RFC 7638 thumbprint, ``jku`` = the JWKS served at
 ``/.well-known/jwks.json``). Requests without ``A2A-Version: 1.0`` are refused: the SDK's dispatcher
 reads a missing header as 0.3 and the 0.3 compat mode stays off. The executor validates the input,
-runs the incident behind ``IncidentRunner``, emits a status update per finished step and ends with
-one artifact per contract (diagnosis, action plan, each notice draft, report). Tasks live in the
-SDK's in-memory store until PR 6 moves their state to Postgres.
+starts (or attaches to) the incident's Temporal workflow and returns the task as ``working`` at
+once; the workflow publishes every later state, ending with one artifact per contract (diagnosis,
+action plan, each notice draft, report), to the Postgres task store that ``GetTask`` reads, so a
+restart of this server loses no task (ADR-0005).
 """
 
+import asyncio
 import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
-import httpx
 import uvicorn
 from a2a.helpers.proto_helpers import new_task
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
-from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
+from a2a.server.tasks import TaskStore, TaskUpdater
 from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Part, TaskState
 from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
 from a2a.utils.errors import (
@@ -33,26 +34,33 @@ from a2a.utils.errors import (
     UnsupportedOperationError,
     VersionNotSupportedError,
 )
+from google.protobuf import json_format
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from a2a_mesh import __version__
-from a2a_mesh.adapters.a2a_client import USAGE_METADATA_KEY, A2AClient, from_struct, to_value
-from a2a_mesh.adapters.llm import LlmSettings, build_chat_model
-from a2a_mesh.adapters.mcp_client import McpToolbox
+from a2a_mesh.adapters.a2a_client import from_struct
 from a2a_mesh.contracts import ContractError, validate
-from a2a_mesh.diagnosis.graph import AGENT_NAME, GraphDeps
-from a2a_mesh.diagnosis.runner import IncidentRunner, InProcessRunner
+from a2a_mesh.diagnosis.graph import AGENT_NAME
+from a2a_mesh.diagnosis.settings import Backends
+from a2a_mesh.diagnosis.task_state import (
+    SEQ_METADATA_KEY,
+    WORKFLOW_METADATA_KEY,
+    TaskRef,
+    TaskStateStore,
+)
+from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
+from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
-from a2a_mesh.registry import AgentRegistry, load_registry_config, load_trust
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
 
 __all__ = [
     "INPUT_CONTRACT",
     "SKILL",
     "DiagnosisExecutor",
+    "IncidentStarter",
     "ServerSettings",
     "agent_card",
     "build_app",
@@ -62,7 +70,6 @@ __all__ = [
 
 SKILL: Final = "diagnose_incident"
 INPUT_CONTRACT: Final = "diagnose-incident-input.v1"
-CONTRACT_METADATA_KEY: Final = "mesh.contract"
 _JSON: Final = "application/json"
 _VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
 _VERSION_NOT_SUPPORTED: Final = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]
@@ -112,52 +119,47 @@ def _first_data(context: RequestContext) -> Any:
     return next((from_struct(p.data) for p in message.parts if p.HasField("data")), None)
 
 
+class IncidentStarter(Protocol):
+    """Starts (or attaches ``task`` to) the incident's run; ``TemporalRunner`` in production."""
+
+    async def start(self, request: Mapping[str, Any], task: TaskRef) -> str: ...
+
+
 class DiagnosisExecutor(AgentExecutor):
-    def __init__(self, runner: IncidentRunner) -> None:
+    def __init__(self, runner: IncidentStarter) -> None:
         self._runner = runner
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task_id, context_id = context.task_id or "", context.context_id or ""
-        if context.current_task is None:
-            history = [context.message] if context.message is not None else []
-            await event_queue.enqueue_event(
-                new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
-            )
+        if context.current_task is not None:
+            return  # a follow-up message to a task that already follows its workflow
+        message = context.message
+        history = [message] if message is not None else []
         updater = TaskUpdater(event_queue, task_id, context_id)
         payload = _first_data(context)
         try:
             validate(INPUT_CONTRACT, payload)
         except ContractError as error:
+            await event_queue.enqueue_event(
+                new_task(task_id, context_id, TaskState.TASK_STATE_SUBMITTED, history=history)
+            )
             await updater.reject(updater.new_agent_message([Part(text=str(error)[:500])]))
             return
-        await updater.start_work()
-
-        async def on_step(node: str) -> None:
-            await updater.update_status(
-                TaskState.TASK_STATE_WORKING,
-                message=updater.new_agent_message([Part(text=f"{node} finished")]),
-            )
-
+        task = new_task(task_id, context_id, TaskState.TASK_STATE_WORKING, history=history)
+        wid = workflow_id(payload["incident"]["incident_id"])
+        task.metadata.update({SEQ_METADATA_KEY: 0, WORKFLOW_METADATA_KEY: wid})
+        await event_queue.enqueue_event(task)  # the only SDK write: the workflow publishes the rest
+        ref: TaskRef = {
+            "task_id": task_id,
+            "context_id": context_id,
+            "owner": context.call_context.user.user_name,
+            "message": json_format.MessageToDict(message) if message is not None else None,
+        }
         try:
-            result = await self._runner.run(payload, on_step)
+            await self._runner.start(payload, ref)
         except Exception as error:  # noqa: BLE001 - report the failure on the task, never the data
-            _log.error("incident run failed: %s", type(error).__name__)
+            _log.error("incident start failed: %s", type(error).__name__)
             await updater.failed(updater.new_agent_message([Part(text="incident run failed")]))
-            return
-        outputs = [
-            ("diagnosis", "diagnosis.v1", result.diagnosis),
-            ("action-plan", "action-plan.v1", result.plan),
-            *((f"notice-draft-{d['language']}", "notice-draft.v1", d) for d in result.drafts),
-            ("incident-report", "incident-report.v1", result.report),
-        ]
-        for name, contract, value in outputs:
-            await updater.add_artifact(
-                [Part(data=to_value(value), media_type=_JSON)],
-                name=name,
-                metadata={CONTRACT_METADATA_KEY: contract},
-            )
-        metadata = {USAGE_METADATA_KEY: result.usage} if result.usage is not None else None
-        await updater.update_status(TaskState.TASK_STATE_COMPLETED, metadata=metadata)
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:  # noqa: ARG002
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
@@ -187,9 +189,11 @@ async def _healthz(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
-def build_app(card: AgentCard, jwks: Mapping[str, Any], runner: IncidentRunner) -> Starlette:
+def build_app(
+    card: AgentCard, jwks: Mapping[str, Any], runner: IncidentStarter, store: TaskStore
+) -> Starlette:
     handler = DefaultRequestHandler(
-        agent_executor=DiagnosisExecutor(runner), task_store=InMemoryTaskStore(), agent_card=card
+        agent_executor=DiagnosisExecutor(runner), task_store=store, agent_card=card
     )
     document = dict(jwks)
 
@@ -213,8 +217,8 @@ def build_app(card: AgentCard, jwks: Mapping[str, Any], runner: IncidentRunner) 
 class ServerSettings:
     public_url: str
     signing_key_path: Path
-    mcp_url: str
     port: int
+    backends: Backends
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "ServerSettings":
@@ -225,30 +229,29 @@ class ServerSettings:
         return cls(
             values.get("MESH_PUBLIC_URL", "http://diagnosis-agent:8080"),
             Path(key),
-            values.get("MESH_MCP_URL", "http://mesh-tools:8080/mcp"),
             int(values.get("PORT", "8080")),
+            Backends.from_env(values),
         )
 
 
-def build_runtime(settings: ServerSettings) -> Starlette:
-    """Wire the real adapters from the environment; every misconfiguration fails here."""
+async def build_runtime(settings: ServerSettings) -> tuple[Starlette, TaskStateStore]:
+    """Wire the card, Temporal and the task store from the environment; misconfiguration fails."""
     key_pem = settings.signing_key_path.read_bytes()
     jwk = public_jwk(load_private_key(settings.signing_key_path))
     public = settings.public_url.rstrip("/")
     card = sign_card(agent_card(public), key_pem, f"{public}/.well-known/jwks.json")
-    llm = LlmSettings.from_env()
-    deps = GraphDeps(
-        model=build_chat_model(llm),
-        llm=llm,
-        tools=McpToolbox(settings.mcp_url),
-        registry=AgentRegistry(load_registry_config(), load_trust(), httpx.AsyncClient()),
-        a2a=A2AClient(),
-        policy=load_policy(),
-    )
-    return build_app(card, {"keys": [jwk]}, InProcessRunner(deps))
+    store = settings.backends.store(create_table=True)
+    runner = TemporalRunner(await settings.backends.temporal(), store, load_policy())
+    return build_app(card, {"keys": [jwk]}, runner, store), store
+
+
+async def _serve(settings: ServerSettings) -> None:  # pragma: no cover - exercised by compose
+    app, store = await build_runtime(settings)
+    await store.initialize()  # create the task table before the first request
+    config = uvicorn.Config(app, host="0.0.0.0", port=settings.port)  # noqa: S104
+    await uvicorn.Server(config).serve()
 
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO)
-    settings = ServerSettings.from_env()
-    uvicorn.run(build_runtime(settings), host="0.0.0.0", port=settings.port)  # noqa: S104
+    asyncio.run(_serve(ServerSettings.from_env()))
