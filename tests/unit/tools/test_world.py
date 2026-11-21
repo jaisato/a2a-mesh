@@ -68,7 +68,7 @@ def test_active_incidents_filter_bound_and_summarise(world: RecordedWorld) -> No
 def test_similar_tickets_are_empty_until_pr_11(world: RecordedWorld) -> None:
     answer = world.similar_tickets("signal fault", ["R1"])
     assert answer["tickets"] == []
-    assert "PR 11" in answer["note"]
+    assert "products and orders" in answer["note"]
 
 
 def test_committed_snapshot_incidents_are_valid_and_cite_real_alerts() -> None:

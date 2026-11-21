@@ -3,9 +3,9 @@
 ``RecordedWorld`` reads ``data/world/world.json`` (built by ``scripts/build-world-snapshot.py``
 from real Renfe GTFS-Realtime alerts plus rodalies-pulse's SYNTHETIC replay: line catalogue, trip
 updates, weather and ``SYN-`` alerts; every answer built on the replay says so in ``source``).
-PR 11 adds a live provider over rodalies-pulse's API (``/api/v1/lines/status``,
-``/api/v1/incidents``) and P2 tickets behind the same port. Every answer
-is bounded (list caps, text cuts) because it flows back into an LLM prompt.
+The live provider over rodalies-pulse's API is ``a2a_mesh.adapters.rodalies.RodaliesPulseWorld``
+(``MESH_WORLD=rodalies-pulse``). Every answer is bounded (list caps, text cuts) because it flows
+back into an LLM prompt.
 """
 
 import json
@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final, Protocol
 
+from a2a_mesh.adapters.rodalies import NO_TICKET_SEARCH
 from a2a_mesh.contracts import validate
 
 __all__ = [
@@ -150,7 +151,4 @@ class RecordedWorld:
         }
 
     def similar_tickets(self, text: str, line_ids: Sequence[str]) -> dict[str, Any]:  # noqa: ARG002
-        return {
-            "tickets": [],
-            "note": "No ticket history yet: P2 (legacy-to-ai) tickets arrive with PR 11.",
-        }
+        return {"tickets": [], "note": NO_TICKET_SEARCH}

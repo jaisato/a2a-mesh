@@ -14,6 +14,8 @@ dependencies = [
     "asyncpg==0.32.0",
     "cryptography==50.0.2",
     "httpx==0.28.1",
+    # The HTTP client mcp 2.3 speaks: the P4 adapter configures it (headers, no redirects).
+    "httpx2==2.16.0",
     "jsonschema==4.26.0",
     "langchain-core==1.7.6",
     "langchain-openai==1.7.4",
@@ -45,8 +47,6 @@ dev = [
     "aiosqlite==0.22.1",
     # Decodes the recorded Renfe GTFS-Realtime feeds in scripts/build-world-snapshot.py only.
     "gtfs-realtime-bindings==3.0.0",
-    # The HTTP client mcp 2.3 speaks; tests drive the mesh-tools app through its ASGI transport.
-    "httpx2==2.16.0",
     "hypothesis==6.170.15",
     "import-linter==2.16",
     "mypy==2.4.1",
