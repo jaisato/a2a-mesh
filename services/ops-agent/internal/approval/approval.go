@@ -95,6 +95,15 @@ func optionalString(raw json.RawMessage) (string, bool) {
 	return value, json.Unmarshal(raw, &value) == nil
 }
 
+func decodeSegment(segment string) ([]byte, bool) {
+	// Go's base64.Strict still strips CR and LF, unlike Python and Java; refuse them explicitly.
+	if strings.ContainsAny(segment, "\r\n") {
+		return nil, false
+	}
+	data, err := b64.DecodeString(segment)
+	return data, err == nil
+}
+
 // Verify returns the claims of a token that is signed by a pinned key, valid now and bound to b,
 // or a Rejection. The jti is returned unchecked: single use is the ticket store's job, atomically
 // with the ticket. When expiry is the one failure (signature, claims, audience, role and binding
@@ -106,10 +115,10 @@ func (v *Verifier) Verify(token string, b Binding) (contracts.ApprovalClaims, er
 	if len(parts) != 3 {
 		return contracts.ApprovalClaims{}, Malformed
 	}
-	rawHeader, errHeader := b64.DecodeString(parts[0])
-	payload, errPayload := b64.DecodeString(parts[1])
-	signature, errSignature := b64.DecodeString(parts[2])
-	if errHeader != nil || errPayload != nil || errSignature != nil || len(signature) != signatureSize {
+	rawHeader, okHeader := decodeSegment(parts[0])
+	payload, okPayload := decodeSegment(parts[1])
+	signature, okSignature := decodeSegment(parts[2])
+	if !okHeader || !okPayload || !okSignature || len(signature) != signatureSize {
 		return contracts.ApprovalClaims{}, Malformed
 	}
 	alg, kid, ok := header(rawHeader)

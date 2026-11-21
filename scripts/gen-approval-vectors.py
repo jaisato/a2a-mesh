@@ -183,6 +183,12 @@ def _matrix(key: ec.EllipticCurvePrivateKey, jwk: dict[str, Any]) -> dict[str, A
         ),
         ("malformed: short signature", "ops", f"{h}.{p}.{s[:40]}", {"want": "approval_malformed"}),
         (
+            "malformed: newline in signature",
+            "ops",
+            f"{h}.{p}.{s[:10]}\n{s[10:]}",
+            {"want": "approval_malformed"},
+        ),
+        (
             "wrong alg: none",
             "ops",
             f"{_b64(json.dumps({'alg': 'none', 'kid': jwk['kid']}).encode())}.{p}.{s}",
