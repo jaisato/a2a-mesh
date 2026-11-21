@@ -14,6 +14,7 @@ aprobación y del `jti` son las del agente de operaciones ([ADR-0006](../../docs
 - **Agent Card** firmada en `/.well-known/agent-card.json` (también `/card`) y la JWKS pública en
   `/.well-known/jwks.json`. Aún sin `securitySchemes`: OAuth2 llega con la PR 9.
 - Salud para contenedores en `/actuator/health` (`/liveness`, `/readiness`); ningún otro endpoint de actuator.
+- Tablón público de avisos publicados en `GET /public/notices` (fuera de A2A, ver abajo).
 - Errores HTTP en RFC 9457 (`application/problem+json` con `type`, `title` y `status`, sin repetir la ruta) y cuerpos de
   más de 256 KiB rechazados con 413 antes de leerlos.
 
@@ -96,6 +97,14 @@ El único efecto lateral del agente: publica en el tablón un aviso **exactament
 - **Historial**: el SDK no guarda el mensaje de la petición en el historial de una tarea nueva, y el almacén de tareas
   (`RedactingTaskStore`) guarda cualquier mensaje que lleve un `approval` como su resumen (SHA-256 y tamaño de la
   entrada y SHA-256 del token), como `ops`: ninguna tarea guarda un token.
+
+## Tablón público
+
+`GET /public/notices?limit=N` devuelve los últimos avisos publicados, del más reciente al más antiguo:
+`{"notices": [{"notice_id", "incident_id", "language", "title", "body", "lines", "channels", "ai_disclosure":
+{"generated", "text"}, "published_at"}]}` y nada más (ni token, ni `jti`, ni hashes, ni `action_id`). No es A2A, así que
+no pide `A2A-Version`; es de solo lectura (otro método recibe 405) y `limit` va de 1 a 100 (20 si falta): cualquier otro
+valor, repetido incluido, es un 400 en RFC 9457.
 
 ## Almacén de avisos
 
