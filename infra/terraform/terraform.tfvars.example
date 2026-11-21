@@ -1,0 +1,9 @@
+# Copy to terraform.tfvars (never commit terraform.tfvars!) and fill in real IDs before applying.
+cloudflare_account_id = "00000000000000000000000000000000"
+cloudflare_zone_id    = "00000000000000000000000000000000"
+domain_root           = "jasato.com"
+console_subdomain     = "mesh"
+auth_subdomain        = "auth.mesh"
+tunnel_name           = "a2a-mesh-prod"
+access_allowed_emails = ["operator@example.com"]
+access_session_duration = "12h"

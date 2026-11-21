@@ -51,6 +51,10 @@ jobs:
               - config/**
               - data/**
               - evals/**
+              - compose*.yaml
+              - .env*.example
+              - .github/workflows/release.yml
+              - infra/terraform/**
               - services/ops-agent/internal/tickets/policy.json
               - pyproject.toml
               - uv.lock

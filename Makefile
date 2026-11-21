@@ -27,7 +27,7 @@ LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
 	down logs keycloak-users check check-console audit-chain-verify security-check resume-check \
-	hitl-expiry-check conformance reconcile chaos up-siblings down-siblings siblings-check \
+	hitl-expiry-check conformance reconcile chaos prod-smoke up-siblings down-siblings siblings-check \
 	up-observability down-observability logs-observability trace-check eval eval-live
 
 bootstrap:
@@ -121,6 +121,8 @@ lint-compose:
 	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
 		docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.observatory.yaml config --quiet
+	docker compose --env-file docker/versions.env --env-file .env.prod.example \
+		-f compose.yaml -f compose.prod.yaml config --quiet
 
 # Card signing keys and approval signing keys: EC P-256 PKCS#8, 0600, never printed and never
 # overwritten; then the trust file pins each agent key's RFC 7638 thumbprint, console-approver.jwks
@@ -223,6 +225,11 @@ reconcile:
 # gate, not part of `make ci`). Proves 100% resumed/reconciled, 0 duplicates and 0 open workflows.
 chaos: sync
 	MESH_COMPOSE="$(COMPOSE)" $(UV) python scripts/run-chaos.py --json-out .local/chaos/latest.json
+
+# Local smoke test of standalone production Compose (compose.yaml + compose.prod.yaml without
+# compose.local.yaml): uid 10001 secrets, MESH_ENV=production, zero host ports (not part of `make ci`).
+prod-smoke:
+	bash scripts/check-prod-local.sh
 
 # The siblings profile (docs/integracion-hermanos.md): the stack of `make up` wired to
 # rodalies-pulse, legacy-to-ai and pregunta-dades running on this host. Needs .local/siblings/

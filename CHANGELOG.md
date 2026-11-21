@@ -7,6 +7,25 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Despliegue de producción endurecido, Cloudflare Tunnel/Access, release a GHCR y runbook (PR 15 del plan,
+  `docs/runbook.md`):
+  - `compose.prod.yaml`, `.env.prod.example` y `scripts/prepare-prod-secrets.sh`: overlay standalone de producción
+    (`compose.yaml` + `compose.prod.yaml`, sin `compose.local.yaml`) con imágenes GHCR por `MESH_IMAGE_TAG`, cero
+    puertos publicados en el host, `MESH_ENV=production`, `MESH_LLM_PROVIDER=openai`, `MESH_WORLD=rodalies-pulse`,
+    secretos `10001:10001` (solo `console-approver.jwks.json`), límites acotados `memswap_limit == mem_limit` (~3,06 GiB
+    totales, incluyendo reciclado limpio de `diagnosis-agent` a 320 MiB y `postgres` a 384 MiB), `pids_limit`, rotación
+    de logs y conector `cloudflared` `2026.10.7` fijado por digest en `docker/versions.env`.
+  - `infra/terraform/` (preparado, sin aplicar): Terraform fijado (`cloudflare = 5.28.1`, `random = 3.9.1`) para
+    Cloudflare Tunnel (`mesh.jasato.com` → `console:8080`, `auth.mesh.jasato.com` → `keycloak:8080`, catch-all
+    `http_status:404`), DNS CNAME proxied y Cloudflare Access protegiendo la consola con `bypass` para `/avisos`,
+    `/static` y `/.well-known/jwks.json`.
+  - `.github/workflows/release.yml`: publicación de las 4 imágenes (`python`, `comms-agent`, `ops-agent`, `keycloak`) en
+    GHCR por tag `v*.*.*` o `workflow_dispatch` (`dry_run=true` por defecto), acciones fijadas por SHA, puerta Trivy
+    `CRITICAL,HIGH` previa al push, generación de SBOM SPDX y atestaciones SLSA + SBOM.
+  - Verificación y operación: `compose.prod.yaml` añadido a `make lint-compose`, tests estáticos de invariantes de
+    producción (`tests/unit/test_production_config.py`), smoke standalone en local (`make prod-smoke` /
+    `scripts/check-prod-local.sh`) y guía completa de despliegue, rotación, backup y recuperación (`docs/runbook.md`).
+
 - Caos, durabilidad, reconciliador y conformidad A2A en los tres agentes (PR 14 del plan, `docs/resilience.md`):
   - Idempotencia durable de `draft_notice` en `comms-agent` (Java): nueva tabla `mesh_comms.drafted_messages` con clave
     primaria `(message_id, input_sha256)` en `PostgresNoticeStore` e `InMemoryNoticeStore`, cableada en
