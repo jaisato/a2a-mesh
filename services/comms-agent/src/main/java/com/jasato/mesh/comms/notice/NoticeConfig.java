@@ -3,6 +3,7 @@ package com.jasato.mesh.comms.notice;
 import com.jasato.mesh.comms.AgentProperties;
 import com.jasato.mesh.comms.a2a.ConformanceExecutor;
 import com.jasato.mesh.comms.contracts.ContractValidator;
+import java.time.Duration;
 import java.util.Set;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.springframework.ai.chat.client.ChatClient;
@@ -72,8 +73,9 @@ public class NoticeConfig {
       ContractValidator validator,
       NoticeService notices,
       @Value("${mesh.a2a.conformance-scenarios:false}") boolean conformanceScenarios,
+      @Value("${mesh.a2a.repeat-timeout:45s}") Duration repeatTimeout,
       @Value("${mesh.env:production}") String env) {
-    AgentExecutor skill = new DraftNoticeExecutor(validator, notices);
+    AgentExecutor skill = new DraftNoticeExecutor(validator, notices, repeatTimeout);
     if (!conformanceScenarios) {
       return skill;
     }

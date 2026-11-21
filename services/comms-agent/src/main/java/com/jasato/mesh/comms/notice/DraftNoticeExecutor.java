@@ -5,6 +5,7 @@ import com.jasato.mesh.comms.contracts.ContractValidator;
 import com.jasato.mesh.comms.contracts.ContractViolationException;
 import com.jasato.mesh.comms.contracts.DraftNoticeInput;
 import com.jasato.mesh.comms.contracts.Usage;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,12 +48,16 @@ public class DraftNoticeExecutor implements AgentExecutor {
 
   private final ContractValidator validator;
   private final NoticeService notices;
-  private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats =
-      new RepeatedMessages<>(RepeatedMessages.CAPACITY);
+  private final RepeatedMessages<DraftNoticeInput, List<NoticeService.Drafted>> repeats;
 
-  public DraftNoticeExecutor(ContractValidator validator, NoticeService notices) {
+  /**
+   * @param repeatTimeout how long a repeated message waits for its first delivery's drafts
+   */
+  public DraftNoticeExecutor(
+      ContractValidator validator, NoticeService notices, Duration repeatTimeout) {
     this.validator = validator;
     this.notices = notices;
+    this.repeats = new RepeatedMessages<>(RepeatedMessages.CAPACITY, repeatTimeout);
   }
 
   @Override
@@ -77,8 +82,13 @@ public class DraftNoticeExecutor implements AgentExecutor {
       return;
     }
     // A delegation retried with the same messageId gets the same drafts, paid once.
-    List<NoticeService.Drafted> drafts =
-        repeats.answer(message.messageId(), input, () -> notices.draft(input));
+    List<NoticeService.Drafted> drafts;
+    try {
+      drafts = repeats.answer(message.messageId(), input, () -> notices.draft(input));
+    } catch (RepeatedMessages.StillRunningException e) {
+      fail(emitter, e.getMessage());
+      return;
+    }
     for (NoticeService.Drafted drafted : drafts) {
       Map<String, Object> metadata = new LinkedHashMap<>();
       metadata.put("mesh.contract", "notice-draft.v1");

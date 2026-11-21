@@ -24,6 +24,9 @@ mesh:
     max-request-bytes: ${MESH_A2A_MAX_REQUEST_BYTES:262144}
     # TCK executor scenarios by messageId prefix (ConformanceExecutor): local stack only.
     conformance-scenarios: ${MESH_A2A_CONFORMANCE_SCENARIOS:false}
+    # How long a repeated messageId waits for its first delivery; below the orchestrator's 60 s A2A
+    # client timeout, so a hung first delivery fails the repeat clearly instead of timing it out.
+    repeat-timeout: ${MESH_A2A_REPEAT_TIMEOUT:45s}
   notice:
     llm-timeout: ${MESH_NOTICE_LLM_TIMEOUT:20s}
     max-attempts: 2

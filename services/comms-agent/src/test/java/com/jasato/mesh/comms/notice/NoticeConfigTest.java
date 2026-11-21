@@ -12,6 +12,8 @@ import org.springframework.ai.openai.OpenAiChatModel;
 
 class NoticeConfigTest {
 
+  private static final Duration WAIT = Duration.ofSeconds(45);
+
   private static final NoticeProperties NOTICE =
       new NoticeProperties(
           Map.of("es", "IA."), Duration.ofSeconds(20), 2, 1500, 600, 0.2, List.of(), Map.of());
@@ -50,12 +52,12 @@ class NoticeConfigTest {
           .isThrownBy(() -> config.chatModel(llm("fake", null, null, "fake"), NOTICE, env))
           .withMessageContaining("MESH_LLM_PROVIDER=fake");
       assertThatIllegalStateException()
-          .isThrownBy(() -> config.agentExecutor(null, null, true, env))
+          .isThrownBy(() -> config.agentExecutor(null, null, true, WAIT, env))
           .withMessageContaining("MESH_A2A_CONFORMANCE_SCENARIOS=true");
     }
-    assertThat(config.agentExecutor(null, null, false, "production"))
+    assertThat(config.agentExecutor(null, null, false, WAIT, "production"))
         .isInstanceOf(DraftNoticeExecutor.class);
-    assertThat(config.agentExecutor(null, null, true, "local"))
+    assertThat(config.agentExecutor(null, null, true, WAIT, "local"))
         .isInstanceOf(com.jasato.mesh.comms.a2a.ConformanceExecutor.class);
   }
 
