@@ -46,6 +46,25 @@ class NoticeConfigTest {
   }
 
   @Test
+  void pinsTheApproverJwksAndRefusesATestOnlyOneInProduction() {
+    String testJwks = "src/test/resources/approval/approver-test.jwks.json";
+    var agent =
+        new com.jasato.mesh.comms.AgentProperties(
+            "comms-agent", java.net.URI.create("http://localhost"), "0.1.0", "unused");
+    var validator = new com.jasato.mesh.comms.contracts.ContractValidator();
+
+    assertThat(config.approvalVerifier(testJwks, agent, validator, config.clock(), "test"))
+        .isNotNull();
+    assertThatIllegalStateException()
+        .isThrownBy(
+            () -> config.approvalVerifier(testJwks, agent, validator, config.clock(), "production"))
+        .withMessageContaining("test-only");
+    assertThatIllegalStateException()
+        .isThrownBy(() -> config.approvalVerifier("", agent, validator, config.clock(), "test"))
+        .withMessageContaining("MESH_APPROVAL_JWKS_FILE is required");
+  }
+
+  @Test
   void keepsNoticesInMemoryOnlyInLocalOrTestAndElseNeedsPostgres() {
     assertThat(config.noticeStore("", "", "", "test")).isInstanceOf(InMemoryNoticeStore.class);
     assertThat(config.noticeStore(" ", null, null, "local"))

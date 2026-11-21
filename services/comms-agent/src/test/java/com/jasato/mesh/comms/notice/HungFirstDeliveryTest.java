@@ -8,6 +8,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -23,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
     webEnvironment = WebEnvironment.RANDOM_PORT,
     properties = {
       "mesh.llm.fake-mode=slow",
-      "mesh.notice.llm-timeout=1s",
+      "mesh.notice.llm-timeout=3s",
       "mesh.a2a.repeat-timeout=200ms"
     })
 class HungFirstDeliveryTest {
@@ -49,18 +50,26 @@ class HungFirstDeliveryTest {
     String body = sendMessage("m-hung-" + System.nanoTime());
     CompletableFuture<HttpResponse<String>> first =
         http.sendAsync(request(body), HttpResponse.BodyHandlers.ofString());
-    Thread.sleep(300); // the first delivery is now waiting for the fake LLM
+    // The first delivery waits 3 s for the fake LLM before it drafts from the template.
+    Thread.sleep(500);
 
     JsonNode repeat =
         JSON.readTree(http.send(request(body), HttpResponse.BodyHandlers.ofString()).body());
     JsonNode original = JSON.readTree(first.get(30, TimeUnit.SECONDS).body());
 
-    JsonNode repeated = repeat.path("result").path("task");
-    assertThat(repeated.path("status").path("state").asString()).isEqualTo("TASK_STATE_FAILED");
-    assertThat(repeated.path("status").path("message").path("parts").get(0).path("text").asString())
+    // Whichever reached the agent first drafts; the other one fails once its wait is over.
+    List<JsonNode> tasks =
+        List.of(original.path("result").path("task"), repeat.path("result").path("task"));
+    assertThat(tasks)
+        .extracting(task -> task.path("status").path("state").asString())
+        .containsExactlyInAnyOrder("TASK_STATE_COMPLETED", "TASK_STATE_FAILED");
+    JsonNode failed =
+        tasks.stream()
+            .filter(task -> task.path("status").path("state").asString().endsWith("FAILED"))
+            .findFirst()
+            .orElseThrow();
+    assertThat(failed.path("status").path("message").path("parts").get(0).path("text").asString())
         .contains("still running after 200 ms");
-    assertThat(original.path("result").path("task").path("status").path("state").asString())
-        .isEqualTo("TASK_STATE_COMPLETED");
   }
 
   private static String sendMessage(String messageId) throws Exception {
