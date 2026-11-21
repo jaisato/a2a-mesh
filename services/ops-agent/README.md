@@ -32,7 +32,7 @@ los errores.
 | `MESH_A2A_MAX_TASKS` | tope de tareas A2A guardadas (1000 por defecto); al crear una se descartan antes las terminales más antiguas |
 | `MESH_A2A_TASK_TTL` | vida de una tarea terminal (duración de Go, `1h` por defecto) |
 
-`compose.yaml` monta como `MESH_APPROVAL_JWKS_FILE` el JWKS de la consola (`.local/keys/console-approver.jwks.json`, PR 7):
+`compose.yaml` monta como `MESH_APPROVAL_JWKS_FILE` el JWKS de la consola (`.local/keys/console-approver.jwks.json`, PR 7b):
 sin él la pila no arranca. En local, `compose.local.yaml` monta la **clave de test** de `make keys`
 (`.local/keys/approver-test.pem` y su JWKS, marcado `mesh_test_only`).
 

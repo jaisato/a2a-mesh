@@ -7,9 +7,10 @@
 | 1 Contratos y A2A | 3 `feat/contracts` | fusionada (#4) | `make ci` verde en local con `main` (PR 2) integrada: pytest 390 tests con 100 % de ramas, Maven 288 tests con JaCoCo al 94,7 % de líneas y 100 % de ramas, Go 95,3 % de sentencias con `-race`, `repo-checks` sin fugas; `make contracts`: las 44 fixtures válidas aceptadas, las 159 inválidas rechazadas, 8 hashes RFC 8785 idénticos, 10 payloads no hasheables exactamente y los 16 documentos de las reglas del parser (4 en el límite, 12 más allá) tratados igual en Python, Java y Go; `lint-contracts` falla con la copia de Go alterada; `make audit` sin vulnerabilidades |
 | 1 Contratos y A2A | 4 `feat/comms-agent` | fusionada (#5) | `make ci` verde en local: pytest 391 tests con 100 % de ramas, Maven 362 tests (1 omitido: la regeneración de vectores) con JaCoCo al 96,3 % de líneas y 94,7 % de ramas, Go 95,8 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades y OSV sin avisos para los 119 paquetes Maven de ejecución; `make up && make check`: tarjeta servida verificada con `a2a-sdk` 1.3.0 y borradores ca/es válidos con el LLM doble; firma interoperable en ambos sentidos y con los 5 vectores oficiales; TCK 1.0.0.alpha3 nivel MUST por JSON-RPC: 66 tests en verde, 1 falso positivo documentado (DM-SERIAL-001), 168 omitidos por transporte o capacidad no declarados |
 | 1 Contratos y A2A | 5 `feat/diagnosis-agent` | fusionada (#6) | `make ci` verde en local con `main` (PR 4) integrada: pytest 621 tests con 99,2 % de ramas, Maven 416 tests (1 omitido), Go 95,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check down`: tarjetas de `comms` y `diagnosis` verificadas con `a2a-sdk`, petición sin `A2A-Version` rechazada y los 5 escenarios completados con borradores del `comms-agent` Java real en los idiomas de la política (ca/es; ca/es/en con la R2 Nord); vectores de firma Java y Python verificados; memoria tras los 5 escenarios: `diagnosis` 117 MiB de 256, `mesh-tools` 56 de 128, `comms` 242 de 512 |
-| 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | en revisión | `make ci` verde tres veces seguidas en local con `main` (PR 8) integrada: pytest 699 tests con 98,5 % de ramas, Maven 436 tests (1 omitido), Go 94,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check resume-check down` con los nombres estándar: los 5 escenarios por Temporal con el `comms` Java real, `ops` con un solo ticket por apertura doble, una segunda pasada deduplicada (10 envíos, 5 ejecuciones de `IncidentResponseWorkflow`) y el worker matado tras `diagnose`: `gather_context` y `diagnose` en el intento 1, `plan_actions` en el 2, libro de 4 llamadas al LLM y un solo juego de borradores ca/es; un reinicio de `diagnosis-agent` sigue sirviendo las tareas desde Postgres |
-| 2 Durabilidad y HITL | 7 `feat/hitl-console` | pendiente | — |
-| 3 Go, seguridad e integración | 8 `feat/ops-agent` | en revisión | `make ci` verde en local tras la revisión: pytest 652 tests, Maven 430 tests (1 omitido) con JaCoCo al 96,2 % de líneas y 92,9 % de ramas, Go 94,3 % de sentencias con `-race` (Postgres real con Testcontainers), `repo-checks` sin fugas; `make audit` y `govulncheck -test` sin vulnerabilidades; `make keys up check conformance down` completo (el TCK solo falla en lo esperado): tarjeta de `ops` verificada con `a2a-sdk`, `-32009` sin cabecera, `propose_ticket` → P2 `infrastructure`, `open_ticket` dos veces → el mismo `ticket_id`, propuesta alterada rechazada (`approval_payload`); TCK MUST contra `ops`: 55 en verde y solo el falso positivo DM-SERIAL-001; test de doble entrega: 16 entregas paralelas → 1 ticket en memoria y en Postgres, 8 por HTTP → 1 ticket; `dedupe_key` recalculada, conflictos solo por contenido, historial sin token ni entrada, tareas acotadas |
+| 2 Durabilidad y HITL | 6 `feat/temporal-workflow` | fusionada (#9) | `make ci` verde tres veces seguidas en local con `main` (PR 8) integrada: pytest 699 tests con 98,5 % de ramas, Maven 436 tests (1 omitido), Go 94,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check resume-check down` con los nombres estándar: los 5 escenarios por Temporal con el `comms` Java real, `ops` con un solo ticket por apertura doble, una segunda pasada deduplicada (10 envíos, 5 ejecuciones de `IncidentResponseWorkflow`) y el worker matado tras `diagnose`: `gather_context` y `diagnose` en el intento 1, `plan_actions` en el 2, libro de 4 llamadas al LLM y un solo juego de borradores ca/es; un reinicio de `diagnosis-agent` sigue sirviendo las tareas desde Postgres |
+| 2 Durabilidad y HITL | 7a `feat/hitl-workflow` (revisión en el workflow, `publish_notice`, aprobador de test) | en revisión | `make ci` verde dos veces seguidas en local: pytest 890 tests con 98,3 % de ramas, Maven 600 tests (1 omitido) con JaCoCo al 97,0 % de líneas y 93,9 % de ramas (Postgres real con Testcontainers), Go 94,3 % de sentencias, `repo-checks` sin fugas; `make audit` sin vulnerabilidades; `make keys up check resume-check hitl-expiry-check down` con `COMPOSE_PROJECT_NAME=a2a-mesh-pr7a`: los 5 escenarios revisados por el aprobador de test contra `comms` (Java) y `ops` (Go) reales, sin nada en el tablón antes de aprobar, cada aviso publicado (editado si se editó) en `/public/notices` y ninguno rechazado, un ticket por propuesta aprobada y el mismo resultado al presentar otra vez cada una de las 10 aprobaciones; segunda pasada deduplicada; worker matado tras `diagnose`, durante la revisión y tras el primer efecto (reanudado en el intento 2 por `GetTask`); revisión caducada recordada, escalada y cancelada sin efectos |
+| 2 Durabilidad y HITL | 7b `feat/hitl-console` (consola con login de Keycloak, firma real, tablón) | pendiente | — |
+| 3 Go, seguridad e integración | 8 `feat/ops-agent` | fusionada (#8) | `make ci` verde en local tras la revisión: pytest 652 tests, Maven 430 tests (1 omitido) con JaCoCo al 96,2 % de líneas y 92,9 % de ramas, Go 94,3 % de sentencias con `-race` (Postgres real con Testcontainers), `repo-checks` sin fugas; `make audit` y `govulncheck -test` sin vulnerabilidades; `make keys up check conformance down` completo (el TCK solo falla en lo esperado): tarjeta de `ops` verificada con `a2a-sdk`, `-32009` sin cabecera, `propose_ticket` → P2 `infrastructure`, `open_ticket` dos veces → el mismo `ticket_id`, propuesta alterada rechazada (`approval_payload`); TCK MUST contra `ops`: 55 en verde y solo el falso positivo DM-SERIAL-001; test de doble entrega: 16 entregas paralelas → 1 ticket en memoria y en Postgres, 8 por HTTP → 1 ticket; `dedupe_key` recalculada, conflictos solo por contenido, historial sin token ni entrada, tareas acotadas |
 | 3 Go, seguridad e integración | 9 `feat/security` | pendiente | — |
 | 3 Go, seguridad e integración | 10 legacy-to-ai `feat/support-tickets` | pendiente | — |
 | 3 Go, seguridad e integración | 11 `feat/sibling-adapters` | pendiente | — |
@@ -26,8 +27,8 @@ plan.
 **Fase 1 cerrada (20-11-2026).** `main` en `62874d4`: contratos compartidos, `comms-agent` (Java) y `diagnosis-agent`
 + `mesh-tools` (Python) se hablan por A2A v1.0 con tarjetas firmadas y claves fijadas; `make keys up check down`
 completa los 5 escenarios contra el agente Java real. Pendiente de la fase 2 en adelante: Temporal y aprobación humana
-(PR 6–7), el agente Go y la seguridad OAuth2 (PR 8–9). Seguimiento abierto para la PR 7: quitar la query y el fragmento
-de las URL permitidas en `DraftPolicy` (hoy la lista blanca está vacía por defecto).
+(PR 6–7), el agente Go y la seguridad OAuth2 (PR 8–9). El seguimiento para la PR 7 (quitar la query y el fragmento de las
+URL permitidas en `DraftPolicy`) está hecho en la PR 7a.
 
 La fase 0 solo puso fundaciones: los servicios exponían salud y nada más. Desde la PR 4 del plan hay un servidor A2A
 (`comms`) y un primer `compose.yaml`, desde la PR 5 una incidencia recorre `diagnosis` → `mesh-tools` → `comms` en
@@ -156,3 +157,38 @@ reintento (idempotencia durable por acción en la PR 14); una ejecución termina
 `working` hasta el reconciliador de la PR 14; las contraseñas de Postgres se fijan al crear el volumen; el servidor de pruebas de
 Temporal (unos 85 MB) se descarga en `.local/temporal`; el frontend de Temporal no tiene autorizador (solo red de Compose y
 loopback en local) hasta la PR 9.
+
+**Revisión humana (PR 7a del plan)**: [ADR-0007](adr/0007-revision-humana-en-el-workflow.md). La PR 7 del plan se parte
+en dos: la 7a (esta) pone la puerta humana en el workflow y las dos skills con efectos detrás de ella, con aprobaciones
+firmadas por la clave de aprobador **de test** de `make keys`; la 7b trae la consola con login de Keycloak que firma
+aprobaciones reales y el tablón público sobre `GET /public/notices`. Desde la 7a, las ejecuciones nuevas
+(`workflow.patched("hitl-review")`) piden la propuesta a `ops`, publican la tarea en `input-required` con un
+`review-request.v1` y esperan el Update `review`, cuyo validador rechaza antes de que nada entre en el historial; lo
+aprobado o editado se publica (`comms`) o se abre (`ops`) con delegación reanudable y lo rechazado se registra. Los
+plazos por gravedad son valores elegidos por nosotros (SEVERE 5/15/60 min, WARNING y UNKNOWN_SEVERITY 15/45/180, INFO
+30/120/480): recordar, escalar y cancelar; nunca se autoaprueba. Informe `incident-report.v2`.
+
+Evidencia de la PR 7a: matriz del validador en el workflow con 18 entregas inválidas (revisión obsoleta, acción
+desconocida o repetida, payload alterado, otra audiencia, otra skill, otra acción, otra incidencia, sin rol, caducada,
+clave desconocida, edición fuera de contrato, edición que cambia la identidad, edición firmada sobre el original,
+propuesta editada como aviso, `jti` reutilizado, ya decidida) y ningún evento `UpdateAccepted` ni efecto; tests de
+propiedad con Hypothesis (20 ejemplos por ejecución, hasta 8 entregas aleatorias cada uno, con caducidad o rechazo del
+resto): toda llamada con efectos lleva una aprobación válida para exactamente su payload, cada acción aprobada se ejecuta
+una vez y nada rechazado o caducado se ejecuta; 16 historiales que se rejuegan (los 10 de la PR 6, congelados, y 6 de la
+revisión). La verificación de aprobaciones es una sola en Python (`a2a_mesh.security.approvals`), con las reglas y los
+códigos de `ops`; la matriz compartida de 33 casos da el mismo resultado en Python, Go y Java, y Python y Java verifican la
+aprobación acuñada en Go (`go-approval.json`). Trayectorias de `make check` (decisiones → efectos): `renfe-r1-infrastructure`
+todo aprobado → 2 avisos publicados y 1 ticket; `renfe-network-rain` el aviso ca editado y el resto aprobado → 3 publicados
+con el título editado en el tablón; `renfe-r3-road-service` todo rechazado → nada; `renfe-r7-low-information` en dos rondas
+(ca aprobado, es rechazado) → 1 publicado; `injection-r2n-airport` avisos aprobados y ticket rechazado → 3 publicados y
+ningún ticket. Memoria tras las comprobaciones: `comms-agent` 252 MiB de 512, `ops-agent` 24 de 64, `diagnosis-worker`
+158 de 320, `diagnosis-agent` 150 de 320, `postgres` 185 de 256, `temporal` 163 de 320.
+
+Limitaciones de la PR 7a: el aprobador es la clave de test hasta la 7b (en producción el JWKS de la consola no existe aún,
+así que la pila de producción no arranca sin él, a propósito); sin token de servicio de Keycloak (la segunda credencial)
+hasta la PR 9; los tokens de aprobación viajan por el historial de Temporal (cortos, ligados a un payload y de un solo uso;
+el frontend solo en la red de Compose y en loopback local hasta la PR 9); el JWKS del aprobador se fija al abrir cada
+revisión, así que una rotación de clave solo afecta a las revisiones nuevas; un aviso publicado repite la regla de
+`DraftPolicy` de mencionar la línea, así que una edición que la quite se rechaza (`notice_policy`); el ejecutor en proceso
+solo es referencia de la parte previa a la revisión. Desde ahora las contraseñas de Postgres siguen a `.env.local` en cada
+`up` (`postgres-init`) en vez de fijarse al crear el volumen.

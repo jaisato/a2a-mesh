@@ -7,6 +7,42 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Revisión humana en el workflow (PR 7a del plan, ADR-0007): las ejecuciones nuevas (`workflow.patched("hitl-review")`)
+  delegan `propose_ticket` en `ops`, publican la tarea en `TASK_STATE_INPUT_REQUIRED` con un `review-request.v1` y esperan
+  el Update `review(review-submission.v1)`. Su validador rechaza, antes de que nada entre en el historial, una revisión
+  obsoleta, acciones desconocidas o repetidas, decisiones ya tomadas de otra forma y toda aprobación que no verifique contra
+  el JWKS del aprobador fijado al abrir la revisión o no ligue incidencia, acción, skill, agente y payload exacto. Las
+  aprobaciones y ediciones ejecutan `publish_notice` (comms) u `open_ticket` (ops) con delegación reanudable; los rechazos
+  se registran; los plazos por gravedad recuerdan, escalan y al vencer cancelan lo pendiente, sin autoaprobar nunca.
+- Contratos `review-request.v1`, `review-submission.v1`, `publish-notice-input.v1`, `published-notice.v1` e
+  `incident-report.v2` (el informe con cada decisión, aprobador, SHA-256 del `jti` y resultado, y el desenlace `expired`),
+  con fixtures en los tres lenguajes; las suites de fixtures leen ya cualquier versión de contrato.
+- `a2a_mesh.security.approvals`: la verificación de aprobaciones en Python con las reglas y códigos de `ops`, compartida por
+  el validador y los tests; `contracts/fixtures/approval-signing/matrix.json` (33 casos) la cumplen Python, Go y Java, y
+  `go-approval.json` es una aprobación de `publish_notice` acuñada en Go que verifican Python y Java.
+- Política: `requires_approval` en las skills con efectos (el motor rechaza al cargar una que no lo tenga y, en código,
+  cualquier delegación de una skill con efectos sin token) y plazos de revisión por gravedad (SEVERE 5/15/60 min,
+  WARNING y UNKNOWN_SEVERITY 15/45/180, INFO 30/120/480), valores elegidos por nosotros.
+- Frontera A2A: un `SendMessage` a una tarea en `input-required` con un `review-submission.v1` llega al Update; un rechazo
+  responde `InvalidParams` con un código fijo, sin eco, y la entrega (con sus tokens) nunca queda en el historial de la tarea.
+- `scripts/approve-test.py`, el aprobador de `make check` con la clave de test de `make keys`; `make check` completa la
+  revisión de los cinco escenarios (todo aprobado, una edición, todo rechazado, en dos rondas, solo avisos), `make
+  resume-check` mata además el worker durante la revisión y tras el primer efecto, y `make hitl-expiry-check` deja caducar
+  una revisión con los plazos en segundos (`MESH_REVIEW_TIMERS_SECONDS`, solo `local` y `test`).
+- Tests de propiedad con Hypothesis contra el workflow: con entregas aleatorias, cada llamada con efectos lleva una
+  aprobación válida para exactamente su payload y nada rechazado o caducado se ejecuta; seis historiales nuevos de la
+  revisión se rejuegan junto a los de la PR 6, congelados.
+- `publish_notice` en `comms-agent` (Java), el primer efecto de `comms`: valida `publish-notice-input.v1`, verifica la
+  aprobación con Nimbus contra el JWKS fijado (`MESH_APPROVAL_JWKS_FILE`; mismas reglas, orden y códigos que `ops`, los 33
+  casos de la matriz), exige `action_id` = `<acción del borrador>-<idioma>`, vuelve a aplicar `DraftPolicy` y rechaza
+  (`notice_policy`) en vez de corregir, y publica una vez por `notice_id` en Postgres (`mesh_comms`: `published_notices` y
+  `used_jti` en una transacción; en memoria solo en `local` y `test`) con la regla del `jti` de ADR-0006; devuelve
+  `published-notice.v1`. La tarjeta firmada anuncia la skill y se regeneran los vectores de tarjeta de Java y Python.
+- `GET /public/notices?limit=` (1–100, 20 por defecto) en `comms`: los últimos avisos publicados para el tablón de la PR 7b,
+  sin datos de aprobación.
+- Servicio `postgres-init` (un solo uso en cada `up`, idempotente): crea los roles y bases que falten (`mesh_comms`,
+  `mesh_ops`) y fija las contraseñas de `.env.local`; `make bootstrap` genera las dos nuevas.
+
 - Ejecución durable del diagnóstico (PR 6 del plan, ADR-0005): `IncidentResponseWorkflow` en Temporal (cola
   `diagnosis`) recorre la topología del grafo con cada nodo como actividad, la misma función de enrutado y el mismo bucle
   de delegación; workflow `incident-<sha256(incident_id)[:16]>` con `USE_EXISTING` (una incidencia repetida se adjunta por
@@ -136,6 +172,17 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   ruta exacta de la clave de test de los vectores de firma.
 
 ### Changed
+
+- `ops-agent` usa en Compose el almacén de tickets de Postgres (base `mesh_ops`, rol propio); `ops`, `comms` y el worker de
+  `diagnosis` fijan un mismo secreto `approval_jwks` (en local, el JWKS del aprobador de test).
+- `DraftPolicy` deja solo esquema, host y ruta en las URL de la lista blanca (quita query y fragmento; seguimiento de la
+  PR 4).
+- `RepeatedMessages` de `comms` captura `Throwable` (libera a quien espera y relanza los `Error`) y acota la espera de una
+  repetición con `orTimeout` (`MESH_A2A_REPEAT_TIMEOUT`, 45 s por defecto, menos que los 60 s del cliente A2A).
+- `scripts/test-java.sh` da a `test`, `package`, `verify` e `install` el socket de Docker y la red del host para los tests
+  de Postgres con Testcontainers, como `scripts/test-go.sh test`.
+- El ejecutor en proceso sigue siendo la referencia de la parte previa a la revisión: los tests comparan estado, libro y
+  pasos hasta ahí.
 
 - `make check` espera la tarea en `working` y sondea `GetTask` hasta que termina; `make up` ejecuta antes `make bootstrap`.
 - El LLM doble reproduce el guion de `<id>` para una incidencia `<id>:<sufijo>`, para repetir un escenario como incidencia
