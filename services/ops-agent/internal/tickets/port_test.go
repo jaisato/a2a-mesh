@@ -209,7 +209,7 @@ func postgresDSN(t *testing.T) string {
 	t.Helper()
 	image := os.Getenv("OPS_TEST_POSTGRES_IMAGE")
 	if image == "" {
-		t.Fatal("OPS_TEST_POSTGRES_IMAGE is not set: run the Go tests through scripts/test-go.sh")
+		t.Fatal("OPS_TEST_POSTGRES_IMAGE is not set: run `scripts/test-go.sh test`, the only mode with Docker access")
 	}
 	ctx := context.Background()
 	container, err := postgres.Run(ctx, image, postgres.WithDatabase("ops"), postgres.WithUsername("ops"),
