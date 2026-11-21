@@ -7,6 +7,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Cierre de portfolio y documentación técnica final (PR 16 del plan):
+  - `README.md` actualizado como portada final de portfolio con diagrama de arquitectura, tabla consolidada de cifras
+    reales medidas (tests, contratos, 40 evals, caos 7 × 50, A2A TCK en los 3 agentes, seguridad, observabilidad y
+    huella de producción) e índice completo de los 12 ADRs (`ADR-0001`–`ADR-0012`).
+  - `docs/adr/0012-a2a-vs-mcp-cuando-cada-protocolo.md`: matriz operativa y regla de decisión en cuatro preguntas sobre
+    cuándo usar MCP, cuándo usar A2A v1.0 y dónde entra Temporal, basada en la evidencia empírica de `a2a-mesh`.
+  - `docs/demo-video-script.md`: guion cronometrado (4:15) escena por escena para grabar la demostración de extremo a
+    extremo (OIDC, `SIGKILL` en vivo con recuperación sin duplicados, edición + aprobación Art. 50, `/avisos`,
+    `make audit-chain-verify` y traza continua en Jaeger).
+  - Borradores de artículos técnicos en español:
+    `docs/posts/01-comparativa-sdks-a2a-python-java-go.md` (comparativa empírica de `a2a-sdk`, `spring-ai-a2a` y
+    `a2a-go` con resultados de TCK y memoria) y `docs/posts/02-hitl-durable-temporal-y-doble-credencial.md` (HITL
+    durable con Temporal Updates, doble credencial OAuth2 + JWS ES256 y caos 7 × 50).
+  - Sincronización final de `docs/plan.md`, `docs/architecture.md` y `docs/progress.md` con el cierre de las fases 0–5.
+
 - Despliegue de producción endurecido, Cloudflare Tunnel/Access, release a GHCR y runbook (PR 15 del plan,
   `docs/runbook.md`):
   - `compose.prod.yaml`, `.env.prod.example` y `scripts/prepare-prod-secrets.sh`: overlay standalone de producción

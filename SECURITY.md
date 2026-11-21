@@ -151,8 +151,10 @@ tests unitarios).
   ([ADR-0005](docs/adr/0005-ejecucion-durable-en-temporal.md)). Enviar el mismo `incident_id` adjunta la nueva tarea A2A
   como seguidora del workflow ya en curso para evitar diagnósticos y efectos duplicados; el aislamiento de tareas por
   `sub` impide leer tareas ajenas, pero ambos servicios son clientes internos confiables dentro del mismo despliegue.
-- **Exposición pública y secretos de producción:** `compose.prod.yaml`, Cloudflare Tunnel + Access y gestión de secretos
-  de despliegue llegan en la PR 15 (`feat/production`).
+- **Exposición pública y secretos de producción:** preparados en la PR 15 (`#17`): `compose.prod.yaml` (cero puertos
+  en el host, `cloudflared`), `infra/terraform/` (Cloudflare Tunnel + Access sobre `mesh.jasato.com` y
+  `auth.mesh.jasato.com`), `scripts/prepare-prod-secrets.sh` y [`docs/runbook.md`](docs/runbook.md) (verificados en
+  local con `make prod-smoke`, pendientes de aprovisionamiento por el propietario).
 
 ## 8. Reporte de vulnerabilidades
 

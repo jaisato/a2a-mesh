@@ -1,24 +1,34 @@
 # Arquitectura
 
-Estado tras las PR 9 y 12 del plan: la pila incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX
-con login OIDC + PKCE contra `keycloak` 26.8.2 en modo producción), el tablón público `/avisos`, la auditoría encadenada
-en Postgres (`mesh_console`), `diagnosis-agent` y `diagnosis-worker` sobre Temporal + Postgres (con payloads cifrados
-con AES-256-GCM mediante `AesGcmPayloadCodec`), `mesh-tools`, `comms-agent`, `ops-agent`, autenticación OAuth2
-`client_credentials` (RS256, audiencia y scope por skill, aislamiento de tareas por `sub`) en las tres fronteras A2A, y
+Estado completo (fases 0–5, PR 1–16): la pila incluye la consola HITL (`console`, FastAPI + Jinja2 + HTMX con login OIDC
++ PKCE contra `keycloak` 26.8.2 en modo producción), el tablón público `/avisos`, la auditoría encadenada en Postgres
+(`mesh_console`), `diagnosis-agent` y `diagnosis-worker` sobre Temporal + Postgres (con payloads cifrados con
+AES-256-GCM mediante `AesGcmPayloadCodec` y reconciliador Temporal→Postgres `mesh-reconcile`), `mesh-tools`,
+`comms-agent` (con idempotencia durable de borradores en `mesh_comms.drafted_messages` y publicación atómica en
+`published_notices` + `used_jti`), `ops-agent` (con `mesh_ops.tickets` + `used_jti`), autenticación OAuth2
+`client_credentials` (RS256, audiencia y scope por skill, aislamiento de tareas por `sub`) en las tres fronteras A2A,
 observabilidad OpenTelemetry en los tres lenguajes (con `otel-collector` y Jaeger v2 locales o exportación directa a
-Observatory). La consola es el único proceso con la clave privada de aprobación real
-(`.local/keys/console-approver.pem`); los agentes y el validador del workflow verifican sus firmas contra el JWKS fijado.
-El modelo de amenazas y la matriz de seguridad están en [`SECURITY.md`](../SECURITY.md).
-Las decisiones están en [ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP,
-Temporal), [ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`), [ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md)
-(`diagnosis` y registro), [ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable),
+Observatory) y despliegue standalone de producción (`compose.prod.yaml` con cero puertos publicados, `cloudflared` y
+Cloudflare Tunnel/Access en `infra/terraform/`). La consola es el único proceso con la clave privada de aprobación real
+(`.local/keys/console-approver.pem` en local; `MESH_SECRETS_DIR/console-approver.pem` en producción); los agentes y el
+validador del workflow verifican sus firmas contra el JWKS fijado. El modelo de amenazas y la matriz de seguridad están
+en [`SECURITY.md`](../SECURITY.md); las cifras de evaluación, resiliencia y producción, en [`evals.md`](evals.md),
+[`resilience.md`](resilience.md) y [`runbook.md`](runbook.md).
+
+Decisiones de arquitectura:
+[ADR-0001](adr/0001-a2a-entre-agentes-mcp-herramientas-temporal-orquestador.md) (A2A, MCP, Temporal),
+[ADR-0002](adr/0002-contratos-json-schema-fuente-unica.md) (contratos JSON Schema 2020-12 y RFC 8785),
+[ADR-0003](adr/0003-servidor-a2a-java.md) (`comms`),
+[ADR-0004](adr/0004-agente-de-diagnostico-y-registro.md) (`diagnosis` y registro),
+[ADR-0005](adr/0005-ejecucion-durable-en-temporal.md) (ejecución durable),
 [ADR-0006](adr/0006-agente-de-operaciones-determinista.md) (`ops`),
 [ADR-0007](adr/0007-revision-humana-en-el-workflow.md) (revisión humana),
 [ADR-0008](adr/0008-adaptadores-a-hermanos-tras-puertos.md) (hermanos),
 [ADR-0009](adr/0009-consola-hitl-oidc-sesiones-y-auditoria.md) (consola HITL, Keycloak OIDC y auditoría encadenada),
-[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad) y
+[ADR-0010](adr/0010-observabilidad-otel-y-privacidad.md) (observabilidad OpenTelemetry y privacidad),
 [ADR-0011](adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md) (OAuth2 `client_credentials` por skill,
-estrategia mTLS y cifrado Temporal).
+estrategia mTLS y cifrado Temporal) y
+[ADR-0012](adr/0012-a2a-vs-mcp-cuando-cada-protocolo.md) (matriz operativa A2A frente a MCP y Temporal).
 
 ```mermaid
 flowchart LR
@@ -119,20 +129,21 @@ sequenceDiagram
 
 ### Servicios y límites de memoria
 
-| Servicio | Imagen | Puerto local | Memoria (límite / en uso medido) |
+| Servicio | Imagen | Puerto local | Memoria (límite / RSS medido reposo–350 inc.) |
 |---|---|---|---|
-| `console` | `docker/python.Dockerfile`, `command: mesh-console` | `127.0.0.1:${MESH_CONSOLE_PORT:-18087}` | 256 MiB / ~84 MiB |
-| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-0` optimizada) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~522 MiB |
-| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153 MiB |
-| `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163 MiB |
-| `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56 MiB |
-| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~319 MiB |
-| `ops-agent` | `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, ~22 MB) | 127.0.0.1:18302 | 64 MiB / ~10 MiB |
-| `postgres` | `postgres:17.11-bookworm` | — | 320 MiB / ~222 MiB |
-| `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~142 MiB |
+| `console` | `docker/python.Dockerfile`, `command: mesh-console` | `127.0.0.1:${MESH_CONSOLE_PORT:-18087}` | 256 MiB / ~84–103 MiB |
+| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-0` optimizada) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~516–592 MiB |
+| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153–165 MiB |
+| `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163–233 MiB |
+| `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56–74 MiB |
+| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~259–319 MiB |
+| `ops-agent` | `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, ~22 MB) | 127.0.0.1:18302 | 64 MiB / ~10–14 MiB |
+| `postgres` | `postgres:17.11-bookworm` | — | 320 MiB local (384 MiB en `compose.prod.yaml`) / ~222–301 MiB |
+| `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~96–217 MiB |
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
 | `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |
+| `cloudflared` | `cloudflare/cloudflared:2026.10.7` (solo `compose.prod.yaml`) | — (solo túnel saliente HTTPS/QUIC) | 64 MiB / ~25 MiB |
 | `otel-collector` | `otel/opentelemetry-collector-contrib:0.165.0` (solo `compose.observability.yaml`) | — (4317/4318/8889 internos) | 384 MiB / ~45 MiB |
 | `jaeger` | `jaegertracing/jaeger:2.23.0` (solo `compose.observability.yaml`) | 127.0.0.1:18091 (UI y API `/api/traces`) | 256 MiB / ~18 MiB |
 
