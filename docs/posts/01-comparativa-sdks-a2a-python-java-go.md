@@ -50,28 +50,32 @@ Nuestra regla de hierro en los tres servidores y en todos los clientes:
 - **Retención en memoria de `ActiveTask`**: en `a2a-sdk` 1.3.0, cuando el estado terminal de una tarea lo escribe un proceso externo (en nuestro caso, el worker de Temporal contra Postgres), el servidor A2A no tiene un método público para liberar el `ActiveTask` en memoria. Lo medimos empíricamente: ~38 KB y 2 corutinas por tarea (+37 MiB cada 1 000 tareas). Solución pragmática: como Postgres es la fuente de verdad, `compose.prod.yaml` acota `mem_limit: 320m` + `memswap_limit: 320m` + `restart: unless-stopped` y el runbook contempla reciclados limpios sin pérdida de estado.
 - **Límites HTTP y errores**: hubo que añadir lectura acotada del cuerpo (256 KiB, `413` antes de leer completo) y respuestas RFC 9457 (`application/problem+json`) para que la puerta HTTP se comportara igual que Java y Go.
 
-### 3.2 Java (`spring-ai-a2a` 0.4.0 sobre `a2a-java` 1.4.0.Final): productivo en Spring, pero exige 6 ajustes de frontera
+### 3.2 Java (`spring-ai-a2a` 0.4.0 sobre `a2a-java` 1.4.0.Final): productivo en Spring, pero exige 7 ajustes de frontera
 
 `spring-ai-a2a` es un proyecto comunitario `0.x` que envuelve el `RequestHandler` oficial de `a2a-java` sobre Spring MVC. A pesar de que su README todavía mostraba `0.3.0`, el código real ya despacha A2A 1.0 con ProtoJSON.
 
-**Lo que tuvimos que ajustar en frontera ([ADR-0003](../adr/0003-servidor-a2a-java.md)):**
-1. **Serialización de la tarjeta firmada**: el controlador por defecto serializaba el record con campos 0.3 y `protectedHeader` en vez de `protected`, invalidando cualquier firma JWS. Montamos un `SimpleUrlHandlerMapping` de máxima precedencia que sirve los **bytes exactos firmados** en `/.well-known/agent-card.json` y el JWKS en `/.well-known/jwks.json`.
-2. **Firma JCS + ES256 propia**: `a2a-java` 1.4 trae el tipo `AgentCardSignature` pero no firma ni verifica; lo implementamos con Nimbus JOSE + JWT y nuestro canonicalizador estricto RFC 8785 (`CanonicalJson`), verificado contra los 5 vectores oficiales de `a2a-python`.
-3. **Puerta de versión y rutas fantasma**: `VersionGatedMessageController` fuerza `-32009` sin `A2A-Version: 1.0`, desactivamos el `TaskController` REST no anunciado (`/tasks/{id}` → `404`), y respondemos JSON `-32004` cuando un cliente pide `Accept: text/event-stream` en vez de un `406`.
-4. **OAuth2 y autorización de tareas**: evitamos depender de mappers automáticos o autoconfiguraciones mágicas del SDK en la capa de seguridad: un `BearerAuthFilter` (ordenado tras `RequestSizeFilter`) verifica RS256 con Nimbus y rechaza `PlainJWT`/`alg:none`, y un `CallerTaskAuthorizationProvider` activa `a2a.authorization.required=true` con denegación por defecto.
-5. **Tiempo de arranque en frío bajo caos**: un contenedor Spring Boot 4 / Java 25 con 512 MiB de límite tarda ~15 s en recuperarse tras un `SIGKILL`. Durante nuestra suite de caos (PR 14), ese dato real descubrió que 4 reintentos de delegación con backoff exponencial (`2 + 4 + 8 = 14 s`) se quedaban un segundo cortos; subir `DELEGATION_ATTEMPTS` a 6 (~60 s) cerró el fallo sin tocar Java.
+**Los 7 ajustes de frontera necesarios ([ADR-0003](../adr/0003-servidor-a2a-java.md)):**
+1. **Autorización de tareas por defecto**: `DefaultRequestHandler` deniega toda operación sobre tareas si no existe un `TaskAuthorizationProvider`; en producción activamos `a2a.authorization.required=true` con nuestro `CallerTaskAuthorizationProvider` y un `BearerAuthFilter` (Nimbus RS256, rechazo explícito de `PlainJWT`/`alg:none`).
+2. **Serialización de la tarjeta firmada**: el controlador por defecto serializaba el record con campos 0.3 y `protectedHeader` en vez de `protected`, invalidando cualquier firma JWS. Montamos un `SimpleUrlHandlerMapping` de máxima precedencia que sirve los **bytes exactos firmados** (JCS + ES256 propios con Nimbus + `CanonicalJson`, verificados contra los 5 vectores oficiales de `a2a-python`) en `/.well-known/agent-card.json` y el JWKS en `/.well-known/jwks.json`.
+3. **Puerta estricta de versión**: `VersionGatedMessageController` fuerza `-32009` sin `A2A-Version: 1.0`.
+4. **Rutas REST no anunciadas**: desactivamos el `TaskController` (`/tasks/{id}` → `404`), ya que no es el binding HTTP+JSON ni se anuncia en la tarjeta.
+5. **Streaming rechazado en JSON**: una petición con `Accept: text/event-stream` devolvía `406`; la convertimos en `UnsupportedOperationError` (`-32004`) en JSON, coherente con `capabilities.streaming: false`.
+6. **Dependencia opcional de Spring AI**: `spring-ai-client-chat` es opcional en el POM del starter y debe declararse explícitamente para activar la autoconfiguración.
+7. **Errores HTTP RFC 9457 y tope de tamaño**: sustituimos `BasicErrorController` por `ProblemErrorController` (`application/problem+json`, sin eco de la ruta) y `RequestSizeFilter` (413 por encima de 256 KiB antes de leer el cuerpo completo).
+
+*Nota operativa bajo caos*: un contenedor Spring Boot 4 / Java 25 con 512 MiB de límite tarda ~15 s en recuperarse tras un `SIGKILL`. Durante nuestra suite de caos (PR 14), ese dato real descubrió que 4 reintentos de delegación con backoff exponencial (`2 + 4 + 8 = 14 s`) se quedaban un segundo cortos; subir `DELEGATION_ATTEMPTS` a 6 (~60 s) cerró el fallo sin tocar Java.
 
 ### 3.3 Go (`a2a-go` v2.8.0): el ganador en ligereza, limpieza y predictibilidad
 
 Para `ops-agent` elegimos Go y **sin LLM** (reglas versionadas en `policy.json`): un ticket es un registro estructurado, no prosa, y quitar el modelo del bucle elimina una superficie entera de inyección de prompt ([ADR-0006](../adr/0006-agente-de-operaciones-determinista.md)).
 
 **Lo mejor:**
-- `a2asrv.NewJSONRPCHandler` y `a2acrypto.Signer`/`Verifier` son idiomáticos, ligeros y funcionan con la biblioteca estándar: incluso verificamos JWT RS256 de Keycloak únicamente con `crypto/rsa` y `crypto/sha256` (~250 líneas auditables, cero dependencias JWT de terceros).
+- `a2asrv.NewJSONRPCHandler` y `a2acrypto.Signer`/`Verifier` son idiomáticos, ligeros y funcionan con la biblioteca estándar: incluso verificamos JWT RS256 de Keycloak únicamente con `crypto/rsa` y `crypto/sha256` (~460 líneas auditables en `internal/auth/bearer.go`, cero dependencias JWT de terceros).
 - **21,8 MB sobre `scratch`** (sin shell ni gestor de paquetes) y **10,8 MiB de RSS** tras procesar 350 incidencias de caos con 2 `SIGKILL`. Arranca en menos de un segundo.
 
 **Las dos fricciones que detectó el A2A TCK:**
 1. `GetExtendedAgentCard` debía responder `-32004` (`UnsupportedOperationError`) cuando la tarjeta no declara esa capacidad.
-2. El almacén de tareas por defecto del SDK exige dueño autenticado para `ListTasks`; implementamos un almacén acotado (`server.Tasks`, TTL + 1 000 tareas) que aísla por `sub` del Bearer OAuth2 y además guarda los inputs y tokens solo como `sha256`, nunca en claro.
+2. El almacén de tareas por defecto del SDK exige dueño autenticado para `ListTasks`; implementamos un almacén acotado (`server.Tasks`, TTL + 1 000 tareas) que aísla por `sub` del Bearer OAuth2, mientras `internal/server/skills.go` (`digest()`) sustituye inputs y tokens por sus hashes `sha256` antes de persistir el historial.
 
 ---
 
@@ -79,7 +83,7 @@ Para `ops-agent` elegimos Go y **sin LLM** (reglas versionadas en `policy.json`)
 
 El mayor valor de construir un sistema políglota real no está en el «hola mundo» de cada SDK, sino en las fronteras criptográficas y de contratos:
 
-- **Canonicalización JSON (RFC 8785 / JCS)**: nuestros tres lenguajes deben producir exactamente el mismo SHA-256 sobre el payload de una aprobación humana. Un entero mayor que `2^53 - 1`, un `NaN`, un surrogate UTF-16 suelto o una clave duplicada se comportan distinto según el parser por defecto de Python, Jackson o `encoding/json`. Lo resolvimos con un **parser estricto común** (128 KiB, UTF-8 estricto, 32 niveles, sin duplicados) y una batería compartida de `44` fixtures válidas, `159` inválidas, `8` vectores JCS y `42` casos de verificación de aprobación que corren en Python, Java y Go en cada `make ci`.
+- **Canonicalización JSON (RFC 8785 / JCS)**: nuestros tres lenguajes deben producir exactamente el mismo SHA-256 sobre el payload de una aprobación humana. Un entero mayor que `2^53 - 1`, un `NaN`, un surrogate UTF-16 suelto o una clave duplicada se comportan distinto según el parser por defecto de Python, Jackson o `encoding/json`. Lo resolvimos con un **parser estricto común** (128 KiB, UTF-8 estricto, 32 niveles, sin duplicados) y una batería compartida de `20` esquemas JSON Schema 2020-12 con `69` fixtures válidas, `223` inválidas (más `4`/`12` del parser estricto), `8` vectores positivos + `10` rechazados de JCS y `42` casos de verificación de aprobación que corren en Python, Java y Go en cada `make ci`.
 - **Números en protobuf `Struct`**: A2A transporta `DataPart` como `google.protobuf.Struct`, donde todo número llega como `double` IEEE-754. En Java hubo que normalizar los dobles enteros seguros de vuelta a `long` (`DraftNoticeExecutor.exactNumbers`) antes de validar esquemas con propiedades `"integer"`.
 - **Tarjetas firmadas cruzadas**: generamos vectores reales firmados por Python, Java y Go (`java-signed-card.json`, `python-signed-card.json`, `go-signed-card.json`) y verificamos la matriz 3 × 3 en CI.
 
@@ -90,4 +94,4 @@ El mayor valor de construir un sistema políglota real no está en el «hola mun
 1. **Usa Python (`a2a-sdk`)** para el agente orquestador o cualquier agente rico en grafos/LLM y ecosistema de herramientas, vigilando la memoria del servidor si externalizas el estado de tareas.
 2. **Usa Java (`spring-ai-a2a`)** si tu equipo ya vive en Spring Boot/Spring AI, pero **envuelve la frontera HTTP** (bytes exactos de la tarjeta firmada, puerta estricta `A2A-Version: 1.0`, RFC 9457, tamaño de cuerpo y filtro OAuth2 explícito).
 3. **Usa Go (`a2a-go`)** para agentes deterministas, gateways de operaciones o servicios con efectos laterales de alta concurrencia y mínimo consumo: es el SDK más predecible y el más barato de operar.
-4. **Pasa el A2A TCK (`--level must`) contra todos tus servidores desde el primer mes**: en nuestro caso encontró tres desviaciones reales de especificación que ningún test unitario propio había visto.
+4. **Pasa el A2A TCK (`--level must`) contra todos tus servidores desde el primer mes**: en nuestro caso encontró dos desviaciones reales de especificación que ningún test unitario propio había visto.

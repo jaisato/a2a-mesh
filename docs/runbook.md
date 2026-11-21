@@ -8,21 +8,21 @@ Guía operativa para desplegar, actualizar, rotar claves, respaldar y diagnostic
 
 ## 1. Presupuesto de memoria y requisitos del VPS
 
-Cifras medidas tras la suite de caos en vivo de 350 incidencias (PR 14) y topes endurecidos configurados en `compose.prod.yaml` (`memswap_limit == mem_limit` en todos los servicios, `read_only: true`, `cap_drop: [ALL]`, rotación de logs `json-file` 3 × 10 MiB):
+Cifras medidas en reposo con `make prod-smoke` (`9/9` servicios sanos + `3` tareas de inicialización en `47 s` sin `compose.local.yaml`, ~1,58 GiB RSS total, `0` puertos publicados), tras la suite de caos en vivo de 350 incidencias (PR 14, ~2,00 GiB) y topes endurecidos configurados en `compose.prod.yaml` (`memswap_limit == mem_limit` en todos los servicios, `read_only: true`, `cap_drop: [ALL]`, rotación de logs `json-file` 3 × 10 MiB):
 
-| Servicio | `mem_limit` | RSS medido (350 inc.) | `pids_limit` | Puerto expuesto al host |
+| Servicio | `mem_limit` | RSS medido (reposo prod / 350 inc.) | `pids_limit` | Puerto expuesto al host |
 |---|---:|---:|---:|---|
-| `postgres` (7 BD) | 384 MiB | 300,5 MiB | 256 | Ninguno |
-| `keycloak` | 768 MiB | 591,5 MiB | 256 | Ninguno (vía `cloudflared`) |
-| `comms-agent` (Java 25) | 512 MiB | 288,4 MiB | 256 | Ninguno |
-| `diagnosis-worker` (Python) | 320 MiB | 233,1 MiB | 192 | Ninguno |
-| `diagnosis-agent` (Python) | 320 MiB | 165,2 MiB | 192 | Ninguno |
-| `temporal` | 320 MiB | 216,6 MiB | 256 | Ninguno |
-| `console` (Python) | 256 MiB | 94,1 MiB | 128 | Ninguno (vía `cloudflared`) |
-| `mesh-tools` (Python) | 128 MiB | 73,7 MiB | 128 | Ninguno |
-| `ops-agent` (Go scratch) | 64 MiB | 10,8 MiB | 128 | Ninguno |
-| `cloudflared` | 64 MiB | ~25 MiB | 64 | Ninguno (solo salida HTTPS/QUIC) |
-| **Total** | **3 136 MiB (~3,06 GiB)** | **~2,00 GiB** | — | **0 puertos abiertos** |
+| `postgres` (7 BD) | 384 MiB | 224,4 / 300,5 MiB | 256 | Ninguno |
+| `keycloak` | 768 MiB | 516,3 / 591,5 MiB | 256 | Ninguno (vía `cloudflared`) |
+| `comms-agent` (Java 25) | 512 MiB | 259,2 / 288,4 MiB | 256 | Ninguno |
+| `diagnosis-worker` (Python) | 320 MiB | 170,0 / 233,1 MiB | 192 | Ninguno |
+| `diagnosis-agent` (Python) | 320 MiB | 158,5 / 165,2 MiB | 192 | Ninguno |
+| `temporal` | 320 MiB | 95,5 / 216,6 MiB | 256 | Ninguno |
+| `console` (Python) | 256 MiB | 102,8 / 94,1 MiB | 128 | Ninguno (vía `cloudflared`) |
+| `mesh-tools` (Python) | 128 MiB | 74,1 / 73,7 MiB | 128 | Ninguno |
+| `ops-agent` (Go scratch) | 64 MiB | 13,7 / 10,8 MiB | 128 | Ninguno |
+| `cloudflared` | 64 MiB | — / ~25 MiB | 64 | Ninguno (solo salida HTTPS/QUIC) |
+| **Total** | **3 136 MiB (~3,06 GiB)** | **1,58 GiB / ~2,00 GiB** | — | **0 puertos abiertos** |
 
 Requisitos en el VPS:
 - Linux x86_64 con Docker Engine + Docker Compose v2, `openssl` y un entorno Python (`uv sync --frozen` como usuario no-root antes de ejecutar `scripts/prepare-prod-secrets.sh`, o `docker run` con la imagen `python` publicada).

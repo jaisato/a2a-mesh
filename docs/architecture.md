@@ -129,17 +129,17 @@ sequenceDiagram
 
 ### Servicios y límites de memoria
 
-| Servicio | Imagen | Puerto local | Memoria (límite / en uso medido) |
+| Servicio | Imagen | Puerto local | Memoria (límite / RSS medido reposo–350 inc.) |
 |---|---|---|---|
-| `console` | `docker/python.Dockerfile`, `command: mesh-console` | `127.0.0.1:${MESH_CONSOLE_PORT:-18087}` | 256 MiB / ~84 MiB |
-| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-0` optimizada) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~522 MiB |
-| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153 MiB |
-| `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163 MiB |
-| `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56 MiB |
-| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~319 MiB |
-| `ops-agent` | `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, ~22 MB) | 127.0.0.1:18302 | 64 MiB / ~10 MiB |
+| `console` | `docker/python.Dockerfile`, `command: mesh-console` | `127.0.0.1:${MESH_CONSOLE_PORT:-18087}` | 256 MiB / ~84–103 MiB |
+| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-0` optimizada) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~516–592 MiB |
+| `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153–165 MiB |
+| `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163–233 MiB |
+| `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56–74 MiB |
+| `comms-agent` | `services/comms-agent/Dockerfile` | 127.0.0.1:18301 | 512 MiB / ~259–319 MiB |
+| `ops-agent` | `services/ops-agent/Dockerfile` (binario estático sobre `scratch`, ~22 MB) | 127.0.0.1:18302 | 64 MiB / ~10–14 MiB |
 | `postgres` | `postgres:17.11-bookworm` | — | 320 MiB local (384 MiB en `compose.prod.yaml`) / ~222–301 MiB |
-| `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~142–217 MiB |
+| `temporal` | `temporalio/server:1.32.2` | 127.0.0.1:18090 (gRPC, solo local) | 320 MiB / ~96–217 MiB |
 | `temporal-ui` | `temporalio/ui:2.58.1` (solo `compose.local.yaml`) | 127.0.0.1:18088 | 96 MiB / ~8–42 MiB |
 | `temporal-schema`, `temporal-namespace` | `temporalio/admin-tools:1.32.2`, trabajos de un solo uso | — | 64 / 128 MiB |
 | `postgres-init` | `postgres:17.11-bookworm` (`psql`), trabajo de un solo uso en cada `up` | — | 32 MiB |

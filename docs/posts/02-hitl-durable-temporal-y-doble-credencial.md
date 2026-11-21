@@ -18,7 +18,7 @@ Nuestro primer instinto fue evaluar `temporalio-langgraph` (`0.1.0`) para ejecut
 - Un enrutado síncrono colgaba el workflow con `NotImplementedError`.
 - Desactivaba el sandbox determinista de Temporal para todo el grafo.
 
-En su lugar construimos `IncidentResponseWorkflow`: un workflow Temporal explícito y 100 % determinista que ejecuta **exactamente las mismas funciones puras de nodo y el mismo enrutado (`route_after_plan`)** que el grafo LangGraph. Un test de equivalencia garantiza que ambos producen el mismo estado final, el mismo libro de tokens y el mismo orden de pasos, y **17 historiales grabados** se rejuegan en cada `make ci` para impedir cambios no deterministas.
+En su lugar construimos `IncidentResponseWorkflow`: un workflow Temporal explícito y 100 % determinista que ejecuta **exactamente las mismas funciones puras de nodo y el mismo enrutado (`route_after_plan`)** que el grafo LangGraph. Un test de equivalencia garantiza que ambos producen el mismo estado final, el mismo libro de tokens y el mismo orden de pasos, y **16 historiales grabados** se rejuegan en cada `make ci` para impedir cambios no deterministas.
 
 ```mermaid
 flowchart LR
@@ -42,7 +42,7 @@ Un fallo clásico de diseño en sistemas HITL es que la consola guarde un boolea
 En **a2a-mesh**, `publish_notice` (Java) y `open_ticket` (Go) exigen **dos credenciales independientes** en cada petición:
 
 1. **Identidad de servicio (OAuth2 `client_credentials`, RS256 de Keycloak)**: prueba *qué servicio llama* (`sub`), *a qué agente* (`aud = comms-agent` u `ops-agent`) y *con qué permiso mínimo* (`scope = a2a:publish_notice` o `a2a:open_ticket`).
-2. **Aprobación humana firmada (JWS ES256 de la consola)**: solo el proceso `console` tiene acceso a la clave privada `.pem` tras el login OIDC + PKCE del humano con rol `incident-approver`. El token caduca en ≤ 10 min (`exp - iat <= 900 s`), lleva un `jti` único y **liga el SHA-256 canónico (RFC 8785 / JCS) del payload exacto** que el humano aprobó o editó.
+2. **Aprobación humana firmada (JWS ES256 de la consola)**: solo el proceso `console` tiene acceso a la clave privada `.pem` tras el login OIDC + PKCE del humano con rol `incident-approver`. La consola lo emite con `10 min` de vida (`600 s`, `MESH_APPROVAL_TTL_SECONDS`) y los verificadores imponen un techo duro de `15 min` (`exp - iat <= 900 s`), lleva un `jti` único y **liga el SHA-256 canónico (RFC 8785 / JCS) del payload exacto** que el humano aprobó o editó.
 
 ### La regla clave del `jti` y las reentregas caducadas
 
@@ -87,6 +87,6 @@ Para validar que esto no era teoría, construimos `make chaos`: **7 escenarios d
 
 En la primera versión del arnés comprobábamos que las tareas acabaran `TASK_STATE_COMPLETED` y que no hubiera duplicados. Durante la revisión adversarial endurecimos el arnés para exigir también **completitud exacta de efectos laterales** (`published_notices == expected_notices` y `incident-report.v2` con `outcome == "completed"`).
 
-Al instante saltó un fallo real en lotes cortos matando `comms-agent`: `DELEGATION_ATTEMPTS = 4` con backoff exponencial (`2 + 4 + 8 = 14 s`) agotaba todos los reintentos justo **un segundo antes** de que Spring Boot 4 terminara su arranque en frío (~15 s), degradando silenciosamente el informe a `outcome = "partial"` sin borradores. Subir `DELEGATION_ATTEMPTS` a `6` (~60 s de ventana total, 100 % compatible con los 17 historiales de replay) cerró el fallo de raíz.
+Al instante saltó un fallo real en lotes cortos matando `comms-agent`: `DELEGATION_ATTEMPTS = 4` con backoff exponencial (`2 + 4 + 8 = 14 s`) agotaba todos los reintentos justo **un segundo antes** de que Spring Boot 4 terminara su arranque en frío (~15 s), degradando silenciosamente el informe a `outcome = "partial"` sin borradores. Subir `DELEGATION_ATTEMPTS` a `6` (~60 s de ventana total, 100 % compatible con los 16 historiales de replay) cerró el fallo de raíz.
 
 Esa sola captura justificó toda la inversión en pruebas de caos con aserciones de completitud y no solo de ausencia de errores.

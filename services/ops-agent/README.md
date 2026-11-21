@@ -36,12 +36,13 @@ los errores.
 | `MESH_A2A_MAX_TASKS` | tope de tareas A2A guardadas (1000 por defecto); al crear una se descartan antes las terminales más antiguas |
 | `MESH_A2A_TASK_TTL` | vida de una tarea terminal (duración de Go, `1h` por defecto) |
 
-`compose.yaml` monta como `MESH_APPROVAL_JWKS_FILE` el JWKS de la consola (`.local/keys/console-approver.jwks.json`, PR 7b):
-sin él la pila no arranca. En local, `compose.local.yaml` monta la **clave de test** de `make keys`
-(`.local/keys/approver-test.pem` y su JWKS, marcado `mesh_test_only`).
+`compose.yaml` monta como `MESH_APPROVAL_JWKS_FILE` el JWKS de la consola (`.local/keys/console-approver.jwks.json`):
+sin él la pila no arranca. En local, `compose.local.yaml` monta `.local/keys/approver-local.jwks.json` (clave de la
+consola + clave de test marcada `mesh_test_only`, rechazada fuera de `MESH_ENV=local|test`).
 
-El historial de las tareas guarda la entrada solo como `input_sha256`/`input_bytes` y el token como `approval_sha256`:
-hasta la PR 9 cualquiera puede leer las tareas.
+El historial de las tareas guarda la entrada solo como `input_sha256`/`input_bytes` y el token como `approval_sha256`,
+y el servidor exige Bearer OAuth2 RS256 de Keycloak (`aud: ops-agent`, scopes `a2a:propose_ticket` / `a2a:open_ticket`)
+aislando las tareas por `sub` del llamante ([ADR-0011](../../docs/adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md)).
 
 ## Desarrollo
 

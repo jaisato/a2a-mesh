@@ -12,7 +12,9 @@ aprobación y del `jti` son las del agente de operaciones ([ADR-0006](../../docs
   `CancelTask`. Toda petición necesita `A2A-Version: 1.0` (o `1.0.x`); sin ella (0.3) o con otra versión la respuesta
   es `VersionNotSupportedError` (-32009). Sin streaming ni notificaciones push.
 - **Agent Card** firmada en `/.well-known/agent-card.json` (también `/card`) y la JWKS pública en
-  `/.well-known/jwks.json`. Aún sin `securitySchemes`: OAuth2 llega con la PR 9.
+  `/.well-known/jwks.json`. Declara `securitySchemes.oauth2` (`clientCredentials`) y exige Bearer RS256 de Keycloak con
+  audiencia `comms-agent` y scope por skill (`a2a:draft_notice`, `a2a:publish_notice`), con aislamiento de tareas por
+  `sub` ([ADR-0011](../../docs/adr/0011-oauth2-client-credentials-mtls-y-cifrado-temporal.md)).
 - Salud para contenedores en `/actuator/health` (`/liveness`, `/readiness`); ningún otro endpoint de actuator.
 - Tablón público de avisos publicados en `GET /public/notices` (fuera de A2A, ver abajo).
 - Errores HTTP en RFC 9457 (`application/problem+json` con `type`, `title` y `status`, sin repetir la ruta) y cuerpos de
@@ -125,6 +127,9 @@ CREATE INDEX IF NOT EXISTS published_notices_newest ON published_notices (publis
 CREATE TABLE IF NOT EXISTS used_jti (
   jti text PRIMARY KEY, notice_id text NOT NULL REFERENCES published_notices (notice_id),
   payload_sha256 text NOT NULL);
+CREATE TABLE IF NOT EXISTS drafted_messages (
+  message_id text NOT NULL, input_sha256 text NOT NULL, drafts_json text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (message_id, input_sha256));
 ```
 
 Cada publicación es una transacción READ COMMITTED con los dos `INSERT ... ON CONFLICT DO NOTHING`: una entrega
@@ -181,6 +186,7 @@ objetivos que ejecutan tests (`test`, `package`, `verify`, `install`) reciben el
 La imagen (`Dockerfile`, contexto en la raíz del repositorio) compila con la imagen de Maven de `docker/versions.env` y
 corre sobre `eclipse-temurin:25.0.4.1_1-jre-noble` fijada por digest, como uid 10001, con el sistema de ficheros raíz
 de solo lectura (solo escribe en `/tmp`), `HEALTHCHECK` sobre el probe de liveness y heap al 60 % del límite del
-contenedor. En local corre con tu uid para leer la clave 0600 montada como secreto (por eso `compose.yaml` no arranca
-solo hasta la PR 15). Dependabot no lee imágenes pasadas por `ARG`: los digests de `docker/versions.env` se suben a mano
+contenedor. En local corre con tu uid (`compose.local.yaml`) para leer la clave `0600` montada como secreto; en
+producción (`compose.prod.yaml`), `scripts/prepare-prod-secrets.sh` fija el propietario `10001:10001` en
+`MESH_SECRETS_DIR`. Dependabot no lee imágenes pasadas por `ARG`: los digests de `docker/versions.env` se suben a mano
 con `docker buildx imagetools inspect <imagen>:<tag>` (la línea `Digest:`).

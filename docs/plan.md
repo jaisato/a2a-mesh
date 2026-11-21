@@ -99,7 +99,7 @@ prompt en el texto de la alerta que pide abrir tickets o saltarse la aprobación
 
 Verificación de extremo a extremo:
 
-1. `make up && make smoke`: una alerta real grabada recorre el flujo completo y deja borradores pendientes.
+1. `make bootstrap keys up keycloak-users && make check`: las alertas grabadas recorren el flujo completo y pasan por el aprobador de test.
 2. Aprobar en la consola → aviso en el tablón y un ticket; la traza aparece entera en Jaeger u Observatory.
 3. `make chaos`: 7 escenarios × 50 incidencias; informe del reconciliador sin duplicados ni workflows abiertos.
 4. `make eval` en CI y `make eval-live` en local, con las cifras en `docs/evals.md`.

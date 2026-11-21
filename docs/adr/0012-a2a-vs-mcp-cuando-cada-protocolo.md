@@ -8,7 +8,7 @@
 
 En 2026, dos protocolos abiertos dominan la arquitectura de sistemas con agentes: **MCP** (*Model Context Protocol*, versión `2026-07-28`) y **A2A** (*Agent2Agent*, especificación `v1.0.1`). Un error frecuente al diseñar plataformas multiagente es tratarlos como competidores excluyentes: o bien exponer cada agente como una herramienta MCP («todo por MCP»), o bien envolver cada consulta de base de datos como un agente A2A («todo por A2A»), o bien compartir un clúster de orquestación (Temporal) como bus directo entre equipos.
 
-Tras implementar **a2a-mesh** de extremo a extremo —con tres agentes A2A en Python, Java y Go, dos servidores MCP (`mesh-tools` propio y P4 `pregunta-dades`), un flujo durable en Temporal y pruebas de conformidad TCK y caos 7 × 50— recogemos aquí la regla de decisión operativa y la matriz de criterios que han demostrado funcionar en producción.
+Tras implementar **a2a-mesh** de extremo a extremo —con tres agentes A2A en Python, Java y Go, dos servidores MCP (`mesh-tools` propio y P4 `pregunta-dades`), un flujo durable en Temporal y pruebas de conformidad TCK y caos 7 × 50— recogemos aquí la regla de decisión operativa y la matriz de criterios que han demostrado funcionar de forma verificable en Compose, CI, conformidad A2A TCK `MUST`, caos 7 × 50 y `make prod-smoke`.
 
 ## Decisión
 
@@ -21,7 +21,7 @@ Usamos **cada protocolo exactamente en la frontera para la que fue diseñado**, 
 | **Estado y duración** | Llamadas cortas, sin estado (*stateless*), respuesta inmediata | Tareas con ciclo de vida (`submitted`, `working`, `input-required`, `completed`, `rejected`, `failed`) que pueden durar minutos u horas | Historial durable por días, reintentos con backoff, `heartbeat`, `Update` con validador y timers |
 | **Descubrimiento y confianza** | Lista blanca fija de herramientas (`tools/list`, esquema de entrada/salida) | **Agent Card firmada** (JWS ES256 sobre RFC 8785 JCS) verificada contra claves fijadas (`trust.json`), anunciando skills y `securitySchemes` | Registro interno de workflows y actividades en código; no se expone fuera del equipo |
 | **Autorización** | Token del llamante (por ejemplo OAuth2 `metrics:read` en P4) sobre recursos de lectura | **Doble credencial** en efectos laterales: OAuth2 RS256 por `aud` + scope de skill (`a2a:publish_notice`, `a2a:open_ticket`) **más** JWS ES256 humano ligado al payload exacto | Validador síncrono del `Update` antes de aceptar nada en el historial; payloads cifrados en cliente (AES-256-GCM) |
-| **Durabilidad** | El llamante reintenta; las herramientas de consulta son idempotentes por lectura | Cada agente es durable por **idempotencia propia** en su BD (`drafted_messages`, `published_notices`, `tickets`, `used_jti`) | Replay determinista del historial (17 historiales congelados) y reconciliador `mesh-reconcile` |
+| **Durabilidad** | El llamante reintenta; las herramientas de consulta son idempotentes por lectura | Cada agente es durable por **idempotencia propia** en su BD (`drafted_messages`, `published_notices`, `tickets`, `used_jti`) | Replay determinista del historial (16 historiales congelados) y reconciliador `mesh-reconcile` |
 | **Acoplamiento entre equipos** | Mínimo si las herramientas son de solo lectura y versionadas | Desacoplamiento total de lenguaje y runtime (Python ↔ Java ↔ Go); solo comparten contratos JSON Schema 2020-12 | Alto acoplamiento (colas, nombres de actividad, versionado con `workflow.patched`): **solo dentro de un equipo** |
 
 ### Regla práctica en cuatro preguntas
