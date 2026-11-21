@@ -4,19 +4,27 @@ import com.jasato.mesh.comms.AgentProperties;
 import com.jasato.mesh.comms.Problems;
 import com.jasato.mesh.comms.card.AgentCardSigner;
 import com.jasato.mesh.comms.card.SignedAgentCard;
+import com.jasato.mesh.comms.security.BearerAuthFilter;
+import com.jasato.mesh.comms.security.BearerAuthProperties;
 import com.jasato.mesh.comms.telemetry.CommsTelemetry;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.a2aproject.sdk.compat03.transport.jsonrpc.handler.JSONRPCHandler_v0_3;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
 import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.AgentSkill;
+import org.a2aproject.sdk.spec.ClientCredentialsOAuthFlow;
+import org.a2aproject.sdk.spec.OAuth2SecurityScheme;
+import org.a2aproject.sdk.spec.OAuthFlows;
+import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.transport.jsonrpc.handler.JSONRPCHandler;
 import org.springaicommunity.a2a.server.controller.MessageController;
 import org.springframework.beans.factory.annotation.Value;
@@ -53,9 +61,12 @@ public class A2aServerConfig {
   }
 
   @Bean
-  SignedAgentCard signedAgentCard(AgentProperties agent, AgentCardSigner signer) {
+  SignedAgentCard signedAgentCard(
+      AgentProperties agent, BearerAuthProperties auth, AgentCardSigner signer) {
     return SignedAgentCard.sign(
-        unsignedCard(agent), signer, URI.create(agent.publicUrl() + JWKS_PATH));
+        unsignedCard(agent, auth.effectiveTokenUrl()),
+        signer,
+        URI.create(agent.publicUrl() + JWKS_PATH));
   }
 
   /** The card the SDK request handler and spring-ai-a2a work with; it is the signed one. */
@@ -65,6 +76,23 @@ public class A2aServerConfig {
   }
 
   public static AgentCard unsignedCard(AgentProperties agent) {
+    return unsignedCard(agent, BearerAuthProperties.DEFAULT_TOKEN_URL);
+  }
+
+  public static AgentCard unsignedCard(AgentProperties agent, String tokenUrl) {
+    Map<String, String> scopes = new LinkedHashMap<>();
+    scopes.put(BearerAuthFilter.SCOPE_DRAFT, "Draft passenger notices in ca/es/en (read-only)");
+    scopes.put(
+        BearerAuthFilter.SCOPE_PUBLISH,
+        "Publish an approved passenger notice (side effect, requires human approval token)");
+    OAuth2SecurityScheme oauth2 =
+        OAuth2SecurityScheme.builder()
+            .description("Keycloak OAuth2 client credentials")
+            .flows(
+                OAuthFlows.builder()
+                    .clientCredentials(new ClientCredentialsOAuthFlow(null, scopes, tokenUrl))
+                    .build())
+            .build();
     return AgentCard.builder()
         .name(agent.name())
         .description(
@@ -80,6 +108,15 @@ public class A2aServerConfig {
                 .build())
         .defaultInputModes(List.of("application/json"))
         .defaultOutputModes(List.of("application/json"))
+        .securitySchemes(Map.of("oauth2", oauth2))
+        .securityRequirements(
+            List.of(
+                SecurityRequirement.builder()
+                    .scheme("oauth2", List.of(BearerAuthFilter.SCOPE_DRAFT))
+                    .build(),
+                SecurityRequirement.builder()
+                    .scheme("oauth2", List.of(BearerAuthFilter.SCOPE_PUBLISH))
+                    .build()))
         .skills(
             List.of(
                 AgentSkill.builder()
@@ -115,10 +152,10 @@ public class A2aServerConfig {
         .build();
   }
 
-  /** The SDK's in-memory task store without approval tokens (spring-ai-a2a backs off on it). */
+  /** The SDK's in-memory task store with per-caller ownership and approval redaction. */
   @Bean
-  TaskStore taskStore() {
-    return new RedactingTaskStore();
+  TaskStore taskStore(TaskAuthorizationProvider authorizationProvider) {
+    return new RedactingTaskStore(authorizationProvider);
   }
 
   /** Bounds every request body before it is read into memory or parsed (413 beyond the limit). */

@@ -122,7 +122,7 @@ public class AgentCardInteropTest {
     }
     // Empty values carry no meaning and are not signed (spec 8.4.1): adding one changes nothing.
     ObjectNode padded = (ObjectNode) vector("java-signed-card.json").path("card");
-    padded.putObject("securitySchemes");
+    padded.put("documentationUrl", "");
     assertThat(verifies(JSON.writeValueAsBytes(padded), testKeys())).isTrue();
   }
 

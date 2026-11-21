@@ -13,6 +13,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -20,6 +22,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Caps request bodies before anything parses them: a declared or streamed (chunked) body larger
  * than the limit gets 413 as a {@link Problems} body. Only POST carries bodies here.
  */
+@Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class RequestSizeFilter extends OncePerRequestFilter {
 
   private final int maxBytes;
