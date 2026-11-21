@@ -3,7 +3,7 @@
   "title": "Huelga de personal ferroviario con servicios mínimos en R11 y RG1",
   "incident": {
     "incident_id": "rp-20261113-0615-r11",
-    "source": "renfe-gtfs-rt",
+    "source": "rodalies-pulse",
     "detected_at": "2026-11-13T06:15:00Z",
     "lines": [
       "R11",

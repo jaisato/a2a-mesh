@@ -59,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Write the Markdown summary report to this path.",
     )
+    parser.add_argument(
+        "--include-script-faults",
+        action="store_true",
+        help="In --mode live, also include script-only LLM fault scenarios.",
+    )
     parser.add_argument("--scenarios-dir", type=Path, default=None)
     parser.add_argument("--scripts-dir", type=Path, default=None)
     return parser
@@ -81,17 +86,18 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
         sys.stderr.write(f"eval configuration error: {error}\n")
         return 2
 
-    gates = EvalGates.for_mode(mode, min_pass_rate=args.min_pass_rate)
     try:
+        gates = EvalGates.for_mode(mode, min_pass_rate=args.min_pass_rate)
         summary = asyncio.run(
             runner.run_all(
                 category=category,
                 scenario_ids=args.scenarios,
                 limit=args.limit,
+                include_script_faults=args.include_script_faults,
                 gates=gates,
             )
         )
-    except KeyError as error:
+    except (KeyError, ValueError) as error:
         sys.stderr.write(f"eval selection error: {error}\n")
         return 2
 

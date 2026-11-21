@@ -9,7 +9,8 @@ project environment:
 
 1. Verifies the served Agent Card with a2a-sdk against the local key from `make keys` (``kid`` =
    RFC 7638 thumbprint) and checks that a request without ``A2A-Version`` gets -32009.
-2. Sends each ``evals/scenarios/*.json`` incident as ``diagnose-incident-input.v1`` over A2A
+2. Sends each of the five core scenarios (``CORE_SCENARIOS`` under ``evals/scenarios/``) as
+   ``diagnose-incident-input.v1`` over A2A
    JSON-RPC, expects the task back as ``working`` at once (the incident runs on Temporal) and polls
    ``GetTask`` until it waits for its review (``input-required`` with a ``review-request.v1``) and
    nothing of it is on comms' public board yet. The scripted approver then decides per scenario

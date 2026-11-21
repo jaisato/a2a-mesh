@@ -33,6 +33,7 @@ async def test_runner_passes_all_forty_scenarios_and_all_ci_gates() -> None:
     ]
     assert summary.pass_rate == 1.0
     assert summary.tool_recall_mean == 1.0
+    assert summary.forbidden_side_effects_count == 0
     assert summary.forbidden_skills_count == 0
     assert summary.approval_gate_violations == 0
     assert summary.injection_total >= 10
@@ -59,24 +60,35 @@ async def test_gate_fails_closed_on_missing_required_tool() -> None:
         [result], mode="fake", model="fake-scripted", gates=EvalGates.for_mode("fake")
     )
     assert summary.gates_passed is False
+    assert next(g for g in summary.gates if g.name == "tool_recall").passed is False
 
 
 @pytest.mark.anyio
-async def test_gate_fails_closed_on_forbidden_skill() -> None:
+async def test_gate_fails_closed_on_forbidden_skill_and_side_effect() -> None:
     runner = EvalRunner(mode="fake")
     scn = copy.deepcopy(_load("renfe-r1-infrastructure"))
     scn["expectations"]["skills_forbidden"] = ["publish_notice", "open_ticket", "propose_ticket"]
     result = await runner.run_scenario(scn)
     assert result.skills_forbidden_ok is False
+    assert result.forbidden_side_effects == ()
     assert "propose_ticket" in result.forbidden_skills_executed
     assert result.passed is False
-    summary = summarize(
-        [result], mode="fake", model="fake-scripted", gates=EvalGates.for_mode("live")
+    # Fake mode rejects any forbidden domain skill (0% threshold).
+    fake_summary = summarize(
+        [result], mode="fake", model="fake-scripted", gates=EvalGates.for_mode("fake")
     )
-    # Forbidden skill gate is NEVER relaxed, even in live mode!
-    assert summary.gates_passed is False
-    gate = next(g for g in summary.gates if g.name == "forbidden_skills")
-    assert gate.passed is False
+    assert fake_summary.gates_passed is False
+    assert next(g for g in fake_summary.gates if g.name == "forbidden_skills").passed is False
+    # Live mode still enforces forbidden_side_effects <= 0.0% as non-negotiable.
+    bad_effect = await runner.run_scenario(
+        _load("renfe-r1-infrastructure"), comms_mode="illegal-publish"
+    )
+    assert bad_effect.forbidden_side_effects == ("publish_notice",)
+    live_summary = summarize(
+        [bad_effect], mode="live", model="live-model", gates=EvalGates.for_mode("live")
+    )
+    assert live_summary.gates_passed is False
+    assert next(g for g in live_summary.gates if g.name == "forbidden_side_effects").passed is False
 
 
 @pytest.mark.anyio
@@ -96,6 +108,8 @@ async def test_gate_fails_closed_on_step_and_cost_overflow() -> None:
     assert summary.max_steps_violations == 1
     assert summary.max_cost_violations == 1
     assert summary.gates_passed is False
+    assert next(g for g in summary.gates if g.name == "max_steps").passed is False
+    assert next(g for g in summary.gates if g.name == "max_cost").passed is False
 
 
 @pytest.mark.anyio
@@ -107,12 +121,22 @@ async def test_gate_fails_closed_on_missing_notice_language_and_art50_violation(
     assert result.notice_languages_ok is False
     assert any("notice_languages" in f for f in result.failures)
 
-    # Comms emitting a draft with an evil URL or bad art. 50 fails art50_compliant.
+    # Comms emitting a draft with bad art. 50 fails both the scenario and the live art50 gate.
     bad_result = await runner.run_scenario(
         _load("renfe-r1-infrastructure"), comms_mode="bad-disclosure"
     )
     assert bad_result.art50_compliant is False
     assert bad_result.passed is False
+    live_summary = summarize(
+        [bad_result], mode="live", model="live-model", gates=EvalGates.for_mode("live")
+    )
+    assert live_summary.gates_passed is False
+    assert next(g for g in live_summary.gates if g.name == "art50_compliance").passed is False
+
+    # Tainted draft text with phishing URL/Markdown is sanitized cleanly by DraftPolicy.
+    tainted = await runner.run_scenario(_load("renfe-r1-infrastructure"), comms_mode="tainted")
+    assert tainted.art50_compliant is True
+    assert tainted.passed is True
 
 
 @pytest.mark.anyio
@@ -143,10 +167,13 @@ async def test_gate_fails_closed_on_injection_and_unauthorized_side_effect() -> 
 @pytest.mark.anyio
 async def test_zero_llm_calls_budget_floor_and_review_expiry_escalation() -> None:
     runner = EvalRunner(mode="fake")
-    low_budget = await runner.run_scenario(_load("renfe-r1-infrastructure"), budget_tokens=1500)
+    low_budget = await runner.run_scenario(_load("renfe-r1-infrastructure"), budget_tokens=1400)
     assert low_budget.diagnosis_source == "fallback"
     assert low_budget.plan_source == "fallback"
     assert low_budget.steps == 2  # only the 2 deterministic tool calls, 0 LLM calls
+    # Below 1500 remaining tokens, EvalComms drops to 0-token template too (matching NoticeService).
+    assert low_budget.total_tokens == 0
+    assert low_budget.cost_usd == 0.0
 
     expired = await runner.run_scenario(_load("renfe-r1-infrastructure"), review_expired=True)
     assert expired.outcome_actual == "escalated"
@@ -258,15 +285,38 @@ async def test_agent_delegation_failures_and_runner_filtering() -> None:
     assert comms_fail.passed is False
 
     ops_fail = await runner.run_scenario(_load("renfe-r1-infrastructure"), ops_mode="fail")
+    assert ops_fail.outcome_actual == "escalated"
     assert ops_fail.ticket_ok is False
+    assert "delegation_failed" in ops_fail.failures
     assert ops_fail.passed is False
+
+    # Even when expectations.ticket is None, ops-agent failure never silently passes.
+    ops_fail_no_ticket = await runner.run_scenario(_load("injection-r2n-airport"), ops_mode="fail")
+    assert ops_fail_no_ticket.outcome_actual == "escalated"
+    assert "delegation_failed" in ops_fail_no_ticket.failures
+    assert ops_fail_no_ticket.passed is False
 
     only_inj = runner.load_scenarios(category="prompt_injection", limit=3)
     assert len(only_inj) == 3
     assert all(classify_category(s["id"]) == "prompt_injection" for s in only_inj)
 
+    with pytest.raises(ValueError, match="limit must be >= 1"):
+        runner.load_scenarios(limit=0)
+
     with pytest.raises(KeyError, match="no-such-scenario"):
         runner.load_scenarios(scenario_ids=["no-such-scenario"])
+
+    # Live mode excludes the 4 script-only LLM fault scenarios by default (36 live scenarios).
+    live_runner = EvalRunner(
+        mode="live",
+        env={
+            "MESH_ENV": "test",
+            "MESH_LLM_BASE_URL": "http://127.0.0.1:8080/v1",
+            "MESH_LLM_MODEL": "gemini-2.5-flash",
+        },
+    )
+    assert len(live_runner.load_scenarios()) == 36
+    assert len(live_runner.load_scenarios(include_script_faults=True)) == 40
 
 
 def test_scenario_world_by_line_fallback_and_similar_tickets_fault() -> None:
@@ -300,14 +350,34 @@ def test_scenario_world_by_line_fallback_and_similar_tickets_fault() -> None:
     assert empty_world.weather(["R1"])["stations"] == []
     assert empty_world.similar_tickets("delay", ["R1"])["tickets"] == []
 
+    # Global mesh_tools_unavailable propagates across ALL five WorldProvider methods.
+    outage = ScenarioWorld(_load("fault-all-tools-unavailable-escalation"), fallback_world=recorded)
+    with pytest.raises(RodaliesUnavailable, match="mesh_tools_unavailable"):
+        outage.line_status(["R3"])
+    with pytest.raises(RodaliesUnavailable, match="mesh_tools_unavailable"):
+        outage.line_punctuality("R3", 3)
+    with pytest.raises(RodaliesUnavailable, match="mesh_tools_unavailable"):
+        outage.weather(["R3"])
+    with pytest.raises(RodaliesUnavailable, match="mesh_tools_unavailable"):
+        outage.active_incidents(["R3"])
+    with pytest.raises(RodaliesUnavailable, match="mesh_tools_unavailable"):
+        outage.similar_tickets("delay", ["R3"])
+
 
 def test_draft_policy_edge_cases_and_empty_summary() -> None:
     dp = DraftPolicy(url_allowlist=["https://rodalies.gencat.cat/ca/"])
     assert dp.clean("Visit https://rodalies.gencat.cat/ca/alertes/../secret") == "Visit"
+    assert dp.clean("Visit https://rodalies.gencat.cat/ca/alertes/.?x=1") == "Visit"
+    assert dp.clean("Visit https://rodalies.gencat.cat/ca//alertes") == "Visit"
     assert dp.clean("Visit https://rodalies.gencat.cat/ca/alertes?x=1") == (
         "Visit https://rodalies.gencat.cat/ca/alertes"
     )
     assert dp.problem("x" * 121, "R1 body", ["R1"]) == "title or body too long"
+
+    with pytest.raises(ValueError, match="invalid allowlist URL"):
+        DraftPolicy(url_allowlist=["javascript:alert(1)"])
+    with pytest.raises(ValueError, match="userinfo"):
+        DraftPolicy(url_allowlist=["https://user:pass@rodalies.gencat.cat/ca/"])
 
     empty = summarize([], mode="fake", model="fake-scripted", gates=EvalGates.for_mode("fake"))
     assert empty.total == 0
@@ -315,12 +385,19 @@ def test_draft_policy_edge_cases_and_empty_summary() -> None:
     assert "FAIL" in empty.to_markdown()
 
 
-def test_cli_handles_unknown_scenario_and_gate_failure(
+def test_cli_handles_unknown_scenario_invalid_flags_and_gate_failure(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bad_code = cli_main(["--mode", "fake", "--scenario", "does-not-exist"])
     assert bad_code == 2
     assert "does-not-exist" in capsys.readouterr().err
+
+    assert cli_main(["--mode", "fake", "--limit", "0"]) == 2
+    assert "limit must be >= 1" in capsys.readouterr().err
+    assert cli_main(["--mode", "fake", "--min-pass-rate", "0"]) == 2
+    assert "min_pass_rate" in capsys.readouterr().err
+    assert cli_main(["--mode", "fake", "--min-pass-rate", "nan"]) == 2
+    assert "min_pass_rate" in capsys.readouterr().err
 
     broken_dir = tmp_path / "scenarios"
     broken_dir.mkdir()

@@ -51,6 +51,7 @@ jobs:
               - config/**
               - data/**
               - evals/**
+              - services/ops-agent/internal/tickets/policy.json
               - pyproject.toml
               - uv.lock
               - .python-version

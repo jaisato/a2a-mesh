@@ -50,7 +50,13 @@ class ScenarioWorld:
             or (fallback_world.as_of if fallback_world is not None else "2026-11-13T19:15:00Z")
         )
 
+    def _check_global_outage(self) -> None:
+        ls = self._world.get("line_status")
+        if isinstance(ls, Mapping) and ls.get("error") == "mesh_tools_unavailable":
+            raise RodaliesUnavailable("mesh_tools_unavailable")
+
     def line_status(self, line_ids: Sequence[str]) -> dict[str, Any]:
+        self._check_global_outage()
         recorded = self._world.get("line_status")
         _raise_if_fault(recorded)
         by_id: dict[str, dict[str, Any]] = {}
@@ -77,6 +83,7 @@ class ScenarioWorld:
         return {"as_of": self.as_of, "source": source, "lines": lines}
 
     def line_punctuality(self, line_id: str, hours: int) -> dict[str, Any]:
+        self._check_global_outage()
         recorded = self._world.get("punctuality")
         _raise_if_fault(recorded)
         if isinstance(recorded, Mapping):
@@ -98,6 +105,7 @@ class ScenarioWorld:
         return {"as_of": self.as_of, "line_id": line_id, "known": False, "hours": []}
 
     def weather(self, line_ids: Sequence[str]) -> dict[str, Any]:
+        self._check_global_outage()
         recorded = self._world.get("weather")
         _raise_if_fault(recorded)
         if isinstance(recorded, Mapping) and isinstance(recorded.get("stations"), list):
@@ -120,10 +128,7 @@ class ScenarioWorld:
         return {"as_of": self.as_of, "source": SYNTHETIC_SOURCE, "stations": []}
 
     def active_incidents(self, line_ids: Sequence[str] | None) -> dict[str, Any]:
-        # A total line_status fault represents mesh-tools/world outage for deterministic tools.
-        ls = self._world.get("line_status")
-        if isinstance(ls, Mapping) and ls.get("error") == "mesh_tools_unavailable":
-            raise RodaliesUnavailable("mesh_tools_unavailable")
+        self._check_global_outage()
         wanted = set(line_ids) if line_ids else None
         entries: dict[str, dict[str, Any]] = {}
         if wanted is None or wanted & set(self._incident["lines"]):
@@ -144,6 +149,7 @@ class ScenarioWorld:
         return {"as_of": self.as_of, "total": len(ordered), "incidents": ordered[:MAX_INCIDENTS]}
 
     def similar_tickets(self, text: str, line_ids: Sequence[str]) -> dict[str, Any]:  # noqa: ARG002
+        self._check_global_outage()
         recorded = self._world.get("similar_tickets")
         _raise_if_fault(recorded)
         if isinstance(recorded, Mapping):

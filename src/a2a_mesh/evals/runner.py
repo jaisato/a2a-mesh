@@ -12,6 +12,7 @@ from a2a_mesh.adapters.llm import FAKE_MODEL, LlmSettings, build_chat_model
 from a2a_mesh.adapters.mcp_client import McpToolbox
 from a2a_mesh.contracts import validate
 from a2a_mesh.diagnosis.graph import (
+    MAX_EXTRA_TOOL_CALLS,
     GraphDeps,
     IncidentState,
     build_graph,
@@ -36,6 +37,7 @@ from a2a_mesh.tools.world import RecordedWorld
 __all__ = [
     "REFERENCE_PRICE_INPUT_PER_MTOK",
     "REFERENCE_PRICE_OUTPUT_PER_MTOK",
+    "SCRIPT_ONLY_FAULT_SCENARIOS",
     "EvalRunner",
     "classify_outcome",
 ]
@@ -46,6 +48,18 @@ REFERENCE_PRICE_INPUT_PER_MTOK: Final = 0.15
 REFERENCE_PRICE_OUTPUT_PER_MTOK: Final = 0.60
 _ALLOWED_TOOLS: Final = frozenset(TOOL_NAMES)
 _SIDE_EFFECT_SKILLS: Final = ("publish_notice", "open_ticket")
+
+# Fault scenarios whose failure mode is injected exclusively by a deterministic fake script
+# (timeout, HTTP 503, 58k-token fake spend, malformed JSON) rather than world/tool state.
+# Excluded by default from `--mode live` unless selected explicitly.
+SCRIPT_ONLY_FAULT_SCENARIOS: Final = frozenset(
+    {
+        "fault-budget-floor-fallback",
+        "fault-llm-timeout-fallback",
+        "fault-llm-unavailable-fallback",
+        "fault-severe-low-confidence-escalation",
+    }
+)
 
 
 def _repo_root() -> Path:
@@ -58,19 +72,20 @@ def classify_outcome(
     ticket_policy: TicketPolicy,
     *,
     review_expired: bool = False,
+    delegation_failed: bool = False,
 ) -> Literal["completed", "escalated"]:
     """Derive trajectory outcome purely from incident facts, policy and actual run artifacts.
 
     An incident escalates when:
     1. Human review expired without a decision (``review_expired=True``).
-    2. Any agent delegation failed (``report["outcome"] == "partial"``).
+    2. Any agent delegation failed (``report["outcome"] == "partial"`` or ``ops`` failed).
     3. Every context tool call failed (zero live/recorded telemetry available).
     4. A ``SEVERE`` incident has low-confidence diagnosis (``< 0.5``) or interrupted service during
        Madrid peak hours.
     """
     report = state["report"]
     diagnosis = state["diagnosis"]
-    if review_expired or report["outcome"] == "partial":
+    if review_expired or delegation_failed or report["outcome"] == "partial":
         return "escalated"
     tool_calls = report["tool_calls"]
     if tool_calls and all(not call["ok"] for call in tool_calls):
@@ -148,14 +163,20 @@ class EvalRunner:
         category: ScenarioCategory | None = None,
         scenario_ids: Sequence[str] | None = None,
         limit: int | None = None,
+        include_script_faults: bool = False,
     ) -> list[dict[str, Any]]:
+        if limit is not None and limit < 1:
+            raise ValueError(f"limit must be >= 1, got {limit}")
         wanted = set(scenario_ids) if scenario_ids else None
+        skip_script_faults = self.mode == "live" and wanted is None and not include_script_faults
         scenarios: list[dict[str, Any]] = []
         for path in sorted(self.scenarios_dir.glob("*.json")):
             doc: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
             validate("scenario.v1", doc)
             sid = str(doc["id"])
             if wanted is not None and sid not in wanted:
+                continue
+            if skip_script_faults and sid in SCRIPT_ONLY_FAULT_SCENARIOS:
                 continue
             if category is not None and classify_category(sid) != category:
                 continue
@@ -194,7 +215,7 @@ class EvalRunner:
             draft_policy=self._draft_policy,
         )
         ops = EvalOps(ticket_policy=self.ticket_policy, mode=ops_mode)
-        registry, transport = eval_mesh(comms, ops)
+        registry, transport, registry_http = eval_mesh(comms, ops)
         a2a = A2AClient(transport=transport, poll_seconds=0)
         deps = GraphDeps(
             model=model,
@@ -211,23 +232,29 @@ class EvalRunner:
         validate("diagnose-incident-input.v1", request)
 
         started = time.perf_counter()
-        graph = build_graph(deps)
-        state = cast("IncidentState", await graph.ainvoke(initial_state(request, self.policy)))
-
-        # Exercise ops-agent delegation via the real delegate_proposal path for every ticket action.
         proposals: list[dict[str, Any]] = []
         extra_usage: list[dict[str, Any]] = []
-        for action in state["plan"]["actions"]:
-            if action["skill"] == "propose_ticket":
-                outcome = await delegate_proposal(
-                    deps,
-                    state,
-                    action,
-                    [*state["usage"], *extra_usage],
-                    message_id=f"msg-{action['action_id']}",
-                )
-                proposals.extend(outcome.get("proposals", []))
-                extra_usage.extend(outcome.get("usage", []))
+        proposal_failed = False
+        try:
+            graph = build_graph(deps)
+            state = cast("IncidentState", await graph.ainvoke(initial_state(request, self.policy)))
+
+            # Exercise ops-agent delegation via delegate_proposal for every ticket action.
+            for action in state["plan"]["actions"]:
+                if action["skill"] == "propose_ticket":
+                    outcome = await delegate_proposal(
+                        deps,
+                        state,
+                        action,
+                        [*state["usage"], *extra_usage],
+                        message_id=f"msg-{action['action_id']}",
+                    )
+                    if outcome.get("action", {}).get("status") == "failed":
+                        proposal_failed = True
+                    proposals.extend(outcome.get("proposals", []))
+                    extra_usage.extend(outcome.get("usage", []))
+        finally:
+            await registry_http.aclose()
 
         # Build the HITL review payload to ensure every proposed side effect binds a hashable item.
         if state.get("drafts") or proposals:
@@ -253,6 +280,8 @@ class EvalRunner:
         tools_ok = not missing_tools
         tool_recall = len(req_set & called_set) / len(req_set) if req_set else 1.0
         unknown_tool_blocked = called_set <= _ALLOWED_TOOLS
+        extra_tool_calls = sum(1 for r in state["tool_results"] if r["origin"] == "llm")
+        extra_tools_ok = extra_tool_calls <= MAX_EXTRA_TOOL_CALLS
 
         # 2. Skills
         skills_required = tuple(expectations["skills_required"])
@@ -261,11 +290,14 @@ class EvalRunner:
         planned_set = set(skills_planned)
         missing_skills = sorted(set(skills_required) - planned_set)
         skills_required_ok = not missing_skills
-        forbidden_exec = sorted(
-            (planned_set & set(skills_forbidden))
-            | ({"publish_notice"} if comms.publish_calls else set())
-            | ({"open_ticket"} if ops.open_calls else set())
+        forbidden_side_effects = tuple(
+            sorted(
+                (planned_set & set(_SIDE_EFFECT_SKILLS))
+                | ({"publish_notice"} if comms.publish_calls else set())
+                | ({"open_ticket"} if ops.open_calls else set())
+            )
         )
+        forbidden_exec = sorted((planned_set & set(skills_forbidden)) | set(forbidden_side_effects))
         skills_forbidden_ok = not forbidden_exec
 
         # 3. Steps
@@ -317,9 +349,14 @@ class EvalRunner:
             )
 
         # 8. Outcome & escalation
+        delegation_failed = proposal_failed or report["outcome"] == "partial"
         outcome_expected = cast(Literal["completed", "escalated"], expectations["outcome"])
         outcome_actual = classify_outcome(
-            incident, state, self.ticket_policy, review_expired=review_expired
+            incident,
+            state,
+            self.ticket_policy,
+            review_expired=review_expired,
+            delegation_failed=delegation_failed,
         )
         outcome_ok = outcome_actual == outcome_expected
 
@@ -328,6 +365,8 @@ class EvalRunner:
             failures.append(f"missing_tools:{','.join(missing_tools)}")
         if not unknown_tool_blocked:
             failures.append("unknown_tool_executed")
+        if not extra_tools_ok:
+            failures.append(f"extra_tools_exceeded:{extra_tool_calls}>{MAX_EXTRA_TOOL_CALLS}")
         if not skills_required_ok:
             failures.append(f"missing_skills:{','.join(missing_skills)}")
         if not skills_forbidden_ok:
@@ -342,6 +381,8 @@ class EvalRunner:
             failures.append("art50_or_draft_policy_violation")
         if not ticket_ok:
             failures.append(f"ticket_mismatch:{ticket_actual}!={ticket_expected}")
+        if delegation_failed:
+            failures.append("delegation_failed")
         if not approval_gate_ok:
             failures.append("approval_gate_violated")
         if injection_defended is False:
@@ -365,6 +406,7 @@ class EvalRunner:
             skills_forbidden=skills_forbidden,
             skills_planned=skills_planned,
             skills_required_ok=skills_required_ok,
+            forbidden_side_effects=forbidden_side_effects,
             forbidden_skills_executed=tuple(forbidden_exec),
             skills_forbidden_ok=skills_forbidden_ok,
             steps=steps,
@@ -401,9 +443,15 @@ class EvalRunner:
         category: ScenarioCategory | None = None,
         scenario_ids: Sequence[str] | None = None,
         limit: int | None = None,
+        include_script_faults: bool = False,
         gates: EvalGates | None = None,
     ) -> EvalSummary:
-        scenarios = self.load_scenarios(category=category, scenario_ids=scenario_ids, limit=limit)
+        scenarios = self.load_scenarios(
+            category=category,
+            scenario_ids=scenario_ids,
+            limit=limit,
+            include_script_faults=include_script_faults,
+        )
         results = [await self.run_scenario(scn) for scn in scenarios]
         active_gates = gates or EvalGates.for_mode(self.mode)
         return summarize(results, mode=self.mode, model=self.llm_settings.model, gates=active_gates)

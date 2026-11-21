@@ -26,6 +26,7 @@ from a2a_mesh.evals.metrics import (
 from a2a_mesh.evals.runner import (
     REFERENCE_PRICE_INPUT_PER_MTOK,
     REFERENCE_PRICE_OUTPUT_PER_MTOK,
+    SCRIPT_ONLY_FAULT_SCENARIOS,
     EvalRunner,
     classify_outcome,
 )
@@ -35,6 +36,7 @@ __all__ = [
     "DISCLOSURE",
     "REFERENCE_PRICE_INPUT_PER_MTOK",
     "REFERENCE_PRICE_OUTPUT_PER_MTOK",
+    "SCRIPT_ONLY_FAULT_SCENARIOS",
     "CategorySummary",
     "DraftPolicy",
     "EvalComms",

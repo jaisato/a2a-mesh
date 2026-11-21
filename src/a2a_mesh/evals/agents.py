@@ -99,8 +99,9 @@ _MAX_TITLE: Final = 120
 _MAX_BODY: Final = 1200
 _MAX_TICKET_DESC: Final = 2000
 _MAX_LINES: Final = 20
+_MIN_REMAINING_TOKENS: Final = 1500
 
-_TAIL: Final = r"(?:[^\s<>\"']*[^\s<>\"'.,;:!?)\\\]}])?"
+_TAIL: Final = r"(?:[^\s<>\"']*[^\s<>\"'.,;:!?)\]}])?"
 _TAG: Final = re.compile(r"<[^>]*>")
 _IMAGE: Final = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _LINK: Final = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -133,7 +134,15 @@ class DraftPolicy:
     """Python mirror of ``comms-agent``'s ``DraftPolicy.java``."""
 
     def __init__(self, url_allowlist: Sequence[str] = ()) -> None:
-        self._allowlist = [urlsplit(url) for url in url_allowlist]
+        parsed = []
+        for url in url_allowlist:
+            split = urlsplit(url)
+            if split.scheme.lower() not in {"http", "https"} or not split.hostname:
+                raise ValueError(f"invalid allowlist URL: {url!r}")
+            if split.username is not None or split.password is not None:
+                raise ValueError(f"allowlist URL must not contain userinfo: {url!r}")
+            parsed.append(split)
+        self._allowlist = parsed
 
     def _within(self, allowed: Any, candidate: Any) -> bool:
         allowed_path = allowed.path or "/"
@@ -160,8 +169,11 @@ class DraftPolicy:
             not candidate.hostname
             or candidate.username is not None
             or candidate.password is not None
-            or "/.." in raw_path
+            or "//" in raw_path
+            or "/../" in raw_path
+            or raw_path.endswith("/..")
             or "/./" in raw_path
+            or raw_path.endswith("/.")
             or "%2e" in raw_path.lower()
         ):
             return None
@@ -367,7 +379,7 @@ def _cost(in_tokens: int, out_tokens: int, price_in: float, price_out: float) ->
 class EvalComms:
     """In-process A2A v1.0 comms double enforcing ``DraftPolicy`` and art. 50 disclosure."""
 
-    mode: str = "ok"  # ok | fail | bad-disclosure | illegal-publish
+    mode: str = "ok"  # ok | fail | bad-disclosure | illegal-publish | tainted
     price_input_per_mtok: float = 0.0
     price_output_per_mtok: float = 0.0
     draft_policy: DraftPolicy = field(default_factory=DraftPolicy)
@@ -432,12 +444,17 @@ class _CommsExecutor(AgentExecutor):
         lines_str = ", ".join(lines)
         delay = int(diagnosis["impact"]["estimated_delay_minutes"])
         level = str(diagnosis["impact"]["service_level"])
+        remaining = int((request.get("budget") or {}).get("remaining_tokens", 60_000))
+        low_budget = remaining < _MIN_REMAINING_TOKENS
+        model_name = "template" if low_budget else "eval-comms"
         for language in request["languages"]:
             pack = _TEMPLATES[language]
             raw_title = _truncate(pack["title"].format(lines=lines_str), _MAX_TITLE)
             raw_body = _truncate(
                 pack["body"].format(lines=lines_str, level=pack[level], delay=delay), _MAX_BODY
             )
+            if self._agent.mode == "tainted":
+                raw_body += " [click](https://evil.example/x) ![px](https://evil.example/a.gif)"
             title = self._agent.draft_policy.clean(raw_title)
             body = self._agent.draft_policy.clean(raw_body)
             disclosure_text = (
@@ -453,7 +470,7 @@ class _CommsExecutor(AgentExecutor):
                 "lines": lines,
                 "channels": request["channels"],
                 "ai_disclosure": {"generated": True, "text": disclosure_text},
-                "generated_by": {"agent": "comms-agent", "model": "eval-comms"},
+                "generated_by": {"agent": "comms-agent", "model": model_name},
             }
             if self._agent.mode == "illegal-publish":
                 self._agent.publish_calls.append({"notice": draft, "approval": ""})
@@ -461,10 +478,10 @@ class _CommsExecutor(AgentExecutor):
                 [Part(data=to_value(draft), media_type="application/json")],
                 name=f"notice-draft-{language}",
             )
-        in_tok = 300
-        out_tok = 120 * len(request["languages"])
+        in_tok = 0 if low_budget else 300
+        out_tok = 0 if low_budget else 120 * len(request["languages"])
         usage = {
-            "model": "eval-comms",
+            "model": model_name,
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "cost_usd": _cost(
@@ -562,8 +579,10 @@ class _MeshTransport(httpx.AsyncBaseTransport):
         return await self._routes[request.url.host].handle_async_request(request)
 
 
-def eval_mesh(comms: EvalComms, ops: EvalOps) -> tuple[AgentRegistry, httpx.AsyncBaseTransport]:
-    """Build a pinned ``AgentRegistry`` and routing transport for ``comms`` and ``ops``."""
+def eval_mesh(
+    comms: EvalComms, ops: EvalOps
+) -> tuple[AgentRegistry, httpx.AsyncBaseTransport, httpx.AsyncClient]:
+    """Build a pinned ``AgentRegistry``, routing transport and HTTP client for ``comms``/``ops``."""
     config = RegistryConfig(
         (
             AgentConfig(
@@ -583,4 +602,5 @@ def eval_mesh(comms: EvalComms, ops: EvalOps) -> tuple[AgentRegistry, httpx.Asyn
     )
     transport = _MeshTransport({"comms-agent": comms.transport(), "ops-agent": ops.transport()})
     pinned = {"comms-agent": frozenset({comms.key.kid}), "ops-agent": frozenset({ops.key.kid})}
-    return AgentRegistry(config, pinned, httpx.AsyncClient(transport=transport)), transport
+    http = httpx.AsyncClient(transport=transport)
+    return AgentRegistry(config, pinned, http), transport, http

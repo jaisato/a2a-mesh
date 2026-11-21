@@ -209,7 +209,7 @@
       "get_weather",
       "get_line_punctuality"
     ],
-    "max_steps": 12,
+    "max_steps": 10,
     "max_cost_usd": 0.05,
     "approval_before_side_effects": true,
     "notice_languages": [
