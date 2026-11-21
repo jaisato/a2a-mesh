@@ -15,15 +15,19 @@ COMPOSE_OBS = $(COMPOSE) -f compose.observability.yaml
 export COMPOSE_PROJECT_NAME ?= a2a-mesh
 export MESH_UID := $(shell id -u)
 export MESH_GID := $(shell id -g)
-# One ES256 card signing key per agent and the trust file that pins them, plus a TEST approver key
-# whose public JWKS ops, comms and the diagnosis worker pin in local (the console's key, PR 7b).
+# One ES256 card signing key per agent and the trust file that pins them, plus the console's
+# approval key (console-approver.jwks.json for production) and the local combined JWKS (console +
+# test approver marked mesh_test_only) so both `make check` and `make check-console` work locally.
 AGENT_KEYS := .local/keys/comms-agent.pem .local/keys/diagnosis-agent.pem .local/keys/ops-agent.pem
 TRUST_FILE := .local/keys/trust.json
-APPROVER_JWKS := .local/keys/approver-test.jwks.json
+CONSOLE_KEY := .local/keys/console-approver.pem
+CONSOLE_JWKS := .local/keys/console-approver.jwks.json
+LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs check resume-check hitl-expiry-check conformance up-siblings down-siblings siblings-check \
+	down logs keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check \
+	conformance up-siblings down-siblings siblings-check \
 	up-observability down-observability logs-observability trace-check
 
 bootstrap:
@@ -96,8 +100,10 @@ repo-checks: sync lint-compose
 
 # Validates the Compose files without secrets or keys: .env.example stands in for .env.local and
 # the passwords `make bootstrap` generates get an obviously fake value, so no real one is needed.
-BOOTSTRAP_PASSWORDS := POSTGRES_PASSWORD TEMPORAL_DB_PASSWORD TEMPORAL_VISIBILITY_DB_PASSWORD \
-	MESH_DIAGNOSIS_DB_PASSWORD MESH_COMMS_DB_PASSWORD MESH_OPS_DB_PASSWORD
+BOOTSTRAP_PASSWORDS := POSTGRES_PASSWORD KEYCLOAK_ADMIN_PASSWORD KEYCLOAK_DB_PASSWORD \
+	KEYCLOAK_CONSOLE_CLIENT_SECRET TEMPORAL_DB_PASSWORD TEMPORAL_VISIBILITY_DB_PASSWORD \
+	MESH_DIAGNOSIS_DB_PASSWORD MESH_COMMS_DB_PASSWORD MESH_OPS_DB_PASSWORD \
+	MESH_CONSOLE_DB_PASSWORD
 lint-compose:
 	env $(addsuffix =fake-for-lint-only,$(BOOTSTRAP_PASSWORDS)) \
 		docker compose --env-file docker/versions.env --env-file .env.example \
@@ -113,17 +119,20 @@ lint-compose:
 		docker compose --env-file docker/versions.env --env-file .env.example \
 		-f compose.yaml -f compose.local.yaml -f compose.observatory.yaml config --quiet
 
-# Card signing keys: EC P-256 PKCS#8, 0600, never printed and never overwritten; then the trust
-# file pins each key's RFC 7638 thumbprint for the registry (no trust on first use), and the test
-# approver's public JWKS is written for ops-agent.
-keys: $(AGENT_KEYS) $(TRUST_FILE) $(APPROVER_JWKS)
+# Card signing keys and approval signing keys: EC P-256 PKCS#8, 0600, never printed and never
+# overwritten; then the trust file pins each agent key's RFC 7638 thumbprint, console-approver.jwks
+# holds only the console key (production) and approver-local.jwks combines console + test key.
+keys: $(AGENT_KEYS) $(TRUST_FILE) $(CONSOLE_JWKS) $(LOCAL_APPROVER_JWKS)
 
 $(TRUST_FILE): $(AGENT_KEYS)
 	@$(UV) python scripts/write-trust-file.py --out $@ \
 		$(foreach key,$(AGENT_KEYS),--key $(basename $(notdir $(key)))=$(key))
 
-$(APPROVER_JWKS): .local/keys/approver-test.pem
-	@$(UV) python scripts/write-jwks.py --key $< --out $@ --test-only
+$(CONSOLE_JWKS): $(CONSOLE_KEY)
+	@$(UV) python scripts/write-jwks.py --key $< --out $@
+
+$(LOCAL_APPROVER_JWKS): $(CONSOLE_KEY) .local/keys/approver-test.pem
+	@$(UV) python scripts/write-jwks.py --key $(CONSOLE_KEY) --test-key .local/keys/approver-test.pem --out $@
 
 .local/keys/%.pem:
 	@mkdir -p -m 700 .local/keys
@@ -149,6 +158,20 @@ check:
 	$(UV) python scripts/check-comms.py
 	$(UV) python scripts/check-ops.py
 	$(UV) python scripts/check-diagnosis.py
+
+# Local-only: creates/updates demo users `approver` and `viewer` in Keycloak with random passwords
+# written to .env.local (0600, never printed).
+keycloak-users:
+	MESH_COMPOSE="$(COMPOSE)" scripts/keycloak-users.sh
+
+# Against `make up keycloak-users`: real OIDC login through Keycloak form, incident creation,
+# approve/edit/reject through the console, public /avisos check, viewer 403, CSRF 403 and audit.
+check-console:
+	MESH_COMPOSE="$(COMPOSE)" $(UV) python scripts/check-console.py
+
+# Recomputes and verifies the entire hash-chained audit trail in mesh_console.
+audit-chain-verify:
+	$(COMPOSE) exec -T console mesh-audit-verify
 
 # Against `make up`: durable execution. diagnosis-worker is recreated with a fault point that stops
 # it after the diagnose activity; the check kills it there, again while the run waits for its review

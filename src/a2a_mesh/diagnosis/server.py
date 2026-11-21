@@ -180,6 +180,7 @@ class DiagnosisExecutor(AgentExecutor):
             await updater.reject(updater.new_agent_message([Part(text=str(error)[:500])]))
             return
         task = new_task(task_id, context_id, TaskState.TASK_STATE_WORKING, history=history)
+        task.status.timestamp.GetCurrentTime()
         wid = workflow_id(payload["incident"]["incident_id"])
         task.metadata.update({SEQ_METADATA_KEY: 0, WORKFLOW_METADATA_KEY: wid})
         await event_queue.enqueue_event(task)  # the only SDK write: the workflow publishes the rest

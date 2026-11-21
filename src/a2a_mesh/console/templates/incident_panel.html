@@ -1,0 +1,195 @@
+<section class="card">
+  <h1>Incidencia {{ task.incident_id or task.id }}</h1>
+  <p class="meta">
+    Tarea: <span class="mono">{{ task.id }}</span> ·
+    Workflow: <span class="mono">{{ task.workflow_id or "—" }}</span> ·
+    Estado: <span class="badge badge-{{ task.state }}">{{ task.state_label }}</span> ·
+    Secuencia: {{ task.seq }}
+  </p>
+  <ul class="timeline">
+    {% for item in task.timeline %}
+    <li>{{ item.step }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% if task.incident %}
+<section class="card">
+  <h2>Alerta de origen</h2>
+  <p class="meta">
+    Líneas: {{ task.incident.lines | join(", ") }} ·
+    Gravedad: {{ task.incident.severity }} ·
+    Detectada: {{ task.incident.detected_at }}
+  </p>
+  {% for lang, text in task.incident.description.items() %}
+  <p><strong>[{{ lang }}]</strong> {{ text }}</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+<div class="grid-two">
+  {% if task.diagnosis %}
+  <section class="card">
+    <h2>Diagnóstico</h2>
+    <p><strong>Causa probable:</strong> {{ task.diagnosis.probable_cause }}</p>
+    <p><strong>Confianza:</strong> {{ task.diagnosis.confidence }}</p>
+    <p>{{ task.diagnosis.summary }}</p>
+  </section>
+  {% endif %}
+
+  {% if task.plan %}
+  <section class="card">
+    <h2>Plan de acciones</h2>
+    <ul>
+      {% for act in task.plan.actions %}
+      <li><span class="mono">{{ act.action_id }}</span> · {{ act.skill }} ({{ act.priority }}) — {{ act.rationale }}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+
+{% if task.review_request %}
+<section class="card">
+  <h2>Revisión humana pendiente</h2>
+  <p class="meta">
+    Revisión: <span class="mono">{{ task.review_request.review_id }}</span> ·
+    Etapa: <span class="badge badge-warn">{{ task.review_request.stage }}</span> ·
+    Límite: {{ task.review_request.deadline }}
+  </p>
+  {% if not session.can_approve %}
+  <div class="alert alert-warn">Tu rol es de solo lectura ({{ ROLE_VIEWER }}). Solo {{ ROLE_APPROVER }} puede aprobar, editar o rechazar acciones.</div>
+  {% endif %}
+
+  {% for action in task.review_request.actions %}
+  <div class="card">
+    <h3>
+      {% if action.skill == "publish_notice" %}
+      Aviso al viajero ({{ action.payload.language }})
+      {% else %}
+      Propuesta de ticket ({{ action.payload.category }} · {{ action.payload.priority }})
+      {% endif %}
+    </h3>
+    <p class="meta">
+      Acción: <span class="mono">{{ action.action_id }}</span> ·
+      Skill: <span class="mono">{{ action.skill }}</span> ·
+      Agente: <span class="mono">{{ action.agent }}</span> ·
+      SHA-256: <span class="mono">{{ action.payload_sha256[:16] }}…</span>
+    </p>
+
+    {% if action.skill == "publish_notice" %}
+    <p><strong>Título:</strong> {{ action.payload.title }}</p>
+    <p class="notice-body">{{ action.payload.body }}</p>
+    <div class="ai-disclosure">
+      <strong>Etiqueta Art. 50 (inmutable):</strong> {{ action.payload.ai_disclosure.text }}
+    </div>
+    {% else %}
+    <p><strong>Título:</strong> {{ action.payload.title }}</p>
+    <p><strong>Prioridad:</strong> {{ action.payload.priority }} · <strong>Categoría:</strong> {{ action.payload.category }}</p>
+    <p class="notice-body">{{ action.payload.description }}</p>
+    {% endif %}
+
+    {% if session.can_approve %}
+    <form method="post" action="/incidents/{{ task.id }}/review">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      <input type="hidden" name="action_id" value="{{ action.action_id }}">
+
+      <div class="decision-row">
+        <label><input type="radio" name="decision" value="approve" checked> Aprobar</label>
+        <label><input type="radio" name="decision" value="edit"> Editar y aprobar</label>
+        <label><input type="radio" name="decision" value="reject"> Rechazar</label>
+      </div>
+
+      {% if action.skill == "publish_notice" %}
+      <div class="field">
+        <label for="title-{{ action.action_id }}">Título (solo si eliges «Editar y aprobar»)</label>
+        <input id="title-{{ action.action_id }}" type="text" name="title" maxlength="120" value="{{ action.payload.title }}">
+      </div>
+      <div class="field">
+        <label for="body-{{ action.action_id }}">Cuerpo (solo si eliges «Editar y aprobar»)</label>
+        <textarea id="body-{{ action.action_id }}" name="body" maxlength="1200">{{ action.payload.body }}</textarea>
+      </div>
+      {% else %}
+      <div class="field">
+        <label for="priority-{{ action.action_id }}">Prioridad (solo si eliges «Editar y aprobar»)</label>
+        <select id="priority-{{ action.action_id }}" name="priority">
+          {% for prio in ["P1", "P2", "P3", "P4"] %}
+          <option value="{{ prio }}" {% if action.payload.priority == prio %}selected{% endif %}>{{ prio }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="title-{{ action.action_id }}">Título (solo si eliges «Editar y aprobar»)</label>
+        <input id="title-{{ action.action_id }}" type="text" name="title" maxlength="120" value="{{ action.payload.title }}">
+      </div>
+      <div class="field">
+        <label for="description-{{ action.action_id }}">Descripción (solo si eliges «Editar y aprobar»)</label>
+        <textarea id="description-{{ action.action_id }}" name="description" maxlength="2000">{{ action.payload.description }}</textarea>
+      </div>
+      {% endif %}
+
+      <div class="field">
+        <label for="comment-{{ action.action_id }}">Comentario (opcional)</label>
+        <input id="comment-{{ action.action_id }}" type="text" name="comment" maxlength="500" value="">
+      </div>
+
+      <button type="submit" class="btn btn-primary">Enviar decisión</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if task.published %}
+<section class="card">
+  <h2>Avisos publicados</h2>
+  <ul>
+    {% for item in task.published %}
+    <li><span class="mono">{{ item.notice_id }}</span> ({{ item.language }}) · {{ item.published_at }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if task.tickets %}
+<section class="card">
+  <h2>Tickets abiertos</h2>
+  <ul>
+    {% for ticket in task.tickets %}
+    <li><span class="mono">{{ ticket.ticket_id }}</span> · {{ ticket.status }} ({{ ticket.port }})</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if task.report %}
+<section class="card">
+  <h2>Informe final</h2>
+  <p class="meta">Resultado: <strong>{{ task.report.outcome }}</strong> · Llamadas LLM: {{ task.report.llm_calls }}</p>
+  {% if task.report.review %}
+  <table>
+    <thead>
+      <tr>
+        <th>Acción</th>
+        <th>Skill</th>
+        <th>Decisión</th>
+        <th>Estado</th>
+        <th>Aprobador</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in task.report.review.decisions %}
+      <tr>
+        <td class="mono">{{ entry.action_id }}</td>
+        <td class="mono">{{ entry.skill }}</td>
+        <td>{{ entry.decision }}</td>
+        <td>{{ entry.status }}</td>
+        <td class="mono">{{ entry.approver or "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endif %}

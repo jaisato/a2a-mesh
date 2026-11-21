@@ -92,3 +92,11 @@ services:
     environment:
       OTEL_SERVICE_NAME: mesh-diagnosis-worker
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  console:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-console
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318

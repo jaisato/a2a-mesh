@@ -6,6 +6,7 @@ Guía operativa de trazas y métricas OpenTelemetry en `a2a-mesh` ([ADR-0010](ad
 
 | Servicio | `service.name` por defecto | Lenguaje | Fronteras que propaga |
 |---|---|---|---|
+| `console` | `mesh-console` | Python | UI / acción de operador → A2A cliente a `diagnosis-agent`, HTTP a `comms-agent` |
 | `diagnosis-agent` | `mesh-diagnosis-agent` | Python | A2A servidor → Temporal `StartWorkflow` |
 | `diagnosis-worker` | `mesh-diagnosis-worker` | Python | Temporal → MCP cliente, A2A cliente, LLM |
 | `mesh-tools` | `mesh-tools` | Python | MCP servidor → HTTP a P1 y MCP a P4 |

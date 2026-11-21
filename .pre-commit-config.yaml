@@ -7,7 +7,9 @@ repos:
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
       - id: end-of-file-fixer
+        exclude: ^src/a2a_mesh/console/static/htmx\.min\.js$
       - id: trailing-whitespace
+        exclude: ^src/a2a_mesh/console/static/htmx\.min\.js$
       - id: check-yaml
       - id: check-added-large-files
       - id: check-merge-conflict

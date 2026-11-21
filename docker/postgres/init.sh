@@ -9,7 +9,8 @@ set -euo pipefail
 
 for service in temporal:TEMPORAL_DB_PASSWORD temporal_visibility:TEMPORAL_VISIBILITY_DB_PASSWORD \
   mesh_diagnosis:MESH_DIAGNOSIS_DB_PASSWORD mesh_comms:MESH_COMMS_DB_PASSWORD \
-  mesh_ops:MESH_OPS_DB_PASSWORD; do
+  mesh_ops:MESH_OPS_DB_PASSWORD keycloak:KEYCLOAK_DB_PASSWORD \
+  mesh_console:MESH_CONSOLE_DB_PASSWORD; do
   name=${service%%:*}
   password_var=${service#*:}
   [[ -n ${!password_var:-} ]] || { echo "$password_var is empty: run make bootstrap." >&2; exit 1; }

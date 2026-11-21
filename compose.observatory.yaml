@@ -43,6 +43,14 @@ services:
       OTEL_SERVICE_NAME: mesh-diagnosis-worker
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
 
+  console:
+    networks:
+      default: {}
+      observatory: {}
+    environment:
+      OTEL_SERVICE_NAME: mesh-console
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
 networks:
   observatory:
     external: true

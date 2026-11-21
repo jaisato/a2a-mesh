@@ -29,6 +29,21 @@ services:
     user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
     environment:
       MESH_ENV: local
+  keycloak:
+    ports:
+      - "127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}:8080"
+    environment:
+      KC_HOSTNAME: http://127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}
+      MESH_CONSOLE_PUBLIC_URL: http://127.0.0.1:${MESH_CONSOLE_PORT:-18087}
+  console:
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    ports:
+      - "127.0.0.1:${MESH_CONSOLE_PORT:-18087}:8080"
+    environment:
+      MESH_ENV: local
+      MESH_CONSOLE_PUBLIC_URL: http://127.0.0.1:${MESH_CONSOLE_PORT:-18087}
+      MESH_OIDC_ISSUER: http://127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}/realms/mesh
+      MESH_OIDC_INTERNAL_URL: http://keycloak:8080/realms/mesh
   temporal:
     ports:
       # The gRPC frontend, for `make resume-check` from the host.
@@ -58,7 +73,7 @@ services:
       retries: 3
 
 secrets:
-  # The TEST approver of `make keys` (marked mesh_test_only, refused unless MESH_ENV=local|test);
-  # scripts/approve-test.py mints the approvals of `make check` with it until the console (PR 7b).
+  # Combined JWKS of the console key AND the TEST approver (marked mesh_test_only, refused unless
+  # MESH_ENV=local|test) so both `make check` and `make check-console` work locally.
   approval_jwks:
-    file: .local/keys/approver-test.jwks.json
+    file: .local/keys/approver-local.jwks.json
