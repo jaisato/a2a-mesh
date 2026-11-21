@@ -1,0 +1,96 @@
+# Local OpenTelemetry Collector for `compose.observability.yaml` (ADR-0010).
+# Defense in depth: deletes content/prompt/exception-message attributes even if a dependency ever
+# emits them, tail-samples errors (100%), slow traces (>3s, 100%) and a configurable baseline
+# percentage (OTEL_TAIL_SAMPLING_BASELINE_PCT; 10% production default, 100% in local trace-check),
+# and exports traces to Jaeger v2 over OTLP gRPC plus metrics over Prometheus scrape (:8889).
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 128
+    spike_limit_mib: 32
+  transform/redact:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_key(span.attributes, "gen_ai.input.messages")
+          - delete_key(span.attributes, "gen_ai.output.messages")
+          - delete_key(span.attributes, "gen_ai.prompt")
+          - delete_key(span.attributes, "gen_ai.completion")
+          - delete_key(span.attributes, "gen_ai.system_instructions")
+          - delete_key(span.attributes, "gen_ai.tool.call.arguments")
+          - delete_key(span.attributes, "gen_ai.tool.call.result")
+          - delete_key(span.attributes, "input.value")
+          - delete_key(span.attributes, "output.value")
+          - delete_key(span.attributes, "prompt")
+          - delete_key(span.attributes, "response")
+          - delete_key(span.attributes, "llm.input")
+          - delete_key(span.attributes, "llm.output")
+      - context: spanevent
+        statements:
+          - delete_key(spanevent.attributes, "exception.message")
+          - delete_key(spanevent.attributes, "exception.stacktrace")
+  tail_sampling:
+    decision_wait: ${env:OTEL_TAIL_SAMPLING_WAIT}
+    num_traces: 10000
+    policies:
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: 3000
+      - name: baseline
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:OTEL_TAIL_SAMPLING_BASELINE_PCT}
+  batch: {}
+
+connectors:
+  spanmetrics:
+    namespace: observatory
+    histogram:
+      unit: ms
+      explicit:
+        buckets: [50, 100, 250, 500, 1000, 3000, 5000]
+    dimensions:
+      - name: observatory.feature
+      - name: gen_ai.response.model
+
+exporters:
+  otlp_grpc/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces/spanmetrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redact]
+      exporters: [spanmetrics]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/redact, tail_sampling, batch]
+      exporters: [otlp_grpc/jaeger]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]

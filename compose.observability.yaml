@@ -1,0 +1,92 @@
+# Local observability overlay (ADR-0010, docs/observability.md): adds a digest-pinned
+# OpenTelemetry Collector and Jaeger v2 on top of compose.yaml + compose.local.yaml, and wires
+# OTLP/HTTP export on every mesh service. Start with `make up-observability`, verify end-to-end
+# trace continuity with `make trace-check`, and stop with `make down-observability`.
+#
+# Jaeger UI is published on loopback only: http://127.0.0.1:${MESH_JAEGER_PORT:-18091}.
+# Tail sampling defaults to 100% baseline here so local runs and `make trace-check` never drop a
+# trace; set OTEL_TAIL_SAMPLING_BASELINE_PCT=10 to match Observatory's production baseline.
+services:
+  jaeger:
+    image: ${JAEGER_IMAGE:?pass --env-file docker/versions.env (use make)}
+    # x-hardened from compose.yaml, spelled out: YAML anchors do not cross files.
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:${MESH_JAEGER_PORT:-18091}:16686"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:16686/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+
+  otel-collector:
+    image: ${OTEL_COLLECTOR_IMAGE:?pass --env-file docker/versions.env (use make)}
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    restart: unless-stopped
+    mem_limit: 192m
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./docker/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    environment:
+      OTEL_TAIL_SAMPLING_BASELINE_PCT: "${OTEL_TAIL_SAMPLING_BASELINE_PCT:-100}"
+      OTEL_TAIL_SAMPLING_WAIT: "${OTEL_TAIL_SAMPLING_WAIT:-2s}"
+    depends_on:
+      jaeger:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/otelcol-contrib", "validate", "--config=/etc/otelcol-contrib/config.yaml"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+  comms-agent:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-comms-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  ops-agent:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-ops-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  mesh-tools:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-tools
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  diagnosis-agent:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-diagnosis-agent
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+
+  diagnosis-worker:
+    depends_on:
+      otel-collector:
+        condition: service_healthy
+    environment:
+      OTEL_SERVICE_NAME: mesh-diagnosis-worker
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
