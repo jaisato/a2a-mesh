@@ -12,6 +12,7 @@ from a2a.server.context import ServerCallContext
 from a2a.types import TaskState
 from temporalio.api.enums.v1 import EventType
 from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import CancelledError
 from temporalio.testing import WorkflowEnvironment
 
 from a2a_mesh.adapters.a2a_client import from_struct
@@ -290,3 +291,28 @@ async def test_a_transient_failure_escaping_a_node_is_retried(
 
     assert len(calls) == 2
     assert state["plan_source"] == "llm"
+
+
+@pytest.mark.anyio
+async def test_a_cancelled_incident_tells_its_followers(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    request = request_for(fresh_incident("renfe-r1-infrastructure"))
+    queue, ref = _queue(), task_ref()
+    deps = make_deps(FakeComms(), model=counting_model())
+    runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
+    async with running_worker(
+        env.client, deps, store, fault="worker.after:diagnose", task_queue=queue
+    ):
+        handle = env.client.get_workflow_handle(await runner.start(request, ref))
+        await wait_for(store, ref["task_id"], "diagnose finished")
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as failure:
+            await handle.result()
+
+    assert isinstance(failure.value.cause, CancelledError)  # the run ends canceled, not failed
+
+    task = await store.get(ref["task_id"], CONTEXT)
+    assert task is not None
+    assert task.status.state == TaskState.TASK_STATE_CANCELED
+    assert task.status.message.parts[0].text == "incident run canceled"

@@ -13,6 +13,7 @@ incident attaches to the running workflow (``attach`` signal) instead of startin
 The code here is deterministic: no clock (``workflow.now()``), randomness or I/O.
 """
 
+import asyncio
 import hashlib
 import operator
 from datetime import timedelta
@@ -20,7 +21,7 @@ from typing import Annotated, Any, Final, get_args, get_origin, get_type_hints
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError, is_cancelled_exception
 
 with workflow.unsafe.imports_passed_through():
     from a2a_mesh.diagnosis.graph import IncidentState, delegate_all, route_after_plan
@@ -137,10 +138,15 @@ class IncidentResponseWorkflow:
                 state = merge(state, await delegate_all(state, self._delegator(state)))
                 await self._publish("working", "delegate_drafts finished")
             state = merge(state, await self._node(REPORT, state))
-        except ActivityError as error:
-            await self._publish("failed", "incident run failed")
+        except (ActivityError, asyncio.CancelledError) as error:
+            if is_cancelled_exception(error):
+                # A cancelled run still tells its followers; a terminated one cannot (the
+                # reconciler of PR 14 closes those tasks).
+                await self._publish_terminal("canceled", "incident run canceled")
+                raise
+            await self._publish_terminal("failed", "incident run failed")
             raise ApplicationError("incident run failed", non_retryable=True) from error
-        await self._publish_final(state)
+        await self._publish_terminal("completed", None, state)
         return {"seq": self._seq, "state": state}
 
     async def _node(self, name: str, state: IncidentState) -> IncidentState:
@@ -157,16 +163,18 @@ class IncidentResponseWorkflow:
 
         return one
 
-    async def _publish(self, state: str, text: str, final: IncidentState | None = None) -> None:
+    async def _publish(self, state: str, text: str) -> None:
         self._seq += 1
-        await self._send(list(self._tasks), state, text, final)
+        await self._send(list(self._tasks), state, text, None)
 
-    async def _publish_final(self, state: IncidentState) -> None:
-        """The completed state, also to tasks that attached while it was being written."""
+    async def _publish_terminal(
+        self, state: str, text: str | None, final: IncidentState | None = None
+    ) -> None:
+        """The last state, also to tasks that attached while it was being written."""
         self._seq += 1
         done: set[str] = set()
         while pending := [task for task in self._tasks if task["task_id"] not in done]:
-            await self._send(pending, "completed", None, state)
+            await self._send(pending, state, text, final)
             done.update(task["task_id"] for task in pending)
 
     async def _send(
