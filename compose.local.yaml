@@ -1,6 +1,6 @@
 # Local overrides: ports on loopback only (docs/plan.md) and the host user, because Compose
 # bind-mounts file secrets as they are and `make keys` leaves them 0600 for that user (the image
-# itself runs as uid 10001). `make` exports MESH_UID and MESH_GID.
+# itself runs as uid 10001). `make` exports MESH_UID and MESH_GID. The Temporal UI exists only here.
 services:
   comms-agent:
     user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
@@ -19,3 +19,34 @@ services:
       - "127.0.0.1:18092:8080"
     environment:
       MESH_ENV: local
+  diagnosis-worker:
+    user: "${MESH_UID:-10001}:${MESH_GID:-10001}"
+    environment:
+      MESH_ENV: local
+  temporal:
+    ports:
+      # The gRPC frontend, for `make resume-check` from the host.
+      - "127.0.0.1:18090:7233"
+  temporal-ui:
+    image: ${TEMPORAL_UI_IMAGE:?pass --env-file docker/versions.env (use make)}
+    # x-hardened from compose.yaml, spelled out: YAML anchors do not cross files.
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    restart: unless-stopped
+    mem_limit: 96m  # about 42 MiB in use
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      - "127.0.0.1:18088:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

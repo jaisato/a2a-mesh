@@ -14,6 +14,16 @@ x-hardened: &hardened
     - /tmp:size=64m,mode=1777
   restart: unless-stopped
 
+# What diagnosis-agent and diagnosis-worker share: Temporal and the task-state database (the A2A
+# tasks live in Postgres, ADR-0005). Merge it with `<<: *diagnosis-env`.
+x-diagnosis-env: &diagnosis-env
+  # Unset means production, which refuses the fake LLM and fault points (local sets local).
+  MESH_ENV: ${MESH_ENV:-production}
+  MESH_TEMPORAL_ADDRESS: temporal:7233
+  MESH_TEMPORAL_NAMESPACE: default
+  MESH_DIAGNOSIS_DB_URL: postgresql+asyncpg://mesh_diagnosis@postgres:5432/mesh_diagnosis
+  MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
+
 services:
   comms-agent:
     <<: *hardened
@@ -70,22 +80,131 @@ services:
       start_period: 20s
       retries: 3
 
+  # One role and one database per service, created by docker/postgres/init.sh on an empty volume
+  # only; POSTGRES_PASSWORD is the superuser's and no service uses it.
+  postgres:
+    <<: *hardened
+    image: ${POSTGRES_IMAGE:?pass --env-file docker/versions.env (use make)}
+    # The image's own postgres user (uid 999), so the entrypoint needs no root, chown or gosu.
+    user: "999:999"
+    mem_limit: 256m  # about 126 MiB in use, idle, after both schemas
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make bootstrap}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
+      TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
+      MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      # The Unix socket directory; the data lives in the volume.
+      - /var/run/postgresql:size=1m,uid=999,gid=999,mode=0755
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      # Over TCP: while init.sh runs, the temporary server listens on the Unix socket only.
+      test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "postgres", "--dbname", "postgres"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  # One-shot: creates or upgrades Temporal's two schemas (docker/temporal/schema.sh), then exits.
+  temporal-schema:
+    <<: *hardened
+    image: ${TEMPORAL_ADMIN_TOOLS_IMAGE:?pass --env-file docker/versions.env (use make)}
+    restart: "no"
+    command: ["sh", "/opt/mesh/schema.sh"]
+    mem_limit: 64m  # peaks at about 34 MiB
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
+      TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
+    volumes:
+      - ./docker/temporal/schema.sh:/opt/mesh/schema.sh:ro
+
+  temporal:
+    <<: *hardened
+    image: ${TEMPORAL_SERVER_IMAGE:?pass --env-file docker/versions.env (use make)}
+    mem_limit: 320m  # about 140 MiB in use, idle
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    environment:
+      # The image ships no config: docker/temporal/config.yaml, rendered from these variables.
+      TEMPORAL_SERVER_CONFIG_FILE_PATH: /etc/temporal/config/config.yaml
+      # Listen on every interface; the image's entrypoint then broadcasts the container address.
+      BIND_ON_IP: 0.0.0.0
+      # No authorizer: the frontend is reachable only on the Compose network (and on loopback in
+      # compose.local.yaml). The flag silences the warning future releases turn into an error.
+      TEMPORAL_ALLOW_NO_AUTH: "true"
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
+      TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
+    volumes:
+      - ./docker/temporal/config.yaml:/etc/temporal/config/config.yaml:ro
+    healthcheck:
+      # The frontend's HTTP API answering a persistence read (busybox wget, no grpc tooling).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7243/api/v1/namespaces/temporal-system"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+
+  # One-shot: the plain server never registers `default`, so this job does (3 days of retention).
+  temporal-namespace:
+    <<: *hardened
+    image: ${TEMPORAL_ADMIN_TOOLS_IMAGE:?pass --env-file docker/versions.env (use make)}
+    restart: "no"
+    command: ["sh", "-c", "temporal operator namespace describe --namespace default > /dev/null
+              || temporal operator namespace create --namespace default --retention 72h"]
+    mem_limit: 32m  # peaks at about 16 MiB
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      # passthrough: gRPC-Go's default dns resolver also asks for SRV/TXT records, which Docker's
+      # DNS forwards upstream for a service name; where that upstream never answers (WSL) the CLI
+      # times out. passthrough asks only for the address.
+      TEMPORAL_ADDRESS: passthrough:///temporal:7233
+
   diagnosis-agent:
     <<: *hardened
     build: *python-build
     image: a2a-mesh/python:local
     command: ["diagnosis-agent"]
-    mem_limit: 256m  # about 117 MiB in use after the five scenarios
+    mem_limit: 320m  # about 153 MiB in use after 16 incidents and a restart
+    depends_on: &temporal-ready
+      postgres:
+        condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
+    environment:
+      <<: *diagnosis-env
+      MESH_PUBLIC_URL: http://diagnosis-agent:8080
+      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/diagnosis_agent_signing_key
+      # The per-task budget goes into the workflow input (initial state).
+      MESH_TASK_TOKEN_BUDGET: ${MESH_TASK_TOKEN_BUDGET:-60000}
+    secrets:
+      - diagnosis_agent_signing_key
+    healthcheck: *python-health
+
+  # Runs the diagnosis workflow and its activities; it serves only /healthz on 8080 and holds no
+  # card signing key.
+  diagnosis-worker:
+    <<: *hardened
+    build: *python-build
+    image: a2a-mesh/python:local
+    command: ["diagnosis-worker"]
+    mem_limit: 320m  # about 163 MiB in use after the five scenarios and the resume check
     depends_on:
+      <<: *temporal-ready
       mesh-tools:
         condition: service_healthy
       comms-agent:
         condition: service_healthy
     environment:
-      # Unset means production, which refuses the fake LLM; compose.local.yaml sets local.
-      MESH_ENV: ${MESH_ENV:-production}
-      MESH_PUBLIC_URL: http://diagnosis-agent:8080
-      MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/diagnosis_agent_signing_key
+      <<: *diagnosis-env
       MESH_TRUST_FILE: /run/secrets/mesh_trust
       MESH_MCP_URL: http://mesh-tools:8080/mcp
       # Offline by default: the scripted fake replays evals/scripts; set the MESH_LLM_* values in
@@ -94,11 +213,14 @@ services:
       MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:-}
       MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:-}
       MESH_LLM_MODEL: ${MESH_LLM_MODEL:-fake-llm}
-      MESH_TASK_TOKEN_BUDGET: ${MESH_TASK_TOKEN_BUDGET:-60000}
+      # Empty in normal runs; `make resume-check` sets it to stop the worker at a named point.
+      MESH_FAULT_POINT: ${MESH_FAULT_POINT:-}
     secrets:
-      - diagnosis_agent_signing_key
       - mesh_trust
     healthcheck: *python-health
+
+volumes:
+  postgres-data:
 
 secrets:
   # Created by `make keys` (0600, never printed).

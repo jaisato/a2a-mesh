@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SECRET_KEYS = ("POSTGRES_PASSWORD", "KEYCLOAK_ADMIN_PASSWORD")
+SECRET_KEYS = (
+    "POSTGRES_PASSWORD",
+    "KEYCLOAK_ADMIN_PASSWORD",
+    "TEMPORAL_DB_PASSWORD",
+    "TEMPORAL_VISIBILITY_DB_PASSWORD",
+    "MESH_DIAGNOSIS_DB_PASSWORD",
+)
 KEY_PATH = ".local/keys/approval-signing.pem"
 
 
@@ -51,7 +57,7 @@ def test_creates_private_env_file_with_random_secrets(checkout: Path) -> None:
     env = _read_env(checkout)
     for key in SECRET_KEYS:
         assert re.fullmatch(r"[0-9a-f]{64}", env[key]), key
-    assert env["POSTGRES_PASSWORD"] != env["KEYCLOAK_ADMIN_PASSWORD"]
+    assert len({env[key] for key in SECRET_KEYS}) == len(SECRET_KEYS)
     assert env["MESH_APPROVAL_SIGNING_KEY_PATH"] == KEY_PATH
     assert _mode(checkout / ".env.local") == 0o600
     assert _mode(checkout / ".local" / "keys") == 0o700
@@ -80,7 +86,8 @@ def test_rerun_keeps_existing_values_and_fills_missing_ones(checkout: Path) -> N
     env = _read_env(checkout)
     assert env["POSTGRES_PASSWORD"] == "chosen-by-hand"
     assert env["CUSTOM"] == "kept"
-    assert re.fullmatch(r"[0-9a-f]{64}", env["KEYCLOAK_ADMIN_PASSWORD"])
+    for key in set(SECRET_KEYS) - {"POSTGRES_PASSWORD"}:
+        assert re.fullmatch(r"[0-9a-f]{64}", env[key]), key
     assert env_file.read_text() == snapshot
     assert _mode(env_file) == 0o600
 
