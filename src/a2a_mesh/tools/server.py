@@ -40,6 +40,7 @@ from a2a_mesh.adapters.rodalies import (
     RodaliesPulse,
     RodaliesPulseWorld,
     RodaliesUnavailable,
+    max_age_from_env,
 )
 from a2a_mesh.security import require_test_env
 from a2a_mesh.tools.world import RecordedWorld, WorldProvider
@@ -198,14 +199,15 @@ def _required(values: Mapping[str, str], name: str, why: str) -> str:
 
 def world_from_env(values: Mapping[str, str]) -> WorldProvider:
     """``MESH_WORLD``: ``recorded`` (default; synthetic, so local and test only) or
-    ``rodalies-pulse`` (live, at ``MESH_RODALIES_URL``)."""
+    ``rodalies-pulse`` (live, at ``MESH_RODALIES_URL``; an alert is active for
+    ``MESH_RODALIES_MAX_AGE_MINUTES``)."""
     match values.get(WORLD_ENV) or "recorded":
         case "recorded":
             require_test_env("the recorded (synthetic) world", values)
             return RecordedWorld()
         case "rodalies-pulse":
             url = _required(values, RODALIES_URL_ENV, f"with {WORLD_ENV}=rodalies-pulse")
-            return RodaliesPulseWorld(RodaliesPulse(url))
+            return RodaliesPulseWorld(RodaliesPulse(url), max_age=max_age_from_env(values))
         case other:
             raise ValueError(f"{WORLD_ENV} must be recorded or rodalies-pulse, not {other!r}")
 

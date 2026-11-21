@@ -18,8 +18,8 @@ descriptions, which are cut short and travel as untrusted data like every alert 
 """
 
 import re
-from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal
 from urllib.parse import quote, urlsplit
 
@@ -29,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from a2a_mesh.contracts import ContractError, validate
 
 __all__ = [
+    "DEFAULT_MAX_AGE",
+    "MAX_AGE_ENV",
     "MAX_INCIDENTS",
     "NO_TICKET_SEARCH",
     "RODALIES_URL_ENV",
@@ -36,10 +38,18 @@ __all__ = [
     "RodaliesPulse",
     "RodaliesPulseWorld",
     "RodaliesUnavailable",
+    "max_age_from_env",
+    "recent",
     "to_incident",
 ]
 
 RODALIES_URL_ENV: Final = "MESH_RODALIES_URL"
+# How old an alert may be and still count as active (the world) or new (the intake): P1's alerts
+# have no end time and /api/v1/incidents returns its whole history.
+MAX_AGE_ENV: Final = "MESH_RODALIES_MAX_AGE_MINUTES"
+DEFAULT_MAX_AGE: Final = timedelta(minutes=720)
+# An alert dated further ahead than this is a clock or feed error, never a new incident.
+_FUTURE_SKEW: Final = timedelta(minutes=5)
 SOURCE: Final = "rodalies-pulse"
 MAX_INCIDENTS: Final = 10
 # find_similar_tickets has nothing to search: P2's search index (legacy-to-ai PR #33 included)
@@ -50,7 +60,8 @@ NO_TICKET_SEARCH: Final = (
 )
 _TIMEOUT_SECONDS: Final = 5.0
 # shortcut: P1 has no limit parameter and /incidents and /punctuality return their whole history;
-# past this cap the world fails closed (response_too_large) until P1 pages or windows them.
+# past this cap (some 7,300 to 11,500 alerts at 365-576 bytes each) the incident tools and the
+# intake fail closed (response_too_large) until P1 adds since/limit (docs/progress.md).
 _MAX_BODY_BYTES: Final = 4 * 1024 * 1024
 _MAX_ROWS: Final = 10_000
 _SUMMARY_CHARS: Final = 280
@@ -98,6 +109,7 @@ class _Line(_Model):
     avg_delay_minutes: Number
     severe_incidents: Count
     weather_explained_share_pct: Number
+    active_alert_text: Text | None = None
     last_update_ts: Stamp | None = None
 
 
@@ -163,6 +175,22 @@ def _utc(stamp: str | None) -> str | None:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)  # P1's naive timestamps are UTC event times
     return parsed.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def max_age_from_env(values: Mapping[str, str]) -> timedelta:
+    raw = values.get(MAX_AGE_ENV) or str(int(DEFAULT_MAX_AGE.total_seconds() // 60))
+    if not raw.isdigit() or not 1 <= int(raw) <= 10080:
+        raise ValueError(f"{MAX_AGE_ENV} must be an integer from 1 to 10080 (a week)")
+    return timedelta(minutes=int(raw))
+
+
+def recent(
+    incidents: Sequence[dict[str, Any]], now: datetime, max_age: timedelta
+) -> list[dict[str, Any]]:
+    """The incidents detected within ``max_age`` of ``now``, none dated more than 5 min ahead."""
+    oldest = (now - max_age).strftime("%Y-%m-%dT%H:%M:%SZ")
+    newest = (now + _FUTURE_SKEW).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return [incident for incident in incidents if oldest <= incident["detected_at"] <= newest]
 
 
 def _cut(text: str, limit: int) -> str:
@@ -280,15 +308,20 @@ class RodaliesPulseWorld:
     """The live ``WorldProvider`` of mesh-tools (structurally: adapters never import a deployable).
     Answers keep the recorded world's keys where P1 has the data; ``source`` names P1."""
 
-    def __init__(self, client: RodaliesPulse) -> None:
+    def __init__(
+        self,
+        client: RodaliesPulse,
+        *,
+        max_age: timedelta = DEFAULT_MAX_AGE,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._p1 = client
+        self._max_age = max_age
+        self._now = now
 
     def line_status(self, line_ids: Sequence[str]) -> dict[str, Any]:
+        """From the line mart alone: it does not read P1's (unbounded) incident history."""
         known = {line.line_id: line for line in self._p1.lines()}
-        alerts: dict[str, int] = {}
-        for incident in self._p1.incidents():
-            for line_id in incident["lines"]:
-                alerts[line_id] = alerts.get(line_id, 0) + 1
         answer = []
         for line_id in line_ids:
             line = known.get(line_id)
@@ -303,8 +336,9 @@ class RodaliesPulseWorld:
                     "severe_events": line.severe_incidents,
                     "weather_explained_share_pct": line.weather_explained_share_pct,
                     "last_update": _utc(line.last_update_ts),
+                    # The mart keeps each line's newest alert whatever its age: that one exists.
+                    "alert_on_record": line.active_alert_text is not None,
                 }
-            entry["active_alerts"] = alerts.get(line_id, 0)
             answer.append(entry)
         return {"as_of": _now(), "source": SOURCE, "lines": answer}
 
@@ -354,11 +388,12 @@ class RodaliesPulseWorld:
         }
 
     def active_incidents(self, line_ids: Sequence[str] | None) -> dict[str, Any]:
-        """P1's alerts have no end time: these are its newest, which may include ended ones."""
+        """P1's alerts have no end time: active means detected within ``max_age`` (an ended alert
+        that recent still counts)."""
         wanted = set(line_ids) if line_ids else None
         matching = [
             incident
-            for incident in self._p1.incidents()
+            for incident in recent(self._p1.incidents(), self._now(), self._max_age)
             if wanted is None or wanted & set(incident["lines"])
         ]
         matching.sort(key=lambda incident: incident["detected_at"], reverse=True)

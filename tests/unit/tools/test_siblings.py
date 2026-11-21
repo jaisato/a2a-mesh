@@ -1,5 +1,6 @@
 """mesh-tools over the sibling adapters: the live P1 world, P4's tools and their configuration."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,8 @@ from tests.support.siblings import TENANT, TOKEN, fake_p1, p4
 
 def live(**fake: Any) -> RodaliesPulseWorld:
     return RodaliesPulseWorld(
-        RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(**fake)))
+        RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(**fake))),
+        now=lambda: datetime(2026, 11, 13, 20, 0, tzinfo=UTC),
     )
 
 
@@ -103,6 +105,14 @@ def test_world_selection() -> None:
         world_from_env({"MESH_WORLD": "rodalies-pulse"})
     with pytest.raises(ValueError, match="MESH_WORLD must be"):
         world_from_env({"MESH_ENV": "test", "MESH_WORLD": "mars"})
+    with pytest.raises(ValueError, match="MESH_RODALIES_MAX_AGE_MINUTES"):
+        world_from_env(
+            {
+                "MESH_WORLD": "rodalies-pulse",
+                "MESH_RODALIES_URL": "http://p1:8000",
+                "MESH_RODALIES_MAX_AGE_MINUTES": "0",
+            }
+        )
 
 
 def test_production_serves_the_live_world_and_p4(tmp_path: Path) -> None:

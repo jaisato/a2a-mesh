@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -12,15 +13,19 @@ from a2a_mesh.adapters.rodalies import (
     RodaliesPulse,
     RodaliesPulseWorld,
     RodaliesUnavailable,
+    max_age_from_env,
     to_incident,
 )
 from a2a_mesh.contracts import validate
 from tests.support.siblings import ALERTS, LINES, fake_p1
 
+NOW = datetime(2026, 11, 13, 20, 0, tzinfo=UTC)  # the replay's evening, as the alerts' dates
+
 
 def world(handler: Callable[[httpx.Request], httpx.Response]) -> RodaliesPulseWorld:
     return RodaliesPulseWorld(
-        RodaliesPulse("http://p1.test:8000/", transport=httpx.MockTransport(handler))
+        RodaliesPulse("http://p1.test:8000/", transport=httpx.MockTransport(handler)),
+        now=lambda: NOW,
     )
 
 
@@ -39,13 +44,42 @@ def test_line_status_maps_the_mart() -> None:
         "severe_events": 2,
         "weather_explained_share_pct": 48.01,
         "last_update": "2026-11-13T19:11:54Z",
-        "active_alerts": 1,
+        "alert_on_record": True,
     }
     assert r7["status"] == "normal"
     assert r7["last_update"] is None
-    assert r7["active_alerts"] == 0
-    assert unknown == {"line_id": "R99", "known": False, "active_alerts": 0}
+    assert r7["alert_on_record"] is False
+    assert unknown == {"line_id": "R99", "known": False}
     assert "TMB" not in json.dumps(answer)  # the mart's alert text never rides along
+
+
+def test_line_status_never_reads_the_incident_history() -> None:
+    answer = world(fake_p1(incidents_status=500)).line_status(["R1"])
+    assert answer["lines"][0]["status"] == "degraded"
+
+
+def test_active_means_within_the_window() -> None:
+    def at(minutes: int, alert_id: str) -> dict[str, Any]:
+        stamp = (NOW + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S+00")
+        return dict(ALERTS[0], alert_id=alert_id, active_start_ts=stamp)
+
+    alerts = [at(-2 * 24 * 60, "OLD"), at(-60, "HOUR"), at(3, "SKEW"), at(10, "FUTURE")]
+    answer = world(fake_p1(alerts=alerts)).active_incidents(None)
+    assert [incident["incident_id"] for incident in answer["incidents"]] == ["SKEW", "HOUR"]
+    narrow = RodaliesPulseWorld(
+        RodaliesPulse("http://p1.test", transport=httpx.MockTransport(fake_p1(alerts=alerts))),
+        max_age=timedelta(minutes=30),
+        now=lambda: NOW,
+    )
+    assert narrow.active_incidents(None)["total"] == 1
+
+
+def test_max_age_from_env() -> None:
+    assert max_age_from_env({}) == timedelta(hours=12)
+    assert max_age_from_env({"MESH_RODALIES_MAX_AGE_MINUTES": "90"}) == timedelta(minutes=90)
+    for raw in ("0", "10081", "soon", "-5"):
+        with pytest.raises(ValueError, match="MESH_RODALIES_MAX_AGE_MINUTES"):
+            max_age_from_env({"MESH_RODALIES_MAX_AGE_MINUTES": raw})
 
 
 def test_punctuality_is_the_last_hours_in_order() -> None:

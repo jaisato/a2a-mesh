@@ -112,6 +112,7 @@ def fake_p1(
     alerts: Any = None,
     status: int = 200,
     mode: str = "replay",
+    incidents_status: int = 200,
 ) -> Callable[[httpx.Request], httpx.Response]:
     """rodalies-pulse's routes: 503 for every gold route until the warehouse exists."""
 
@@ -131,6 +132,8 @@ def fake_p1(
             return httpx.Response(404, json={"detail": "Unknown Rodalies line"})
         if path == "/api/v1/weather-attribution":
             return httpx.Response(200, json={"attribution": WEATHER})
+        if path == "/api/v1/incidents" and incidents_status != 200:
+            return httpx.Response(incidents_status)
         if path == "/api/v1/incidents":
             rows = ALERTS if alerts is None else alerts
             return httpx.Response(200, json={"count": len(rows), "incidents": rows})
