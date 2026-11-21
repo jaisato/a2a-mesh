@@ -3,8 +3,10 @@
 Adapted from agentmesh ``src/agentmesh/guardrails/policy_engine.py`` (its ADR-0003: "the model
 proposes, the policy disposes"): the policy is data evaluated outside the LLM, anything it does not
 list is denied, and a malformed file stops the process instead of degrading to "allow". Here the
-file's shape is checked with a JSON Schema (the same validator the contracts use) plus the one rule
-a schema cannot say: a skill with side effects is never requestable.
+file's shape is checked with a JSON Schema (the same validator the contracts use) plus the rules
+a schema cannot say: a skill with side effects is never requestable and always requires an approval,
+and the review timers of each severity strictly increase. ``authorize_delegation`` is the code-side
+gate: a side effect is never delegated without an approval token, whatever the file says.
 """
 
 import os
@@ -20,6 +22,8 @@ from jsonschema import Draft202012Validator
 __all__ = [
     "LANGUAGE_ORDER",
     "POLICY_FILE_ENV",
+    "SEVERITIES",
+    "ApprovalRequired",
     "Drop",
     "PolicyEngine",
     "PolicyError",
@@ -30,6 +34,8 @@ __all__ = [
 POLICY_FILE_ENV: Final = "MESH_POLICY_FILE"
 TASK_TOKEN_BUDGET_ENV: Final = "MESH_TASK_TOKEN_BUDGET"  # noqa: S105 - a variable name
 LANGUAGE_ORDER: Final = ("ca", "es", "en")
+SEVERITIES: Final = ("UNKNOWN_SEVERITY", "INFO", "WARNING", "SEVERE")  # incident.v1 severity
+_MAX_REVIEW_MINUTES: Final = 7 * 24 * 60
 _MAX_TOKENS: Final = 10_000_000  # usage.v1 tokens bound
 _SKILL_NAME: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -41,7 +47,15 @@ _SKILL = {
         "side_effect": {"type": "boolean"},
         "requestable": {"type": "boolean"},
         "max_per_incident": {"type": "integer", "minimum": 1, "maximum": 5},
+        "requires_approval": {"type": "boolean"},
     },
+}
+_MINUTES = {"type": "integer", "minimum": 1, "maximum": _MAX_REVIEW_MINUTES}
+_TIMERS = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["remind_after", "escalate_after", "expire_after"],
+    "properties": {"remind_after": _MINUTES, "escalate_after": _MINUTES, "expire_after": _MINUTES},
 }
 _LANGUAGES = {
     "type": "array",
@@ -52,7 +66,7 @@ _LANGUAGES = {
 _SCHEMA: Final = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["version", "limits", "skills", "languages", "notices", "budget"],
+    "required": ["version", "limits", "skills", "languages", "notices", "budget", "review"],
     "properties": {
         "version": {"const": 1},
         "limits": {
@@ -104,6 +118,19 @@ _SCHEMA: Final = {
                 "llm_call_floor_tokens": {"type": "integer", "minimum": 0, "maximum": _MAX_TOKENS},
             },
         },
+        "review": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["escalation"],
+            "properties": {
+                "escalation": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": list(SEVERITIES),
+                    "properties": dict.fromkeys(SEVERITIES, _TIMERS),
+                }
+            },
+        },
     },
 }
 _VALIDATOR: Final = Draft202012Validator(_SCHEMA)
@@ -111,6 +138,10 @@ _VALIDATOR: Final = Draft202012Validator(_SCHEMA)
 
 class PolicyError(ValueError):
     """The policy file is missing, unreadable or malformed: the caller must not start."""
+
+
+class ApprovalRequired(PolicyError):  # noqa: N818 - a refusal, named after what is missing
+    """A side effect was about to be delegated without a human approval token."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +157,7 @@ class _Skill:
     side_effect: bool
     requestable: bool
     max_per_incident: int
+    requires_approval: bool
 
 
 def _printable_skill(value: object) -> str:
@@ -141,8 +173,21 @@ class PolicyEngine:
     def __init__(self, document: Mapping[str, Any]) -> None:
         self._max_actions: int = document["limits"]["max_actions_per_incident"]
         self._skills = {
-            name: _Skill(spec["side_effect"], spec["requestable"], spec.get("max_per_incident", 5))
+            name: _Skill(
+                spec["side_effect"],
+                spec["requestable"],
+                spec.get("max_per_incident", 5),
+                spec.get("requires_approval", False),
+            )
             for name, spec in document["skills"].items()
+        }
+        self._review_timers: dict[str, tuple[int, int, int]] = {
+            severity: (
+                timers["remind_after"] * 60,
+                timers["escalate_after"] * 60,
+                timers["expire_after"] * 60,
+            )
+            for severity, timers in document["review"]["escalation"].items()
         }
         self._default_languages: tuple[str, ...] = tuple(document["languages"]["default"])
         self._line_languages: dict[str, tuple[str, ...]] = {
@@ -163,6 +208,11 @@ class PolicyEngine:
         for name, spec in valid["skills"].items():
             if spec["requestable"] and spec["side_effect"]:
                 raise PolicyError(f"skill {name!r} has side effects and cannot be requestable")
+            if spec["side_effect"] and not spec.get("requires_approval", False):
+                raise PolicyError(f"skill {name!r} has side effects and must require an approval")
+        for severity, timers in valid["review"]["escalation"].items():
+            if not timers["remind_after"] < timers["escalate_after"] < timers["expire_after"]:
+                raise PolicyError(f"review timers of {severity} must strictly increase")
         return cls(valid)
 
     @property
@@ -178,6 +228,24 @@ class PolicyEngine:
         """Fail closed: an unknown skill is treated as having side effects."""
         spec = self._skills.get(skill)
         return spec is None or spec.side_effect
+
+    def requires_approval(self, skill: str) -> bool:
+        """Fail closed: an unknown skill, like any side effect, needs a human approval."""
+        spec = self._skills.get(skill)
+        return spec is None or spec.side_effect or spec.requires_approval
+
+    def authorize_delegation(self, skill: str, approval: str | None) -> None:
+        """Refuse to delegate ``skill`` when it needs an approval and none comes with it.
+
+        Every delegation goes through here, so no configuration and no caller can send a side
+        effect without the token; the receiving agent then verifies the token itself.
+        """
+        if self.requires_approval(skill) and not approval:
+            raise ApprovalRequired(f"{skill} needs a human approval token and has none")
+
+    def review_timers(self, severity: str) -> tuple[int, int, int]:
+        """Seconds after a review opens to remind, to escalate and to cancel what is undecided."""
+        return self._review_timers[severity]
 
     def languages_for(self, lines: Iterable[str]) -> tuple[str, ...]:
         """Mandatory notice languages: the union over the incident's lines, in a fixed order."""
