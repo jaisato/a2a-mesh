@@ -50,13 +50,23 @@ estado final, el mismo libro de consumo y el mismo orden de pasos, de modo que l
 
 - **Ids y deduplicación**: el workflow es `incident-<sha256(incident_id)[:16]>` y se arranca con
   `id_conflict_policy=USE_EXISTING` y `id_reuse_policy=ALLOW_DUPLICATE_FAILED_ONLY`. Una incidencia repetida se adjunta al
-  workflow en curso (señal `attach`: la nueva tarea A2A pasa a seguirlo) y, si ya terminó, la tarea se completa con su
-  resultado; una ejecución fallida se puede relanzar.
+  workflow en curso (señal `attach`: la nueva tarea A2A pasa a seguirlo; los seguidores viajan como ids, sin el mensaje,
+  para que las cargas no crezcan) y, si ya terminó, la tarea se completa con su resultado; una ejecución fallida o
+  cancelada se puede relanzar. La deduplicación dura lo que el namespace guarda el historial cerrado (72 h en
+  `temporal-namespace`): pasado ese plazo el id queda libre y la misma incidencia abre una ejecución nueva, que vuelve a
+  diagnosticar y a pedir borradores (los avisos siguen sin publicarse sin aprobación humana, y `comms` y `ops` deduplican
+  por acción a partir de la PR 7–8).
 - **Actividades**: los nodos laten cada 2 s (timeout de latido de 20 s, para detectar un worker muerto) y se reintentan con
   backoff si algo escapa del nodo; los fallos del LLM ya caen dentro del nodo en la alternativa determinista
   (ADR-0004) y un error de contrato se eleva como no reintentable. La delegación usa un `messageId` fijado por (workflow,
   acción), late con el id de la tarea remota y, al reintentar, primero hace `GetTask` sobre ese id y solo reenvía si `comms`
-  no la conoce; el último de sus cuatro intentos informa la acción como fallida. `propose_ticket` sigue pendiente (PR 7–8).
+  no la conoce; el último de sus cuatro intentos informa la acción como fallida. El worker limita la retención de latidos
+  del SDK a 1 s (por defecto, 0,8 × el timeout de latido: 16 s) y el primer latido periódico sale a los 2 s, así que el
+  id de un envío rápido es el primer latido y llega al servidor en menos de un segundo: un worker muerto justo después del
+  envío deja el id para el reintento. Si muere durante el envío
+  (antes de conocer el id), el reintento reenvía el mismo `messageId` y `comms` responde con los borradores de la primera
+  entrega sin volver a llamar al LLM (`RepeatedMessages`: últimos 256 mensajes en memoria, clave `messageId` + entrada;
+  una repetición en curso espera a la primera). `propose_ticket` sigue pendiente (PR 7–8).
 - **Estado en el workflow**: el estado, con el libro de presupuesto, vive en el workflow; el código del workflow es
   determinista (`workflow.now()`, sin E/S).
 - **Tareas A2A en Postgres**: `SendMessage` valida, arranca o se adjunta al workflow y devuelve la tarea en `working` al
@@ -67,8 +77,19 @@ estado final, el mismo libro de consumo y el mismo orden de pasos, de modo que l
 - **Worker** propio (`diagnosis-worker`, misma imagen) y Temporal Server 1.32.2 sobre Postgres con visibilidad SQL, sin
   Elasticsearch, en el mismo Compose. `MESH_FAULT_POINT` (`worker.after:<nodo>`, `delegation.after_send`) detiene el worker
   en un punto como si el proceso hubiera muerto; solo se admite con `MESH_ENV=local|test`.
+- **Fin de la ejecución**: completada, fallida (error de contrato o reintentos agotados) o cancelada, el workflow publica
+  el estado final a todos sus seguidores, también a los que se adjuntan mientras lo escribe. Una ejecución terminada a la
+  fuerza (`terminate`) no ejecuta código y deja sus tareas en `working` hasta el reconciliador de la PR 14.
 - **Revisión humana (PR 7)**: el hueco queda en el workflow entre `plan_actions`/`delegate_drafts` y `report`, donde un
   Update con validador esperará la aprobación.
+- **Cambios del workflow**: el código que corre en el workflow es `workflow.py` y, de `graph.py`, `route_after_plan`,
+  `delegate_all`, `_action` y `_PENDING_AGENT`; cambiar lo que deciden es cambiar el workflow. Los historiales de
+  `tests/workflow/histories/` (cada escenario, plan sin acciones, tarea adjunta antes y a mitad, fallo por contrato y
+  cancelación) se repiten en cada `make ci`. Un cambio que deja de repetirlos se hace con `workflow.patched("<id>")`: la
+  rama nueva bajo `if workflow.patched(...)` y la vieja en el `else` mientras queden ejecuciones abiertas que la usaron;
+  se graban historiales nuevos (`python -m tests.workflow.record_histories`) conservando los viejos, se despliega, y
+  cuando ya no quedan ejecuciones abiertas de antes (o ha pasado la retención de 72 h) se cambia a
+  `workflow.deprecate_patch("<id>")`, se borra la rama vieja y, en otro despliegue, la llamada.
 
 ## Alternativas
 
@@ -94,8 +115,12 @@ estado final, el mismo libro de consumo y el mismo orden de pasos, de modo que l
   grabados en `tests/workflow/histories/` (regenerados con `python -m tests.workflow.record_histories`) fallan en cuanto un
   cambio deja de ser determinista, y ese cambio necesitará versionado de workflows.
 - El `ActiveTask` del SDK de cada tarea queda en memoria del servidor hasta su reinicio, porque el estado terminal lo
-  escribe el workflow y no el ejecutor del SDK; para el volumen previsto es despreciable y un reinicio lo limpia sin perder
-  tareas.
+  escribe el workflow y no el ejecutor del SDK, y `a2a-sdk` 1.3.0 no ofrece una forma pública de soltarlo (solo un
+  método privado del registro). Medido: unos 38 KB y dos tareas asyncio por tarea A2A (1000 tareas: +37 MiB con el
+  almacén en memoria del test); con el límite de 320 MiB son miles de incidencias, y un reinicio lo limpia sin perder
+  tareas. Seguimiento en `docs/progress.md`.
+- Las escrituras del almacén se prueban en carrera contra el Postgres de `docker/versions.env` (los tests de SQLite
+  usan `BEGIN IMMEDIATE`, porque SQLite ignora `FOR UPDATE`).
 - El servidor de pruebas de Temporal (`temporal-test-server`, unos 85 MB) lo descarga el SDK en `.local/temporal`
   (`MESH_TEMPORAL_TEST_DIR`); la CI lo cachea por `uv.lock`.
 - Las variables de las contraseñas (`TEMPORAL_DB_PASSWORD`, `TEMPORAL_VISIBILITY_DB_PASSWORD`,

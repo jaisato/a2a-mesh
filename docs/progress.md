@@ -111,9 +111,21 @@ con un temporizador de más los rompe). Tareas A2A en Postgres con escrituras mo
 `diagnosis-agent` 153 MiB de 320, `diagnosis-worker` 163 de 320, `postgres` 119 de 256, `temporal` 106 de 320,
 `temporal-ui` 8 de 96.
 
+Revisión de la PR 6 (#9): escrituras del almacén probadas en carrera contra Postgres 17.11 (30 rondas de cinco
+escritores) y SQLite con `BEGIN IMMEDIATE`; el id de la tarea remota llega al servidor en menos de 1,5 s (latidos del SDK
+limitados a 1 s); `comms` responde a un `messageId` repetido con los borradores de la primera entrega sin llamar al LLM;
+los seguidores viajan como ids; fallo y cancelación llegan a todos los seguidores; 10 historiales grabados (cada
+escenario, plan sin acciones, adjunta antes y a mitad, fallo por contrato, cancelación).
+
 Limitaciones de la PR 6 del plan: sin notificaciones push (el SDK tiene almacén en base de datos, pero sin OAuth2 sería un
 SSRF; llegan con la PR 9); el `ActiveTask` en memoria del SDK de cada tarea dura hasta el reinicio del servidor porque el
-estado terminal lo escribe el workflow; las contraseñas de Postgres se fijan al crear el volumen; el servidor de pruebas de
+estado terminal lo escribe el workflow y `a2a-sdk` 1.3.0 no tiene forma pública de soltarlo: medido, unos 38 KB y dos
+tareas asyncio por tarea (1000 tareas, +37 MiB), así que `diagnosis-agent` (320 MiB) aguanta miles de incidencias entre
+reinicios, que no pierden tareas (seguimiento: soltarlos cuando el SDK lo permita o reiniciar por memoria en la PR 15);
+la deduplicación dura la retención del namespace (72 h), después la misma incidencia abre una ejecución nueva; la
+memoria de `messageId` de `comms` es de proceso (256 mensajes) y se pierde si `comms` se reinicia entre el envío y el
+reintento (idempotencia durable por acción en la PR 14); una ejecución terminada a la fuerza deja sus tareas en
+`working` hasta el reconciliador de la PR 14; las contraseñas de Postgres se fijan al crear el volumen; el servidor de pruebas de
 Temporal (unos 85 MB) se descarga en `.local/temporal`; el frontend de Temporal no tiene autorizador (solo red de Compose y
 loopback en local) hasta la PR 9; dos stacks de worktrees distintos comparten las etiquetas de imagen
 `a2a-mesh/python:local` y `a2a-mesh/comms-agent:local`, así que no deben construirse a la vez.

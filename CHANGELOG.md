@@ -24,9 +24,13 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 - `MESH_FAULT_POINT` (`worker.after:<nodo>`, `delegation.after_send`), rechazado fuera de `MESH_ENV=local|test`, y
   `make resume-check` (también en `integration.yml`): mata el worker tras `diagnose` y exige que la incidencia termine con
   un solo juego de borradores y sin repetir ninguna actividad con LLM.
+- `comms-agent` responde a un `messageId` repetido con la misma entrada con los borradores de su primera entrega, sin
+  volver a llamar al LLM (`RepeatedMessages`, últimos 256 mensajes; una repetición en curso espera a la primera).
 - Tests de workflow con el servidor de pruebas de Temporal: equivalencia de trayectorias con el ejecutor en proceso en los
   cinco escenarios, deduplicación, suelo de presupuesto, worker muerto y sustituido, delegación reanudada por `GetTask`,
-  error de contrato sin reintento y repetición determinista de historiales grabados en `tests/workflow/histories/`.
+  error de contrato sin reintento, cancelación publicada a los seguidores, id de la tarea remota en el servidor en menos de
+  1,5 s y repetición determinista de 10 historiales grabados en `tests/workflow/histories/` (plan sin acciones, tarea
+  adjunta a mitad, fallo y cancelación incluidos); escrituras del almacén en carrera contra Postgres 17.11.
 - `diagnosis-agent` (PR 5 del plan): servidor A2A v1.0 con `a2a-sdk` 1.3.0 (JSON-RPC, skill `diagnose_incident`), tarjeta
   firmada al arrancar (ES256, `kid` RFC 7638, JWKS en `/.well-known/jwks.json`), rechazo sin `A2A-Version: 1.x` con un
   error que no repite el valor, entrada `diagnose-incident-input.v1` validada sin devolverla y un artefacto por contrato
