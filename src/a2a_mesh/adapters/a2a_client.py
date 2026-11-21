@@ -5,7 +5,9 @@ it builds the transport itself instead of letting ``ClientFactory`` pick the 0.3
 for a card that advertises it; the registry only hands out 1.x interfaces anyway. One call sends
 one ``DataPart`` validated against the skill's input contract, waits for a terminal task state
 within a timeout, validates every returned artifact against the output contract and reads the
-agent's ``mesh.usage`` (``usage.v1``) from the task metadata.
+agent's ``mesh.usage`` (``usage.v1``) from the task metadata. A caller that recorded the remote task
+id (a retried Temporal activity) passes it back: the client then follows that task with ``GetTask``
+and only sends the message again if the agent does not know it.
 """
 
 import asyncio
@@ -29,7 +31,7 @@ from a2a.types import (
     TaskState,
 )
 from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
-from a2a.utils.errors import A2AError
+from a2a.utils.errors import A2AError, TaskNotFoundError
 from google.protobuf import json_format, struct_pb2
 
 from a2a_mesh.contracts import ContractError, validate
@@ -100,6 +102,14 @@ def from_struct(message: struct_pb2.Value | struct_pb2.Struct) -> Any:
     return _integral(json_format.MessageToDict(message))
 
 
+async def _known(transport: JsonRpcTransport, task_id: str) -> Task | None:
+    """The remote task, or None when the agent does not know it (it never received the message)."""
+    try:
+        return await transport.get_task(GetTaskRequest(id=task_id))
+    except TaskNotFoundError:
+        return None
+
+
 class A2AClient:
     """One ``httpx`` client with the version header pinned, shared by every delegation."""
 
@@ -132,7 +142,10 @@ class A2AClient:
         input_contract: str,
         output_contract: str,
         message_id: str,
+        task_id: str | None = None,
+        on_task: Callable[[str], Awaitable[None]] | None = None,
     ) -> Delegation:
+        """Send (or resume ``task_id``) and wait; ``on_task`` hears the remote task id first."""
         validate(input_contract, payload)  # our own input: a violation here is a bug, not the agent
         transport = JsonRpcTransport(self._http, endpoint.card, endpoint.url, is_shared_httpx=True)
         request = SendMessageRequest(
@@ -145,10 +158,20 @@ class A2AClient:
             configuration=SendMessageConfiguration(accepted_output_modes=[_JSON]),
         )
         deadline = self._clock() + self._timeout
-        response = await self._guard(endpoint, lambda: transport.send_message(request), deadline)
-        if not response.HasField("task"):
-            raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
-        task = response.task
+        task = None
+        if task_id is not None:
+            task = await self._guard(
+                endpoint, functools.partial(_known, transport, task_id), deadline
+            )
+        if task is None:
+            response = await self._guard(
+                endpoint, lambda: transport.send_message(request), deadline
+            )
+            if not response.HasField("task"):
+                raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
+            task = response.task
+        if on_task is not None:
+            await on_task(task.id)
         while task.status.state not in _TERMINAL:
             if self._clock() >= deadline:
                 raise AgentUnavailable(f"{endpoint.name} did not finish {skill} in time")

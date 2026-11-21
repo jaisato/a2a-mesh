@@ -227,3 +227,62 @@ async def test_no_call_starts_after_the_deadline(payload: dict[str, Any]) -> Non
     with pytest.raises(AgentUnavailable, match="in time"):
         await _call(client, _endpoint(), payload)
     assert seen == []
+
+
+@pytest.mark.anyio
+async def test_a_recorded_task_is_followed_instead_of_sending_again(
+    payload: dict[str, Any],
+) -> None:
+    fake = FakeComms()
+    transport = fake.transport()
+    client = A2AClient(transport=transport, poll_seconds=0)
+    endpoint = await comms_endpoint(fake, transport)
+    heard: list[str] = []
+
+    async def record(task_id: str) -> None:
+        heard.append(task_id)
+
+    first = await client.call(
+        endpoint,
+        "draft_notice",
+        payload,
+        input_contract="draft-notice-input.v1",
+        output_contract="notice-draft.v1",
+        message_id="msg-1",
+        on_task=record,
+    )
+    again = await client.call(
+        endpoint,
+        "draft_notice",
+        payload,
+        input_contract="draft-notice-input.v1",
+        output_contract="notice-draft.v1",
+        message_id="msg-1",
+        task_id=heard[0],
+        on_task=record,
+    )
+    await client.aclose()
+
+    assert len(fake.requests) == 1  # the retry found the task: nothing was sent twice
+    assert heard == [first.task_id, first.task_id]
+    assert again.outputs == first.outputs
+
+
+@pytest.mark.anyio
+async def test_an_unknown_recorded_task_is_sent_again(payload: dict[str, Any]) -> None:
+    fake = FakeComms()
+    transport = fake.transport()
+    client = A2AClient(transport=transport, poll_seconds=0)
+    result = await client.call(
+        await comms_endpoint(fake, transport),
+        "draft_notice",
+        payload,
+        input_contract="draft-notice-input.v1",
+        output_contract="notice-draft.v1",
+        message_id="msg-1",
+        task_id="never-received",
+    )
+    await client.aclose()
+
+    assert len(fake.requests) == 1
+    assert result.task_id != "never-received"
