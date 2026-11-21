@@ -7,6 +7,37 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ### Added
 
+- Consola HITL de operadores y tablón público (PR 7b del plan, ADR-0009): servicio `console` (`a2a_mesh.console`,
+  FastAPI 0.162.1 + Jinja2 3.1.6 + HTMX 2.0.11 vendored sin CDN + Authlib 1.9.5) con login OIDC Authorization Code + PKCE
+  S256 contra Keycloak, validación estricta de `iss`/`aud`/`exp`/`nonce`/`alg` (fijado a `RS256`), roles desde el access
+  token (`incident-approver` e `incident-viewer`, acceso denegado por defecto), sesiones en Postgres (`mesh_console`) con
+  cookie opaca hasheada, rotación al iniciar sesión, caducidad inactiva y absoluta, protección CSRF por token sincronizador
+  en cada `POST` y *RP-initiated logout*.
+- Interfaz de operación y revisión humana: listado de incidencias por A2A `ListTasks` con filtros por estado y paginación,
+  formulario de creación de incidencias desde los escenarios grabados (solo `incident-approver`), detalle con línea temporal
+  en vivo (SSE sondeando `GetTask` + fragmentos HTMX), revisión por acción (aprobar, editar título/cuerpo de aviso o
+  prioridad/título/descripción de ticket, rechazar con comentario) reconstruyendo siempre el payload final en servidor desde
+  `review-request.v1` y acuñando un JWS ES256 (`iss: "mesh-console"`, `exp <= 10 min`, `jti` UUIDv4) con la clave privada
+  exclusiva de la consola (`.local/keys/console-approver.pem`, publicada en `/.well-known/jwks.json`).
+- Tablón público `/avisos` sin login: renderiza en servidor `GET /public/notices` de `comms-agent`, escapado en HTML, sin
+  enlaces dentro de los avisos y con la etiqueta de transparencia IA del art. 50 visible; CSP estricta sin scripts ni
+  estilos en línea (`frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`).
+- Auditoría encadenada en `mesh_console` (`a2a_mesh.console.audit`, `a2a_mesh.console.migrations`): tabla `audit_events`
+  con cadena SHA-256 sobre RFC 8785 (JCS), triggers de Postgres que bloquean `UPDATE`/`DELETE`/`TRUNCATE` y verifican
+  secuencia y hash en `BEFORE INSERT`, eventos `auth_login`, `auth_logout`, `incident_submitted`, `review_shown`,
+  `decision_submitted` y `decision_rejected` (nunca tokens ni `jti` en claro), y verificación con `mesh-audit-verify` /
+  `scripts/verify-audit-chain.py` / `make audit-chain-verify`.
+- Keycloak 26.8.2 (`quay.io/keycloak/keycloak:26.8.2-0`, digest fijado en `docker/versions.env`) en modo producción
+  (`start --optimized --import-realm`) sobre Postgres (`keycloak`, rol propio), realm `docker/keycloak/realm-mesh.json` sin
+  usuarios ni secretos, cliente confidencial `console` con PKCE S256 obligatorio y protección contra fuerza bruta, y
+  `scripts/keycloak-users.sh` (`make keycloak-users`) para crear `approver` y `viewer` en local con contraseñas en
+  `.env.local`.
+- Custodia de claves en `make keys` y Compose: `.local/keys/console-approver.jwks.json` (solo clave de consola, montado en
+  `compose.yaml`) y `.local/keys/approver-local.jwks.json` (consola + clave de test marcada `mesh_test_only`, montado en
+  `compose.local.yaml` y rechazado fuera de `local`/`test` por Python, Go y Java); puertos locales parametrizables
+  (`MESH_CONSOLE_PORT`, `MESH_KEYCLOAK_PORT`); `scripts/check-console.py` (`make check-console`) conectado a
+  `.github/workflows/integration.yml`.
+
 - Revisión humana en el workflow (PR 7a del plan, ADR-0007): las ejecuciones nuevas (`workflow.patched("hitl-review")`)
   delegan `propose_ticket` en `ops`, publican la tarea en `TASK_STATE_INPUT_REQUIRED` con un `review-request.v1` y esperan
   el Update `review(review-submission.v1)`. Su validador rechaza, antes de que nada entre en el historial, una revisión
