@@ -1,4 +1,8 @@
-"""IncidentResponseWorkflow on the test server: trajectories, dedupe, budget, faults, resume."""
+"""IncidentResponseWorkflow on the test server: trajectories, dedupe, budget, faults, resume.
+
+Every run here closes its human review by rejecting everything (``finish_review``); the review
+itself is tested in test_review.py and test_review_properties.py.
+"""
 
 import asyncio
 import json
@@ -24,9 +28,11 @@ from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from tests.support.fake_comms import FakeComms
+from tests.support.fake_ops import FakeOps
 from tests.support.graph import SCENARIOS, make_deps
 from tests.support.temporal import (
     counting_model,
+    finish_review,
     fresh_incident,
     request_for,
     running_worker,
@@ -44,6 +50,32 @@ def _queue() -> str:
 
 def _json(state: IncidentState) -> Any:
     return json.loads(json.dumps(state))
+
+
+# What the in-process graph (the reference executor, without review) and the workflow share.
+SHARED = (
+    "request",
+    "budget_limit",
+    "input_flags",
+    "tool_results",
+    "diagnosis",
+    "diagnosis_source",
+    "plan",
+    "plan_source",
+    "policy_drops",
+    "drafts",
+    "usage",
+    "llm_calls",
+)
+
+
+def _shared(state: Any) -> dict[str, Any]:
+    return {key: state[key] for key in SHARED if key in state}
+
+
+def _deps(comms: FakeComms | None = None, **kwargs: Any) -> Any:
+    """The doubles with both agents, as compose runs them."""
+    return make_deps(comms or FakeComms(), ops=FakeOps(), **kwargs)
 
 
 async def _completed(store: TaskStateStore, task_id: str) -> dict[str, Any]:
@@ -81,21 +113,22 @@ def _llm_attempts(attempts: list[tuple[str, int]]) -> list[tuple[str, int]]:
 async def test_every_scenario_follows_the_in_process_trajectory(
     env: WorkflowEnvironment, store: TaskStateStore, name: str
 ) -> None:
-    """Same final state, ledger and order of steps as the LangGraph executor: no topology drift."""
+    """Same state, ledger and order of steps as the LangGraph executor up to the review."""
     request = request_for(fresh_incident(name))
     expected, finished = await InProcessRunner(make_deps(FakeComms())).run(request)
     model, queue, ref = counting_model(), _queue(), task_ref()
-    deps = make_deps(FakeComms(), model=model)
+    deps = _deps(model=model)
     async with running_worker(env.client, deps, store, task_queue=queue):
         runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
         wid = await runner.start(request, ref)
-        outcome = await env.client.get_workflow_handle(wid).result()
+        outcome = await finish_review(env, runner, store, wid, ref["task_id"])
 
-    assert outcome["state"] == _json(expected)
-    assert outcome["state"]["steps"] == finished
+    state = outcome["state"]
+    assert _shared(state) == _shared(_json(expected))
+    assert [step for step in state["steps"] if step != "review"] == finished
     assert len(model.calls) == expected["llm_calls"]
     artifacts = await _completed(store, ref["task_id"])
-    assert list(artifacts) == [n for n, _, _ in IncidentResult.from_state(expected).artifacts()]
+    assert list(artifacts) == [n for n, _, _ in IncidentResult.from_state(state).artifacts()]
     task = await store.get(ref["task_id"], CONTEXT)
     assert task is not None
     assert from_struct(task.metadata)["mesh.usage"] == IncidentResult.from_state(expected).usage
@@ -107,14 +140,13 @@ async def test_a_repeated_incident_runs_once(
 ) -> None:
     request = request_for(fresh_incident("renfe-r1-infrastructure"))
     model, queue = counting_model(), _queue()
-    deps = make_deps(FakeComms(), model=model)
+    deps = _deps(model=model)
     runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
     first, second, late = task_ref(), task_ref(), task_ref()
-
     wid = await runner.start(request, first)  # no worker yet: the run waits for one
     assert await runner.start(request, second) == wid  # attaches to the running workflow
     async with running_worker(env.client, deps, store, task_queue=queue):
-        await env.client.get_workflow_handle(wid).result()
+        await finish_review(env, runner, store, wid, second["task_id"])
     assert await runner.start(request, late) == wid  # closed: completed from its result
 
     assert wid == workflow_id(request["incident"]["incident_id"])
@@ -130,13 +162,12 @@ async def test_below_the_budget_floor_every_llm_step_falls_back(
 ) -> None:
     request = request_for(fresh_incident("renfe-r1-infrastructure"))
     request["budget"] = {"remaining_tokens": load_policy().llm_call_floor_tokens - 1}
-    model, queue = counting_model(), _queue()
-    deps = make_deps(FakeComms(), model=model)
+    model, queue, ref = counting_model(), _queue(), task_ref()
+    deps = _deps(model=model)
     async with running_worker(env.client, deps, store, task_queue=queue):
-        wid = await TemporalRunner(env.client, store, deps.policy, task_queue=queue).start(
-            request, task_ref()
-        )
-        state = (await env.client.get_workflow_handle(wid).result())["state"]
+        runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
+        wid = await runner.start(request, ref)
+        state = (await finish_review(env, runner, store, wid, ref["task_id"]))["state"]
 
     assert model.calls == []
     assert (state["diagnosis_source"], state["plan_source"], state["llm_calls"]) == (
@@ -154,7 +185,7 @@ async def test_a_killed_worker_is_replaced_without_repeating_completed_nodes(
     request = request_for(fresh_incident("renfe-r1-infrastructure"))
     expected, _ = await InProcessRunner(make_deps(FakeComms())).run(request)
     first, second, queue, ref = counting_model(), counting_model(), _queue(), task_ref()
-    deps = make_deps(FakeComms(), model=first)
+    deps = _deps(model=first)
     runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
     async with running_worker(
         env.client, deps, store, fault="worker.after:diagnose", task_queue=queue
@@ -163,9 +194,8 @@ async def test_a_killed_worker_is_replaced_without_repeating_completed_nodes(
         await wait_for(store, ref["task_id"], "diagnose finished")
     # The first worker is gone with plan_actions stuck in it; a new one takes over.
     async with running_worker(env.client, replace(deps, model=second), store, task_queue=queue):
-        outcome = await env.client.get_workflow_handle(wid).result()
-
-    assert outcome["state"] == _json(expected)
+        outcome = await finish_review(env, runner, store, wid, ref["task_id"])
+    assert _shared(outcome["state"]) == _shared(_json(expected))
     assert first.calls == ["gather_context", "gather_context", "diagnose"]
     assert second.calls == ["plan_actions"]  # nothing completed was paid again
     attempts = _llm_attempts(await _attempts(env, wid))
@@ -174,7 +204,9 @@ async def test_a_killed_worker_is_replaced_without_repeating_completed_nodes(
         "diagnose",
         "plan_actions",
         "delegate_notice",
-        "report",
+        "delegate_ticket",
+        "open_review",
+        "report_reviewed",
     ]
     assert attempts[:2] == [("gather_context", 1), ("diagnose", 1)]
     await _completed(store, ref["task_id"])
@@ -186,7 +218,7 @@ async def test_a_retried_delegation_follows_the_sent_task_instead_of_sending_aga
 ) -> None:
     request = request_for(fresh_incident("renfe-r1-infrastructure"))
     comms, queue, ref = FakeComms(), _queue(), task_ref()
-    deps = make_deps(comms, model=counting_model())
+    deps = _deps(comms, model=counting_model())
     runner = TemporalRunner(env.client, store, deps.policy, task_queue=queue)
     async with running_worker(
         env.client, deps, store, fault="delegation.after_send", task_queue=queue
@@ -198,10 +230,9 @@ async def test_a_retried_delegation_follows_the_sent_task_instead_of_sending_aga
         await asyncio.sleep(0.2)  # let the worker heartbeat the remote task id
     replacement = replace(deps, model=counting_model())
     async with running_worker(env.client, replacement, store, task_queue=queue):
-        state = (await env.client.get_workflow_handle(wid).result())["state"]
-
+        state = (await finish_review(env, runner, store, wid, ref["task_id"]))["state"]
     assert len(comms.requests) == 1  # the retry found the task with GetTask
-    assert [a["status"] for a in state["actions"]] == ["drafted", "pending_agent"]
+    assert [a["status"] for a in state["actions"]] == ["drafted", "proposed"]
     assert ("delegate_notice", 2) in await _attempts(env, wid)
     artifacts = await _completed(store, ref["task_id"])
     assert {"notice-draft-ca", "notice-draft-es"} <= set(artifacts)
@@ -281,13 +312,12 @@ async def test_a_transient_failure_escaping_a_node_is_retried(
         return original(actions)
 
     policy.filter_actions = flaky  # type: ignore[method-assign]
-    queue = _queue()
-    deps = make_deps(FakeComms(), model=counting_model(), policy=policy)
+    queue, ref = _queue(), task_ref()
+    deps = _deps(model=counting_model(), policy=policy)
     async with running_worker(env.client, deps, store, task_queue=queue):
-        wid = await TemporalRunner(env.client, store, policy, task_queue=queue).start(
-            request, task_ref()
-        )
-        state = (await env.client.get_workflow_handle(wid).result())["state"]
+        runner = TemporalRunner(env.client, store, policy, task_queue=queue)
+        wid = await runner.start(request, ref)
+        state = (await finish_review(env, runner, store, wid, ref["task_id"]))["state"]
 
     assert len(calls) == 2
     assert state["plan_source"] == "llm"

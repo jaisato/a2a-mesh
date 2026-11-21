@@ -12,6 +12,7 @@ and only sends the message again if the agent does not know it.
 
 import asyncio
 import functools
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ from a2a_mesh.contracts import ContractError, validate
 from a2a_mesh.registry import AgentEndpoint
 
 __all__ = [
+    "REASON_METADATA_KEY",
     "SKILL_METADATA_KEY",
     "USAGE_METADATA_KEY",
     "A2AClient",
@@ -51,6 +53,8 @@ __all__ = [
 
 SKILL_METADATA_KEY: Final = "mesh.skill"
 USAGE_METADATA_KEY: Final = "mesh.usage"
+REASON_METADATA_KEY: Final = "mesh.reason"
+_REASON: Final = re.compile(r"[a-z][a-z0-9_]{0,63}")  # a code, never free text the agent echoes
 _JSON: Final = "application/json"
 _TERMINAL: Final = frozenset(
     {
@@ -69,7 +73,14 @@ class AgentUnavailable(Exception):  # noqa: N818 - the delegation error names of
 
 
 class AgentRejected(Exception):  # noqa: N818 - the delegation error names of the design
-    """The agent answered with an A2A error or ended the task in a non-completed state."""
+    """The agent answered with an A2A error or ended the task in a non-completed state.
+
+    ``reason`` is the agent's fixed reason code (task metadata ``mesh.reason``) when it sent one.
+    """
+
+    def __init__(self, message: str, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class InvalidAgentOutput(Exception):  # noqa: N818 - the delegation error names of the design
@@ -171,8 +182,11 @@ class A2AClient:
             poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id))
             task = await self._guard(endpoint, poll, deadline)
         if task.status.state != TaskState.TASK_STATE_COMPLETED:
+            reason = self._reason(task)
             raise AgentRejected(
                 f"{endpoint.name} ended {skill} as {TaskState.Name(task.status.state)}"
+                + (f": {reason}" if reason else ""),
+                reason,
             )
         return Delegation(
             task.id, self._outputs(endpoint, task, output_contract), self._usage(task)
@@ -262,6 +276,12 @@ class A2AClient:
         if not outputs:
             raise InvalidAgentOutput(f"{endpoint.name} returned no artifacts")
         return tuple(outputs)
+
+    @staticmethod
+    def _reason(task: Task) -> str | None:
+        metadata = from_struct(task.metadata) if task.HasField("metadata") else {}
+        reason = metadata.get(REASON_METADATA_KEY)
+        return reason if isinstance(reason, str) and _REASON.fullmatch(reason) else None
 
     @staticmethod
     def _usage(task: Task) -> dict[str, Any] | None:

@@ -87,6 +87,43 @@ func portContract(t *testing.T, shape portShape, fresh func(t *testing.T) store)
 			t.Fatalf("again = %+v, %v; first %+v", again, err, first)
 		}
 	})
+	t.Run("an expired approval finds only what its jti opened for exactly that payload", func(t *testing.T) {
+		s := fresh(t)
+		req := approved(t, "infrastructure", payloadA, jti1)
+		if _, err := s.Redelivered(t.Context(), jti1, payloadA, req.Proposal); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("before any open: %v, want ErrNotFound", err)
+		}
+		first, _ := s.Open(t.Context(), req)
+		again, err := s.Redelivered(t.Context(), jti1, payloadA, req.Proposal)
+		if err != nil || again != first {
+			t.Fatalf("again = %+v, %v; first %+v", again, err, first)
+		}
+		otherCategory := approved(t, "weather", payloadB, jti2)
+		if _, err := s.Open(t.Context(), otherCategory); err != nil {
+			t.Fatal(err)
+		}
+		conflicting := approved(t, "infrastructure", payloadB, jti3)
+		conflicting.Proposal.Title = "conflicting title"
+		if _, err := s.Open(t.Context(), conflicting); !errors.Is(err, ErrConflict) {
+			t.Fatalf("conflicting open = %v, want ErrConflict", err)
+		}
+		for name, lookup := range map[string]struct {
+			jti, payload string
+			proposal     contracts.TicketProposal
+		}{
+			"another payload":             {jti1, payloadB, req.Proposal},
+			"another jti":                 {jti2, payloadA, req.Proposal},
+			"another external_ref":        {jti1, payloadA, otherCategory.Proposal},
+			"rejected conflicting ticket": {jti3, payloadB, conflicting.Proposal},
+		} {
+			if _, err := s.Redelivered(t.Context(), lookup.jti, lookup.payload, lookup.proposal); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("%s: %v, want ErrNotFound", name, err)
+			}
+		}
+		if s.count(t) != 2 {
+			t.Fatalf("a lookup opened something: %d tickets", s.count(t))
+		}
+	})
 	t.Run("a second approval of the same proposal returns the same ticket", func(t *testing.T) {
 		s := fresh(t)
 		first, _ := s.Open(t.Context(), approved(t, "infrastructure", payloadA, jti1))
@@ -305,6 +342,9 @@ func TestPostgresPort(t *testing.T) {
 		}
 		if _, err := p.Get(t.Context(), payloadA); err == nil || errors.Is(err, ErrNotFound) {
 			t.Fatalf("a closed pool must fail the get: %v", err)
+		}
+		if _, err := p.Redelivered(t.Context(), jti1, payloadA, approved(t, "other", payloadA, jti1).Proposal); err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("a closed pool must fail redelivered: %v", err)
 		}
 	})
 }

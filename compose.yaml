@@ -47,8 +47,18 @@ services:
       MESH_LLM_BASE_URL: ${MESH_LLM_BASE_URL:-}
       MESH_LLM_API_KEY: ${MESH_LLM_API_KEY:-}
       MESH_LLM_MODEL: ${MESH_LLM_MODEL:-fake-llm}
+      # publish_notice (PR 7): approvals verify against this pinned JWKS; the notice board lives in
+      # its own database (empty URL: in memory, local and test only).
+      MESH_APPROVAL_JWKS_FILE: /run/secrets/approval_jwks
+      MESH_NOTICE_DATABASE_URL: jdbc:postgresql://postgres:5432/mesh_comms
+      MESH_NOTICE_DATABASE_USER: mesh_comms
+      MESH_NOTICE_DATABASE_PASSWORD: ${MESH_COMMS_DB_PASSWORD:?run make bootstrap}
     secrets:
       - comms_agent_signing_key
+      - approval_jwks
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "java", "-Xmx16m", "-Xss256k", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
              "-cp", "/app/app.jar", "com.jasato.mesh.comms.HealthCheck"]
@@ -72,14 +82,16 @@ services:
       OPS_AGENT_ADDR: ":8080"
       MESH_AGENT_PUBLIC_URL: http://ops-agent:8080
       MESH_AGENT_SIGNING_KEY_PATH: /run/secrets/ops_agent_signing_key
-      MESH_APPROVAL_JWKS_FILE: /run/secrets/ops_approval_jwks
-      # Empty selects the in-memory store (local and test only). The Postgres store takes a URL
-      # here (postgres://user:password@host:5432/db); compose gets a database for ops once the
-      # stack's Postgres service exists (PR 6).
-      MESH_TICKET_DATABASE_URL: ${MESH_TICKET_DATABASE_URL:-}
+      MESH_APPROVAL_JWKS_FILE: /run/secrets/approval_jwks
+      # The Postgres ticket store, in its own database with its own role (an empty URL would select
+      # the in-memory store, local and test only). The password is hex, so it is URL-safe.
+      MESH_TICKET_DATABASE_URL: postgres://mesh_ops:${MESH_OPS_DB_PASSWORD:?run make bootstrap}@postgres:5432/mesh_ops
     secrets:
       - ops_agent_signing_key
-      - ops_approval_jwks
+      - approval_jwks
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/ops-agent", "-healthcheck"]
       interval: 10s
@@ -111,8 +123,8 @@ services:
       start_period: 20s
       retries: 3
 
-  # One role and one database per service, created by docker/postgres/init.sh on an empty volume
-  # only; POSTGRES_PASSWORD is the superuser's and no service uses it.
+  # One role and one database per service, created by the postgres-init job below;
+  # POSTGRES_PASSWORD is the superuser's and no service uses it.
   postgres:
     <<: *hardened
     image: ${POSTGRES_IMAGE:?pass --env-file docker/versions.env (use make)}
@@ -121,23 +133,43 @@ services:
     mem_limit: 256m  # about 126 MiB in use, idle, after both schemas
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make bootstrap}
-      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
-      TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
-      MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
     tmpfs:
       - /tmp:size=64m,mode=1777
       # The Unix socket directory; the data lives in the volume.
       - /var/run/postgresql:size=1m,uid=999,gid=999,mode=0755
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
     healthcheck:
-      # Over TCP: while init.sh runs, the temporary server listens on the Unix socket only.
+      # Over TCP: while initdb runs, the temporary server listens on the Unix socket only.
       test: ["CMD", "pg_isready", "--host", "127.0.0.1", "--username", "postgres", "--dbname", "postgres"]
       interval: 5s
       timeout: 5s
       start_period: 30s
       retries: 5
+
+  # One-shot, on every `up`: creates the missing service roles and databases and sets every
+  # password from .env.local (docker/postgres/init.sh, idempotent), then exits.
+  postgres-init:
+    <<: *hardened
+    image: ${POSTGRES_IMAGE:?pass --env-file docker/versions.env (use make)}
+    user: "999:999"
+    restart: "no"
+    command: ["bash", "/opt/mesh/init.sh"]
+    mem_limit: 32m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run make bootstrap}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
+      TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
+      MESH_DIAGNOSIS_DB_PASSWORD: ${MESH_DIAGNOSIS_DB_PASSWORD:?run make bootstrap}
+      MESH_COMMS_DB_PASSWORD: ${MESH_COMMS_DB_PASSWORD:?run make bootstrap}
+      MESH_OPS_DB_PASSWORD: ${MESH_OPS_DB_PASSWORD:?run make bootstrap}
+    volumes:
+      - ./docker/postgres/init.sh:/opt/mesh/init.sh:ro
 
   # One-shot: creates or upgrades Temporal's two schemas (docker/temporal/schema.sh), then exits.
   temporal-schema:
@@ -147,8 +179,8 @@ services:
     command: ["sh", "/opt/mesh/schema.sh"]
     mem_limit: 64m  # peaks at about 34 MiB
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
     environment:
       TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?run make bootstrap}
       TEMPORAL_VISIBILITY_DB_PASSWORD: ${TEMPORAL_VISIBILITY_DB_PASSWORD:?run make bootstrap}
@@ -189,7 +221,7 @@ services:
     restart: "no"
     command: ["sh", "-c", "temporal operator namespace describe --namespace default > /dev/null
               || temporal operator namespace create --namespace default --retention 72h"]
-    mem_limit: 32m  # peaks at about 16 MiB
+    mem_limit: 128m  # one-shot; the temporal CLI binary is ~120 MB and thrashes page cache at 32m
     depends_on:
       temporal:
         condition: service_healthy
@@ -206,8 +238,8 @@ services:
     command: ["diagnosis-agent"]
     mem_limit: 320m  # about 153 MiB in use after 16 incidents and a restart
     depends_on: &temporal-ready
-      postgres:
-        condition: service_healthy
+      postgres-init:
+        condition: service_completed_successfully
       temporal-namespace:
         condition: service_completed_successfully
     environment:
@@ -234,9 +266,15 @@ services:
         condition: service_healthy
       comms-agent:
         condition: service_healthy
+      ops-agent:
+        condition: service_healthy
     environment:
       <<: *diagnosis-env
       MESH_TRUST_FILE: /run/secrets/mesh_trust
+      # The approver's public JWKS every review approval must verify against (PR 7).
+      MESH_APPROVAL_JWKS_FILE: /run/secrets/approval_jwks
+      # Empty: the review timers of policies.yaml; `make hitl-expiry-check` shortens them.
+      MESH_REVIEW_TIMERS_SECONDS: ${MESH_REVIEW_TIMERS_SECONDS:-}
       MESH_MCP_URL: http://mesh-tools:8080/mcp
       # Offline by default: the scripted fake replays evals/scripts; set the MESH_LLM_* values in
       # .env.local to use an OpenAI-compatible gateway.
@@ -248,6 +286,7 @@ services:
       MESH_FAULT_POINT: ${MESH_FAULT_POINT:-}
     secrets:
       - mesh_trust
+      - approval_jwks
     healthcheck: *python-health
 
 volumes:
@@ -261,9 +300,10 @@ secrets:
     file: .local/keys/diagnosis-agent.pem
   ops_agent_signing_key:
     file: .local/keys/ops-agent.pem
-  # Public JWKS of the console's approval key (PR 7). Absent, the stack does not start: it never
-  # falls back to a test key. compose.local.yaml points it at the test approver of `make keys`.
-  ops_approval_jwks:
+  # Public JWKS of the console's approval key (PR 7b), pinned by ops, comms and the diagnosis
+  # worker. Absent, the stack does not start: it never falls back to a test key.
+  # compose.local.yaml points it at the test approver of `make keys`.
+  approval_jwks:
     file: .local/keys/console-approver.jwks.json
   # Pinned key thumbprints per agent (scripts/write-trust-file.py, run by `make keys`).
   mesh_trust:

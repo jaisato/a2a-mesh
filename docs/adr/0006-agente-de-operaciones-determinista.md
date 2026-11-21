@@ -114,6 +114,14 @@ recibe el primer resultado, el mismo `ticket-ref.v1`, sin abrir nada; con otro p
 efecto nuevo: el token está ligado al hash exacto. Es la regla de toda la malla: la aplican igual el validador del
 Update (PR 7), `comms` y `ops`.
 
+**La reentrega no caduca con el token** (revisión de la PR 7a): si un reintento llega después de `exp` + 60 s y la caducidad
+es el **único** fallo (firma, `kid`, claims, vida, audiencia, rol, skill, acción, incidencia y hash del payload, todo
+válido), el verificador devuelve los claims junto con `approval_expired` y el agente hace una búsqueda **de solo lectura**
+por (`jti`, hash del payload): si ese `jti` ya ejecutó exactamente ese payload, devuelve el primer resultado (`ticket-ref.v1`
+en `ops` con `used_jti`, `legacy_used_jti` o la memoria; `published-notice.v1` en `comms`); si no, `approval_expired`. Sin
+esto, un corte largo dejaba registrado como fallido un efecto que sí había ocurrido. Un token caducado nunca autoriza nada
+nuevo.
+
 `TicketPort.Open` es idempotente por `dedupe_key` y compara **solo el contenido** (`incident_id`, `category`, `priority`,
 `title`, `description` y `affected_lines`, como deduplica `legacy-to-ai` desde su PR #33), no `proposal_id` ni
 `action_id`: el mismo contenido, reentregado, aprobado otra vez (otro `jti`) o propuesto por otra acción, es el mismo
@@ -166,14 +174,15 @@ Los mismos ajustes que `comms`, implementados alrededor de `a2asrv`:
 
 Binario estático sobre `scratch` (sin shell ni gestor de paquetes), uid 10001, raíz de solo lectura y `ops-agent
 -healthcheck` como healthcheck. En `compose.yaml` el JWKS del aprobador es el de la consola
-(`.local/keys/console-approver.jwks.json`, que trae la PR 7): si falta, la pila no arranca y nunca cae a una clave de
+(`.local/keys/console-approver.jwks.json`, que trae la PR 7b): si falta, la pila no arranca y nunca cae a una clave de
 test. Solo `compose.local.yaml` monta la **clave de test** de `make keys` (`.local/keys/approver-test.pem` y su JWKS).
 
 **Marca de clave de test.** `ops` rechaza al arrancar un `MESH_APPROVAL_JWKS_FILE` marcado como de test salvo con
 `MESH_ENV=local` o `test`. Hay dos marcas: una clave del JWKS con el miembro `"mesh_test_only": true` (lo escribe
 `scripts/write-jwks.py --test-only`, como hace `make keys`, y lo lleva el vector de `contracts/fixtures/approval-signing/`),
 y un nombre de fichero con el término `test` separado por `-`, `_` o `.` (`approver-test.jwks.json`). En un contenedor
-el secreto se monta como `/run/secrets/ops_approval_jwks`, así que allí cuenta la marca de la clave; un `kid` no puede
+el secreto se monta como `/run/secrets/approval_jwks` (desde la PR 7a, el mismo para `ops`, `comms` y el worker de
+`diagnosis`), así que allí cuenta la marca de la clave; un `kid` no puede
 llevar la marca porque es la huella RFC 7638.
 
 **Testcontainers.** Los tests del almacén de Postgres levantan un Postgres desechable (`POSTGRES_IMAGE`, fijado por

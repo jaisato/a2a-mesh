@@ -1,0 +1,599 @@
+{
+  "_comment": "TEST-ONLY approver key: the approval verification matrix every verifier must agree on (scripts/gen-approval-vectors.py). Hash `payloads[payload]` with JCS for the binding.",
+  "jwks": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "i4YORA_toBd9PnA2oYoJPyy6Dzf3yK5ZytT4CP7CZwU",
+        "y": "EnFZY1HUWTs1s6hl9AuFbLLRr1fCwNBKizyNL1P26UM",
+        "kid": "TOKmCzl0qMQ0JpE2DAFm6-t0MuVSPPJHIOGNZgi8sMM",
+        "alg": "ES256",
+        "use": "sig",
+        "mesh_test_only": true
+      }
+    ]
+  },
+  "payloads": {
+    "proposal": {
+      "proposal_id": "tkp-r2n-1",
+      "incident_id": "rp-20261120-0742-r2n",
+      "action_id": "act-r2n-ticket",
+      "dedupe_key": "2dec366189df9fb865bfe239eceb2303097389414b16f3a4e8b211b4249dccfd",
+      "category": "infrastructure",
+      "priority": "P2",
+      "title": "Fallo de enclavamiento en Montcada Bifurcació (R2 Nord)",
+      "description": "Retrasos de unos 20 minutos en la R2 Nord desde las 07:35. Revisar el enclavamiento de Montcada Bifurcació.",
+      "affected_lines": [
+        "R2N"
+      ]
+    },
+    "notice": {
+      "notice_id": "ntc-r2n-ca-1",
+      "incident_id": "rp-20261120-0742-r2n",
+      "action_id": "act-r2n-notice",
+      "language": "ca",
+      "title": "R2 Nord: retards de fins a 20 minuts",
+      "body": "Per una avaria a la senyalització entre Montcada i Reixac i Granollers Centre, els trens de l'R2 Nord circulen amb retards de fins a 20 minuts. Disculpeu les molèsties.",
+      "lines": [
+        "R2N"
+      ],
+      "channels": [
+        "web",
+        "app",
+        "station_display"
+      ],
+      "ai_disclosure": {
+        "generated": true,
+        "text": "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
+      },
+      "generated_by": {
+        "agent": "comms-agent",
+        "model": "gemini-2.5-flash"
+      }
+    },
+    "proposal_tampered": {
+      "proposal_id": "tkp-r2n-1",
+      "incident_id": "rp-20261120-0742-r2n",
+      "action_id": "act-r2n-ticket",
+      "dedupe_key": "2dec366189df9fb865bfe239eceb2303097389414b16f3a4e8b211b4249dccfd",
+      "category": "infrastructure",
+      "priority": "P1",
+      "title": "Fallo de enclavamiento en Montcada Bifurcació (R2 Nord)",
+      "description": "Retrasos de unos 20 minutos en la R2 Nord desde las 07:35. Revisar el enclavamiento de Montcada Bifurcació.",
+      "affected_lines": [
+        "R2N"
+      ]
+    },
+    "notice_tampered": {
+      "notice_id": "ntc-r2n-ca-1",
+      "incident_id": "rp-20261120-0742-r2n",
+      "action_id": "act-r2n-notice",
+      "language": "ca",
+      "title": "R2 Nord: retards de fins a 20 minuts",
+      "body": "Tot funciona amb normalitat.",
+      "lines": [
+        "R2N"
+      ],
+      "channels": [
+        "web",
+        "app",
+        "station_display"
+      ],
+      "ai_disclosure": {
+        "generated": true,
+        "text": "Avís redactat amb IA i revisat per una persona abans de publicar-lo."
+      },
+      "generated_by": {
+        "agent": "comms-agent",
+        "model": "gemini-2.5-flash"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "valid open_ticket approval",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "valid publish_notice approval",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LWFwcHJvdmVyIl0sICJhY3QiOiB7ImluY2lkZW50X2lkIjogInJwLTIwMjYxMTIwLTA3NDItcjJuIiwgImFjdGlvbl9pZCI6ICJhY3QtcjJuLW5vdGljZS1jYSIsICJza2lsbCI6ICJwdWJsaXNoX25vdGljZSIsICJwYXlsb2FkX3NoYTI1NiI6ICJkNzk3MWQ0ZjY1ZTg4ZGU5MWQyOWQxMzQ0YjA3ZGMxZmM3ODU5MTE0MzJkMDgyNjAwOTcwOTE0ZmJjODY5YWJjIn19.5lhtEiXU_3fyFb5izSyYXPi-XRtSgmGUdTfno4ADtbDDMQYlg4opBEGqqQtVvYKURp3IivKIeVIWjYH1qkK-Og",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "two audiences, verified by comms",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCIsICJjb21tcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi1ub3RpY2UtY2EiLCAic2tpbGwiOiAicHVibGlzaF9ub3RpY2UiLCAicGF5bG9hZF9zaGEyNTYiOiAiZDc5NzFkNGY2NWU4OGRlOTFkMjlkMTM0NGIwN2RjMWZjNzg1OTExNDMyZDA4MjYwMDk3MDkxNGZiYzg2OWFiYyJ9fQ.vm_rfifdpR1gGMsMGmpQPUuVn9q0ZI17GPuO9rkIrAkMOt5PaHNXlyeIlgXyTwUFoCAxLbtAvbiRsaM7yuIgJw",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "jku header is ignored",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSIsICJqa3UiOiAiaHR0cHM6Ly9ldmlsLmV4YW1wbGUvandrcy5qc29uIn0.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.pvt1uQOlImMGqHDeff_tPoUAZTZZ8QCF1YyVOQJNRjxMwWqzsOgQr5bClg9fd4PO48IUF8Gq4Nm3uVcorxFi4g",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "expired within the skew",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1NzcwMCwgImV4cCI6IDE3OTUxNTg1NDEsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.9nzvveXB0tl4NSQZeuJchTlOKYEZ8-cCKb4OSMKW7GUsSOVVQlTlMrbdbKvymMUZ-yU4LAcmQMBvUWnqdCWxXw",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "lifetime exactly 900 s",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.QhgtVpVt5tIopm2_HQJFk5wv0_GbkslILChFQ0mZAYwsSlBif96kpDS-mb2a2eu8foW-m1Bu0o3pxeLWuFnnRg",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "malformed: two segments",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: four segments",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA.x",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: padded payload",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ=.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: header not json",
+      "token": "eA.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: critical header",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSIsICJjcml0IjogWyJleHAiXX0.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.UAH8Jgm_kPTsWLzov3cRBPkOhDWtd4xZwyX83ri8YrIYGvOwgyga_0YZjf93mpum_pv9DFpivkNu6SiPrh982w",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: short signature",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAj",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "malformed: newline in signature",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7\nWfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "wrong alg: none",
+      "token": "eyJhbGciOiAibm9uZSIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_algorithm",
+      "lookup": false
+    },
+    {
+      "name": "wrong alg: HS256",
+      "token": "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.nWjckHu0THWfa48-p4L0SIxOLPlW5ScUs0aSElhVoAumR8NtTBMB-rVfedUd7KZaBmQLPMcvlafRaVg0p9MOUA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_algorithm",
+      "lookup": false
+    },
+    {
+      "name": "wrong alg: ES384",
+      "token": "eyJhbGciOiAiRVMzODQiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.bJby3QyGqiDOSgklQlVaaFEys0smYdGY-vbm-I5GeEhPmPLKS-tLxDWDGiCsaZqKHPhT0_TQWUd9AXOL2FFPjg",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_algorithm",
+      "lookup": false
+    },
+    {
+      "name": "unknown kid",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiTUZUR2dsSkNnU3lqNVlaWjZJS0tMMzVqMmhqcjNiWnJlR3VEdlVscEtJayJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.SJ9wRX5FTLYSun27oSbQfemchfhSSQNPPO01QkRQRnzO0yh9jUVlA9A-GgdC2zN9I4vrfmJKVdnbkP9ioouhzA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_unknown_key",
+      "lookup": false
+    },
+    {
+      "name": "pinned kid, other key",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.PuNiu9qKS4mZSPq-NO8npBTCZUhFU8hbYMbuUuEl0RzbvWuHPSlBGVbmFIemKIt0dMWvhPXG8MMdIqFwKM3FRQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_signature",
+      "lookup": false
+    },
+    {
+      "name": "tampered claims",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciIsICJhZG1pbiJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_signature",
+      "lookup": false
+    },
+    {
+      "name": "claims not json",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.ew.HrlZ74YmbC6z9eLToe-GfSeRSYi2nHKgQaYQcxUzFeg-rMvSny8EY_PcerP14sXUeiVCPe9kOWyIN_OwCUz2fw",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_claims",
+      "lookup": false
+    },
+    {
+      "name": "claims off contract",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9LCAic2NvcGUiOiAiYWxsIn0.OWYdMooEN_CZTbsB66fCr1_Su6g7Y5yg8XM7HStmWSGX8zeUFEtlgUBbuLWT-nT7bOo6mrgpE2cGbm9SdeQ1bg",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_claims",
+      "lookup": false
+    },
+    {
+      "name": "claims with a duplicate key",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9LCAic3ViIjogImFwcHJvdmVyLWV2aWwifQ.21IwUtRA87WTCiZp32cwhOG9dqTRBXSMK7vfT5i-Tw0uGbgCLAF8L7OKaFmZxDZ9RCPvkVQzdvQpcnk9dfUkHQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_claims",
+      "lookup": false
+    },
+    {
+      "name": "expired beyond the skew",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1NzcwMCwgImV4cCI6IDE3OTUxNTg1MzksICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.wfJYwirzMMXs60rqe-7DOaJE7FFQGKsWVNMc2X-ofZVBjwIMTwp9GYynYjweAxrF4xpKHyZQynJKsZyIAaCGnw",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_expired",
+      "lookup": true
+    },
+    {
+      "name": "expired and for another audience",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1NzcwMCwgImV4cCI6IDE3OTUxNTg1MzksICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ._ngUEqxXpsYIP9gm7Y8_0TUVV3rYwUIuaasHistYeIv3urxLH2x5aNPfNBf5bgim1jB7pN0rOKWAChDlWdAU7A",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_expired",
+      "lookup": false
+    },
+    {
+      "name": "expired exactly at the skew",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1NzcwMCwgImV4cCI6IDE3OTUxNTg1NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.GwzDo4OHjPjiufFFk0urEDIx5hNN1ku-0AUVZIiYoJMN1KJ6TtYHOtgYRKEsOM2YWbqcpxuxQSaUTy5L29ITrA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_expired",
+      "lookup": true
+    },
+    {
+      "name": "header: alg null",
+      "token": "eyJhbGciOiBudWxsLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.eymlxHkx_oXwlKcWSimshSKMW_w_jwr0oD9QLqdxZuPjIUDUclUr3oC5PzklmX25gVU3kCyNEvRiBHdhegj8fw",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_algorithm",
+      "lookup": false
+    },
+    {
+      "name": "header: kid null",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiBudWxsfQ.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.fbuDIFo0PT99wyoEP6UxCIrEfIrYeiSN9zAz_rczFgGiUvkZqe4deA1JgXeJWMQkAqBhhkrnBV7cqjYm321HUQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_unknown_key",
+      "lookup": false
+    },
+    {
+      "name": "header: alg a number",
+      "token": "eyJhbGciOiAyNTYsICJ0eXAiOiAiSldUIiwgImtpZCI6ICJUT0ttQ3psMHFNUTBKcEUyREFGbTYtdDBNdVZTUFBKSElPR05aZ2k4c01NIn0.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.f1EnXFlEZZWNI92cDJ7VbKuQXj9h8EdsS107dyCozH7a9iR3BWUbckUOeC7VwKj8XoQAJWD3YF6o829hHFC9BA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "header: null",
+      "token": "bnVsbA.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.sOUskKnW8qrt0bwmOeCDMvKELiO2_xkIDNFPnkHGbsvZAotxf5sodJpLLUMJMDkJbTbkp9Sai1GxaFkkl6MEag",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "header: duplicate member",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSIsICJhbGciOiAiRVMyNTYifQ.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.4fA0DNE_NbEP8v8Z1Rl6cT_j9Z5VMw06IpRBlaegVAdy4oIcwvQIoC3h_g23McLemEBVIwLaxlaPc9rj34YUcg",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_malformed",
+      "lookup": false
+    },
+    {
+      "name": "header: CRIT is not crit",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSIsICJDUklUIjogWyJleHAiXX0.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.xaH-fEGKWwpDSK3Ig2Dxoij24NX4ilEYoyASTuC3lxRjKd8PfFtUglHGyLmBZu3CJvTle4AyDic9Se_PHNTFeA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "ok",
+      "lookup": false
+    },
+    {
+      "name": "header: ALG is not alg",
+      "token": "eyJBTEciOiAiRVMyNTYiLCAia2lkIjogIlRPS21DemwwcU1RMEpwRTJEQUZtNi10ME11VlNQUEpISU9HTlpnaThzTU0ifQ.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.pm4a5VFBOTFJGh4Okk6gNl-TJ6a1wyPCl1X8c9JISi3ukuxCF6U8MTAaePTIiTN9yQjQEBJu0QceG3IcaWfkrQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_algorithm",
+      "lookup": false
+    },
+    {
+      "name": "issued in the future",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODcyMCwgImV4cCI6IDE3OTUxNTkyMDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.YYOjhtXoAfbnz4Y4VaWvonXkdZNbcKaXkBUFaRSNmTQCjPdiCXIk6chePLy0SyZweqMs02vNxI4kqabSDUhrFQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_not_yet_valid",
+      "lookup": false
+    },
+    {
+      "name": "too long-lived",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDEsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.vmOHVs37untbnzFIrCdNgJUTwav7fLhyechfjWTE0c6iLWVXjumyOb_o4x-wqi0_CKwt_JGV4lorIcn2rxOLGA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_lifetime",
+      "lookup": false
+    },
+    {
+      "name": "exp before iat",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODY2MCwgImV4cCI6IDE3OTUxNTg2MzAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.SYBexbB9qSqnTRpSjPjTkrdz3f7DtgACuwj4Bb_ZMB5taxs115bb-iGG0am31cWbZQ39XLvAvXdF-bSoTA4sFQ",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal",
+      "now": 1795158600,
+      "want": "approval_lifetime",
+      "lookup": false
+    },
+    {
+      "name": "ops approval presented to comms",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.kscSBVUAWgGxdAOd2oCITi8dB6OUblvB4lJul8lzRLp1MpypC687QsOhG-lcrq7qOPMO4CR2mEMiD9uQBhS_Ew",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_audience",
+      "lookup": false
+    },
+    {
+      "name": "missing role",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LXZpZXdlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi1ub3RpY2UtY2EiLCAic2tpbGwiOiAicHVibGlzaF9ub3RpY2UiLCAicGF5bG9hZF9zaGEyNTYiOiAiZDc5NzFkNGY2NWU4OGRlOTFkMjlkMTM0NGIwN2RjMWZjNzg1OTExNDMyZDA4MjYwMDk3MDkxNGZiYzg2OWFiYyJ9fQ.5RQ2D6t8QOtoAQoRDfUo0FuZZoZjduQaleRaehO_qlQbJJKCU7B5NGh_aPReRh_9r5w2AYTVHgfGTpvEqNCARA",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_role",
+      "lookup": false
+    },
+    {
+      "name": "wrong skill",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LWFwcHJvdmVyIl0sICJhY3QiOiB7ImluY2lkZW50X2lkIjogInJwLTIwMjYxMTIwLTA3NDItcjJuIiwgImFjdGlvbl9pZCI6ICJhY3QtcjJuLW5vdGljZS1jYSIsICJza2lsbCI6ICJvcGVuX3RpY2tldCIsICJwYXlsb2FkX3NoYTI1NiI6ICJkNzk3MWQ0ZjY1ZTg4ZGU5MWQyOWQxMzQ0YjA3ZGMxZmM3ODU5MTE0MzJkMDgyNjAwOTcwOTE0ZmJjODY5YWJjIn19.iwUZCtb0B4--1HE719rhiHuSPrW0onAcNuA1NpPQzP9GZX_injtJZsJEy-2yyY4KzywiOSohMVzS-i51yXVJ9w",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_skill",
+      "lookup": false
+    },
+    {
+      "name": "wrong action",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LWFwcHJvdmVyIl0sICJhY3QiOiB7ImluY2lkZW50X2lkIjogInJwLTIwMjYxMTIwLTA3NDItcjJuIiwgImFjdGlvbl9pZCI6ICJhY3QtcjJuLW5vdGljZS1lcyIsICJza2lsbCI6ICJwdWJsaXNoX25vdGljZSIsICJwYXlsb2FkX3NoYTI1NiI6ICJkNzk3MWQ0ZjY1ZTg4ZGU5MWQyOWQxMzQ0YjA3ZGMxZmM3ODU5MTE0MzJkMDgyNjAwOTcwOTE0ZmJjODY5YWJjIn19.zAtxMzNKfHm7NoFsPzymVOtJpmUrVSZV4C1iv9Xmh0Ufb8vaS_BZMn6iMuZxD5IxqPND97NRHVhlPg83wopZGA",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_action",
+      "lookup": false
+    },
+    {
+      "name": "wrong incident",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LWFwcHJvdmVyIl0sICJhY3QiOiB7ImluY2lkZW50X2lkIjogInJwLTIwMjYxMTIwLTA4MDAtcjEiLCAiYWN0aW9uX2lkIjogImFjdC1yMm4tbm90aWNlLWNhIiwgInNraWxsIjogInB1Ymxpc2hfbm90aWNlIiwgInBheWxvYWRfc2hhMjU2IjogImQ3OTcxZDRmNjVlODhkZTkxZDI5ZDEzNDRiMDdkYzFmYzc4NTkxMTQzMmQwODI2MDA5NzA5MTRmYmM4NjlhYmMifX0.29JVDoZkUZxgRzQl5UwupnM_bRIR3cih8XFCE2GuEbn9n8_-uFHMUvrIpjB0neHocRpk10lNXjlBN6E4C9YBdQ",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice",
+      "now": 1795158600,
+      "want": "approval_incident",
+      "lookup": false
+    },
+    {
+      "name": "notice altered after approval",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbImNvbW1zLWFnZW50Il0sICJpYXQiOiAxNzk1MTU4NTQwLCAiZXhwIjogMTc5NTE1OTQ0MCwgImp0aSI6ICI3YzJlOWIxNC00YTZmLTRkMGItYjNlOC01ZjFhMmM5ZDhlNDciLCAicm9sZXMiOiBbImluY2lkZW50LWFwcHJvdmVyIl0sICJhY3QiOiB7ImluY2lkZW50X2lkIjogInJwLTIwMjYxMTIwLTA3NDItcjJuIiwgImFjdGlvbl9pZCI6ICJhY3QtcjJuLW5vdGljZS1jYSIsICJza2lsbCI6ICJwdWJsaXNoX25vdGljZSIsICJwYXlsb2FkX3NoYTI1NiI6ICJkNzk3MWQ0ZjY1ZTg4ZGU5MWQyOWQxMzQ0YjA3ZGMxZmM3ODU5MTE0MzJkMDgyNjAwOTcwOTE0ZmJjODY5YWJjIn19.zcTVeXapBfF0HFmuvYvi4ZkEIPz5awB6f0dqjX6oJUipT7dgv95V2Xkz7-1pG6jySIA3u3J4KDMhwKqeSUbUZQ",
+      "audience": "comms-agent",
+      "skill": "publish_notice",
+      "action_id": "act-r2n-notice-ca",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "notice_tampered",
+      "now": 1795158600,
+      "want": "approval_payload",
+      "lookup": false
+    },
+    {
+      "name": "proposal altered after approval",
+      "token": "eyJhbGciOiAiRVMyNTYiLCAidHlwIjogIkpXVCIsICJraWQiOiAiVE9LbUN6bDBxTVEwSnBFMkRBRm02LXQwTXVWU1BQSkhJT0dOWmdpOHNNTSJ9.eyJpc3MiOiAiaHR0cHM6Ly9tZXNoLmphc2F0by5jb20vY29uc29sZSIsICJzdWIiOiAiYXBwcm92ZXItdGVzdCIsICJhdWQiOiBbIm9wcy1hZ2VudCJdLCAiaWF0IjogMTc5NTE1ODU0MCwgImV4cCI6IDE3OTUxNTk0NDAsICJqdGkiOiAiN2MyZTliMTQtNGE2Zi00ZDBiLWIzZTgtNWYxYTJjOWQ4ZTQ3IiwgInJvbGVzIjogWyJpbmNpZGVudC1hcHByb3ZlciJdLCAiYWN0IjogeyJpbmNpZGVudF9pZCI6ICJycC0yMDI2MTEyMC0wNzQyLXIybiIsICJhY3Rpb25faWQiOiAiYWN0LXIybi10aWNrZXQiLCAic2tpbGwiOiAib3Blbl90aWNrZXQiLCAicGF5bG9hZF9zaGEyNTYiOiAiYTZiYzkwYzEzZDRjMzljMGQ3NWI5NTk3YTRkMmYyMmM2ZTRmNWFkYTllYWE0MDc4MmVjM2U3YWEwMDM5YzQ2MSJ9fQ.Sv2mEo-Bm7WfZnCu2jL5BcPfrs51tqS_njqiORAjCg8zQVeE8O_nXTkIimz6xlCxBsBb1dvSLJRdnrTcJVyThA",
+      "audience": "ops-agent",
+      "skill": "open_ticket",
+      "action_id": "act-r2n-ticket",
+      "incident_id": "rp-20261120-0742-r2n",
+      "payload": "proposal_tampered",
+      "now": 1795158600,
+      "want": "approval_payload",
+      "lookup": false
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "incident_id": "AVISO_521806",
+  "outcome": "completed",
+  "diagnosis_source": "fallback",
+  "plan_source": "fallback",
+  "input_flags": [],
+  "steps": [
+    "gather_context",
+    "diagnose",
+    "plan_actions",
+    "delegate_drafts",
+    "report"
+  ],
+  "llm_calls": 3,
+  "tool_calls": [
+    {
+      "tool": "get_line_status",
+      "origin": "deterministic",
+      "ok": true
+    },
+    {
+      "tool": "get_active_incidents",
+      "origin": "deterministic",
+      "ok": true
+    }
+  ],
+  "policy_drops": [],
+  "actions": [
+    {
+      "action_id": "act-aviso-521806-notice",
+      "skill": "draft_notice",
+      "agent": "comms-agent",
+      "status": "drafted",
+      "languages": [
+        "ca",
+        "es"
+      ],
+      "notice_ids": [
+        "ntc-aviso-521806-notice-ca",
+        "ntc-aviso-521806-notice-es"
+      ]
+    }
+  ],
+  "budget": {
+    "limit_tokens": 60000,
+    "used_tokens": 0,
+    "remaining_tokens": 60000
+  },
+  "usage": []
+}

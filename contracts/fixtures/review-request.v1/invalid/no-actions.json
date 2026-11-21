@@ -1,0 +1,10 @@
+{
+  "review_id": "rev-5f0c1d2e3a4b5c6d-1",
+  "incident_id": "rp-20261120-0742-r2n",
+  "stage": "pending",
+  "opened_at": "2026-11-20T07:45:00Z",
+  "remind_at": "2026-11-20T08:00:00Z",
+  "escalate_at": "2026-11-20T08:30:00Z",
+  "deadline": "2026-11-20T10:45:00Z",
+  "actions": []
+}

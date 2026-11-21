@@ -118,6 +118,9 @@ func (s *Skills) open(ctx context.Context, data []byte) outcome {
 	claims, err := s.Verifier.Verify(in.Approval, approval.Binding{
 		Skill: card.SkillOpen, ActionID: in.ActionID, IncidentID: in.Proposal.IncidentID, PayloadSHA256: payload,
 	})
+	if errors.Is(err, approval.Expired) && claims.JTI != "" && in.Proposal.ActionID == in.ActionID {
+		return s.redelivered(ctx, claims.JTI, payload, in.Proposal)
+	}
 	if err != nil {
 		rejection := approval.Malformed // Verify only returns Rejections; anything else fails closed too
 		errors.As(err, &rejection)
@@ -142,6 +145,23 @@ func (s *Skills) open(ctx context.Context, data []byte) outcome {
 		return failed("ticket_store_unavailable", "the ticket store did not answer; retrying is safe")
 	}
 	s.Logger.Info("ticket opened", "ticket_id", ref.TicketID, "external_ref", ref.ExternalRef, "port", ref.Port)
+	return s.output("ticket-ref.v1", ref)
+}
+
+// redelivered answers an approval that expired after it was used: the ticket it opened when its jti
+// authorised exactly this proposal (a redelivery, ADR-0006), read-only; otherwise it is expired.
+func (s *Skills) redelivered(ctx context.Context, jti, payload string, proposal contracts.TicketProposal) outcome {
+	ref, err := s.Port.Redelivered(ctx, jti, payload, proposal)
+	switch {
+	case errors.Is(err, tickets.ErrNotFound):
+		return rejected(string(approval.Expired))
+	case errors.Is(err, tickets.ErrPortUnavailable):
+		return failed(err.Error(), "the ticket port cannot open tickets")
+	case err != nil:
+		s.Logger.Error("ticket store failed", "error", err)
+		return failed("ticket_store_unavailable", "the ticket store did not answer; retrying is safe")
+	}
+	s.Logger.Info("expired approval redelivered", "ticket_id", ref.TicketID, "external_ref", ref.ExternalRef)
 	return s.output("ticket-ref.v1", ref)
 }
 

@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import org.a2aproject.sdk.compat03.transport.jsonrpc.handler.JSONRPCHandler_v0_3;
+import org.a2aproject.sdk.server.tasks.TaskStore;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
@@ -41,6 +42,10 @@ public class A2aServerConfig {
       "Draft the ca and es notices for incident rp-20261120-0742-r2n (R2N signalling fault,"
           + " about 20 minutes of delay), sent as a draft-notice-input.v1 data part";
 
+  static final String PUBLISH_EXAMPLE =
+      "Publish the approved ca notice ntc-r2n-ca-1 of action act-r2n-notice, sent as a"
+          + " publish-notice-input.v1 data part with its approval token";
+
   @Bean
   AgentCardSigner agentCardSigner(AgentProperties agent) throws IOException {
     return AgentCardSigner.fromPem(Path.of(agent.signingKeyPath()));
@@ -63,8 +68,8 @@ public class A2aServerConfig {
         .name(agent.name())
         .description(
             "Drafts passenger notices for Rodalies incidents in Catalan, Spanish and English,"
-                + " labelled as AI-generated (EU AI Act art. 50). Drafts only: publishing needs"
-                + " human approval.")
+                + " labelled as AI-generated (EU AI Act art. 50), and publishes a notice only"
+                + " with a human approval token bound to its exact text.")
         .version(agent.version())
         .capabilities(
             AgentCapabilities.builder()
@@ -87,10 +92,32 @@ public class A2aServerConfig {
                     .examples(List.of(SKILL_EXAMPLE))
                     .inputModes(List.of("application/json"))
                     .outputModes(List.of("application/json"))
+                    .build(),
+                AgentSkill.builder()
+                    .id("publish_notice")
+                    .name("Publish approved passenger notice")
+                    .description(
+                        "Side effect: publishes one notice exactly as a human approved it. Input:"
+                            + " one data part with a publish-notice-input.v1 payload, whose"
+                            + " approval is a human approval token (ES256 JWS, approval-claims.v1)"
+                            + " bound to that exact notice, its action and its incident. Output: a"
+                            + " completed task with one published-notice.v1 data part; a rejected"
+                            + " task carries the reason code in mesh.reason. Publishes once per"
+                            + " notice_id, so a retry is safe.")
+                    .tags(List.of("notice", "passenger-information", "rodalies", "side-effect"))
+                    .examples(List.of(PUBLISH_EXAMPLE))
+                    .inputModes(List.of("application/json"))
+                    .outputModes(List.of("application/json"))
                     .build()))
         .supportedInterfaces(
             List.of(new AgentInterface("JSONRPC", agent.publicUrl().toString(), null, "1.0")))
         .build();
+  }
+
+  /** The SDK's in-memory task store without approval tokens (spring-ai-a2a backs off on it). */
+  @Bean
+  TaskStore taskStore() {
+    return new RedactingTaskStore();
   }
 
   /** Bounds every request body before it is read into memory or parsed (413 beyond the limit). */

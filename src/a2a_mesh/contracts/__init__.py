@@ -1,6 +1,6 @@
 """Versioned data contracts shared by the three agents.
 
-``contracts/*.v1.schema.json`` is the single source of truth: ``validate`` checks an instance
+``contracts/*.v<n>.schema.json`` is the single source of truth: ``validate`` checks an instance
 against a contract by name (``"incident.v1"``), the models are typed read views of validated
 instances, and ``canonical_sha256`` is the RFC 8785 hash approval tokens bind. The Java and Go
 agents validate and hash the same fixtures. This is the shared vocabulary, so it imports no other

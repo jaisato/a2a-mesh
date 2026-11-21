@@ -56,7 +56,7 @@ class ContractFixturesTest {
 
   @TestFactory
   Stream<DynamicTest> contractFixturesAreAcceptedOrRejected() throws IOException {
-    return fixtures("*.v1/*/*.json").stream()
+    return fixtures("*.v[0-9]*/*/*.json").stream()
         .map(path ->
             DynamicTest.dynamicTest(
                 name(path),

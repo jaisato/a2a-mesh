@@ -1,0 +1,12 @@
+{
+  "review_id": "rev-5f0c1d2e3a4b5c6d-1",
+  "decisions": [
+    {
+      "review": {
+        "action_id": "act-r2n-notice-en",
+        "decision": "reject",
+        "comment": "No hace falta en inglés."
+      }
+    }
+  ]
+}

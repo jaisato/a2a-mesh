@@ -46,7 +46,7 @@ func contractOf(path string) string {
 
 func TestFixturesValidAreAccepted(t *testing.T) {
 	v := newValidator(t)
-	for _, path := range fixtureFiles(t, "*.v1/valid/*.json") {
+	for _, path := range fixtureFiles(t, "*.v[0-9]*/valid/*.json") {
 		t.Run(strings.TrimPrefix(path, fixtures), func(t *testing.T) {
 			if err := v.Validate(contractOf(path), readFile(t, path)); err != nil {
 				t.Fatalf("rejected: %v", err)
@@ -57,7 +57,7 @@ func TestFixturesValidAreAccepted(t *testing.T) {
 
 func TestFixturesInvalidAreRejected(t *testing.T) {
 	v := newValidator(t)
-	for _, path := range fixtureFiles(t, "*.v1/invalid/*.json") {
+	for _, path := range fixtureFiles(t, "*.v[0-9]*/invalid/*.json") {
 		t.Run(strings.TrimPrefix(path, fixtures), func(t *testing.T) {
 			var contractErr *Error
 			if err := v.Validate(contractOf(path), readFile(t, path)); !errors.As(err, &contractErr) {
@@ -80,7 +80,7 @@ func TestFixturesParserRules(t *testing.T) {
 
 func TestFixturesCoverEveryEmbeddedContract(t *testing.T) {
 	var dirs []string
-	for _, path := range fixtureFiles(t, "*.v1") {
+	for _, path := range fixtureFiles(t, "*.v[0-9]*") {
 		dirs = append(dirs, filepath.Base(path))
 	}
 	names := newValidator(t).Names()

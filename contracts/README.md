@@ -26,6 +26,11 @@ activada la carga remota.
 | `review-decision.v1` | Decisión humana sobre una acción: aprobar, rechazar o editar (con `edited_payload` si y solo si edita) | consola | Update `review` del workflow |
 | `approval-claims.v1` | Claims del token de aprobación JWS ES256 | consola | validador del Update, `comms` y `ops` |
 | `incident-report.v1` | Informe final de `diagnosis` para una incidencia: pasos, herramientas llamadas, acciones que la política quitó al plan del LLM, delegaciones y libro de consumo. No autoriza nada | `diagnosis` | consola, evals |
+| `incident-report.v2` | Informe final de una ejecución con revisión humana (PR 7): lo del v1 más cada efecto propuesto con la decisión, el `sub` del aprobador, el SHA-256 del `jti` (nunca el token) y su resultado (aviso o ticket), y el desenlace `expired` cuando vence el plazo. El v1 sigue para las ejecuciones anteriores | `diagnosis` | consola, evals |
+| `review-request.v1` | Lo que publica el workflow mientras espera la revisión (tarea en `TASK_STATE_INPUT_REQUIRED`): las acciones aún sin decidir con su payload exacto, su SHA-256 JCS y el agente que las ejecutaría (la `aud`), la etapa (pendiente, recordada, escalada) y los plazos | workflow | consola |
+| `review-submission.v1` | Decisiones humanas sobre una revisión: `review-decision.v1` más el token de aprobación de cada aprobación o edición (ninguno al rechazar) | consola | validador y Update `review` del workflow |
+| `publish-notice-input.v1` | Entrada de `publish_notice`, el efecto lateral de `comms`: la acción (`<action_id del borrador>-<idioma>`), el aviso exacto aprobado y su token de aprobación | workflow | `comms`, que verifica la firma, liga los claims y vuelve a aplicar su política de borradores |
+| `published-notice.v1` | Resultado de `publish_notice`: aviso publicado en el tablón, con sus canales y la hora | `comms` | workflow e informe final |
 | `usage.v1` | Consumo de LLM de una tarea delegada; viaja en los metadatos de la tarea o del artefacto A2A con la clave `mesh.usage`. Sus `$defs/budget` son el presupuesto que reciben los agentes | cada agente con LLM | libro de presupuesto del workflow |
 | `scenario.v1` | Formato de los escenarios de evals: incidencia, salidas grabadas de las herramientas y expectativas | autores de evals | evals (PR 13) |
 

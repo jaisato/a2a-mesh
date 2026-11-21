@@ -37,12 +37,12 @@ def _cases(pattern: str) -> list[Any]:
     ]
 
 
-@pytest.mark.parametrize("path", _cases("*.v1/valid/*.json"))
+@pytest.mark.parametrize("path", _cases("*.v[0-9]*/valid/*.json"))
 def test_valid_fixture_is_accepted(path: Path) -> None:
     validate_json(path.parent.parent.name, path.read_bytes())
 
 
-@pytest.mark.parametrize("path", _cases("*.v1/invalid/*.json"))
+@pytest.mark.parametrize("path", _cases("*.v[0-9]*/invalid/*.json"))
 def test_invalid_fixture_is_rejected(path: Path) -> None:
     with pytest.raises(ContractError):
         validate_json(path.parent.parent.name, path.read_bytes())

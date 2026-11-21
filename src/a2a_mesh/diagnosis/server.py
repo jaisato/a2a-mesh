@@ -8,7 +8,13 @@ reads a missing header as 0.3 and the 0.3 compat mode stays off. The executor va
 starts (or attaches to) the incident's Temporal workflow and returns the task as ``working`` at
 once; the workflow publishes every later state, ending with one artifact per contract (diagnosis,
 action plan, each notice draft, report), to the Postgres task store that ``GetTask`` reads, so a
-restart of this server loses no task (ADR-0005).
+restart of this server loses no task (ADR-0005). While the run waits for its human review the task
+is ``input-required`` with a ``review-request.v1`` artifact; a ``SendMessage`` to that task with a
+``review-submission.v1`` data part goes to the run's ``review`` Update (ADR-0007): accepted, the
+call returns the task and the run goes on; refused, the call fails with ``InvalidParams`` and a
+fixed reason code, never with any part of the submission. ``DiagnosisRequestHandler`` does this
+before the SDK's task machinery, so a refusal leaves the task as it was and the submission, which
+carries approval tokens, never reaches the task history.
 """
 
 import asyncio
@@ -23,14 +29,26 @@ from typing import Any, Final, Protocol
 import uvicorn
 from a2a.helpers.proto_helpers import new_task
 from a2a.server.agent_execution import AgentExecutor, RequestContext
+from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks import TaskStore, TaskUpdater
-from a2a.types import AgentCapabilities, AgentCard, AgentInterface, AgentSkill, Part, TaskState
+from a2a.types import (
+    AgentCapabilities,
+    AgentCard,
+    AgentInterface,
+    AgentSkill,
+    Message,
+    Part,
+    SendMessageRequest,
+    Task,
+    TaskState,
+)
 from a2a.utils.constants import PROTOCOL_VERSION_1_0, VERSION_HEADER
 from a2a.utils.errors import (
     JSON_RPC_ERROR_CODE_MAP,
+    InvalidParamsError,
     UnsupportedOperationError,
     VersionNotSupportedError,
 )
@@ -50,7 +68,7 @@ from a2a_mesh.diagnosis.task_state import (
     TaskRef,
     TaskStateStore,
 )
-from a2a_mesh.diagnosis.temporal_runner import TemporalRunner
+from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
 from a2a_mesh.security import load_private_key, public_jwk, sign_card
@@ -59,6 +77,7 @@ __all__ = [
     "INPUT_CONTRACT",
     "SKILL",
     "DiagnosisExecutor",
+    "DiagnosisRequestHandler",
     "IncidentStarter",
     "ServerSettings",
     "agent_card",
@@ -72,6 +91,14 @@ INPUT_CONTRACT: Final = "diagnose-incident-input.v1"
 _JSON: Final = "application/json"
 _VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
 _VERSION_NOT_SUPPORTED: Final = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]
+_FINISHED: Final = frozenset(
+    {
+        TaskState.TASK_STATE_COMPLETED,
+        TaskState.TASK_STATE_FAILED,
+        TaskState.TASK_STATE_CANCELED,
+        TaskState.TASK_STATE_REJECTED,
+    }
+)
 _log = logging.getLogger(__name__)
 
 
@@ -111,17 +138,23 @@ def agent_card(public_url: str) -> AgentCard:
     )
 
 
-def _first_data(context: RequestContext) -> Any:
-    message = context.message
+def _data(message: Message | None) -> Any:
     if message is None:
         return None
     return next((from_struct(p.data) for p in message.parts if p.HasField("data")), None)
 
 
+def _first_data(context: RequestContext) -> Any:
+    return _data(context.message)
+
+
 class IncidentStarter(Protocol):
-    """Starts (or attaches ``task`` to) the incident's run; ``TemporalRunner`` in production."""
+    """Starts (or attaches ``task`` to) the incident's run and hands it reviews; ``TemporalRunner``
+    in production. ``review`` raises ``ReviewRefused`` with a fixed code."""
 
     async def start(self, request: Mapping[str, Any], task: TaskRef) -> str: ...
+
+    async def review(self, wid: str, submission: Mapping[str, Any]) -> dict[str, Any]: ...
 
 
 class DiagnosisExecutor(AgentExecutor):
@@ -163,6 +196,49 @@ class DiagnosisExecutor(AgentExecutor):
         raise UnsupportedOperationError(message="diagnose_incident tasks cannot be cancelled yet")
 
 
+class DiagnosisRequestHandler(DefaultRequestHandler):
+    """The SDK's handler, with reviews routed to the run's Update before the SDK sees them.
+
+    A message to a task waiting for its review, or any review-shaped data part (an object with a
+    ``review_id``) sent to a task that follows a run, goes to the Update whatever the task's state:
+    the validator decides, so a submission that arrives while the run is applying an earlier one is
+    not lost. A finished task refuses it (``review_closed``); nothing is ever answered as a success
+    without the Update having accepted it.
+    """
+
+    def __init__(self, runner: IncidentStarter, store: TaskStore, card: AgentCard) -> None:
+        super().__init__(
+            agent_executor=DiagnosisExecutor(runner), task_store=store, agent_card=card
+        )
+        self._runner = runner
+        self._store = store
+
+    async def on_message_send(
+        self, params: SendMessageRequest, context: ServerCallContext
+    ) -> Message | Task:
+        task_id = params.message.task_id
+        task = await self._store.get(task_id, context) if task_id else None
+        submission = _data(params.message)
+        review_shaped = isinstance(submission, dict) and (
+            "review_id" in submission or "decisions" in submission
+        )
+        if task is None or not (
+            review_shaped or task.status.state == TaskState.TASK_STATE_INPUT_REQUIRED
+        ):
+            answer: Message | Task = await super().on_message_send(params, context)
+            return answer
+        workflow = from_struct(task.metadata).get(WORKFLOW_METADATA_KEY)
+        try:
+            if task.status.state in _FINISHED or not isinstance(workflow, str):
+                raise ReviewRefused("review_closed")
+            if not isinstance(submission, dict):
+                raise ReviewRefused("submission_malformed")
+            await self._runner.review(workflow, submission)
+        except ReviewRefused as refused:
+            raise InvalidParamsError(message=refused.code) from None
+        return await self._store.get(task_id, context) or task
+
+
 def _require_version(
     endpoint: Callable[[Request], Awaitable[Response]],
 ) -> Callable[[Request], Awaitable[Response]]:
@@ -190,9 +266,7 @@ async def _healthz(_request: Request) -> JSONResponse:
 def build_app(
     card: AgentCard, jwks: Mapping[str, Any], runner: IncidentStarter, store: TaskStore
 ) -> Starlette:
-    handler = DefaultRequestHandler(
-        agent_executor=DiagnosisExecutor(runner), task_store=store, agent_card=card
-    )
+    handler = DiagnosisRequestHandler(runner, store, card)
     document = dict(jwks)
 
     async def serve_jwks(_request: Request) -> JSONResponse:

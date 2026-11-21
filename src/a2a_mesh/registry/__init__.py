@@ -208,6 +208,13 @@ class AgentRegistry:
         self._timeout = timeout_seconds
         self._cache: dict[str, tuple[float, AgentEndpoint]] = {}
 
+    def agent_for(self, skill: str) -> str:
+        """The configured agent ``resolve`` would verify for ``skill`` (no network)."""
+        for agent in self._config.agents:
+            if skill in agent.skills:
+                return agent.name
+        raise UntrustedAgentError("-", f"no configured agent offers {skill}")
+
     async def resolve(self, skill: str) -> AgentEndpoint:
         """The first configured agent expected to offer ``skill``, verified (or cached)."""
         for agent in self._config.agents:

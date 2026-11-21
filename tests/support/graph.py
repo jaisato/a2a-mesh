@@ -19,8 +19,9 @@ from a2a_mesh.policies import PolicyEngine, load_policy
 from a2a_mesh.registry import AgentRegistry
 from a2a_mesh.tools.server import build_server
 from a2a_mesh.tools.world import RecordedWorld
-from tests.support.agents import comms_registry
+from tests.support.agents import comms_registry, mesh_registry, mesh_transport
 from tests.support.fake_comms import FakeComms
+from tests.support.fake_ops import FakeOps
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "evals" / "scripts"
@@ -51,18 +52,25 @@ def scenario(name: str) -> dict[str, Any]:
 def make_deps(
     comms: FakeComms,
     *,
+    ops: FakeOps | None = None,
     model: BaseChatModel | None = None,
     tools: McpToolbox | None = None,
     registry: AgentRegistry | None = None,
     a2a: A2AClient | None = None,
     policy: PolicyEngine | None = None,
 ) -> GraphDeps:
-    transport = comms.transport()
+    """The graph's doubles; with ``ops`` both agents answer through one routing transport."""
+    transport: httpx.AsyncBaseTransport = (
+        comms.transport() if ops is None else mesh_transport(comms, ops)
+    )
+    default_registry = (
+        comms_registry(comms, transport) if ops is None else mesh_registry(comms, ops, transport)
+    )
     return GraphDeps(
         model=model or SpyModel(scripts=load_scripts(SCRIPTS)),
         llm=LlmSettings("fake", FAKE_MODEL),
         tools=tools or McpToolbox(build_server(RecordedWorld(ROOT / "data" / "world"))),
-        registry=registry or comms_registry(comms, transport),
+        registry=registry or default_registry,
         a2a=a2a or A2AClient(transport=transport, poll_seconds=0),
         policy=policy or load_policy(),
     )
