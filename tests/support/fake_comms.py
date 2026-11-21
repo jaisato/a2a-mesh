@@ -7,6 +7,7 @@ once per ``notice_id``; it trusts the caller, so tests check the approvals it re
 Behaviour switches let tests make it fail in specific ways.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +49,8 @@ class FakeComms:
     board: dict[str, dict[str, Any]] = field(default_factory=dict)
     headers: list[dict[str, str]] = field(default_factory=list)
     skills: list[str] = field(default_factory=lambda: ["draft_notice", "publish_notice"])
+    publish_started: asyncio.Event | None = None
+    publish_gate: asyncio.Event | None = None
 
     def app(self) -> Starlette:
         card = self.key.sign(build_card("comms-agent", f"{BASE}/", self.skills))
@@ -103,6 +106,10 @@ async def _publish(
     assert context.task_id is not None
     assert context.context_id is not None
     agent.publish_calls.append(request)
+    if agent.publish_started is not None:
+        agent.publish_started.set()
+    if agent.publish_gate is not None:
+        await agent.publish_gate.wait()
     if context.current_task is None:
         await event_queue.enqueue_event(
             new_task(context.task_id, context.context_id, TaskState.TASK_STATE_SUBMITTED)

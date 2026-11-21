@@ -81,8 +81,10 @@ gravedad GTFS-RT de la incidencia. Son valores **elegidos por nosotros** en `pol
 | `INFO` | 30 min | 120 min | 480 min |
 
 Al recordar y al escalar se vuelve a publicar la tarea en `input-required` con la etapa (`reminded`, `escalated`) en el
-artefacto y en el mensaje de estado. Al vencer el último plazo, todo lo que nadie decidió se cancela (`decision: none`,
-`status: expired`) y la ejecución termina con desenlace `expired`. **Nunca se aprueba por omisión**: la aprobación humana es
+artefacto y en el mensaje de estado. Al vencer el último plazo (`deadline`), el validador rechaza toda entrega nueva con
+`review_stale` contra `workflow.now()` —aunque haya efectos previos todavía en curso— mientras las decisiones ya aceptadas
+antes del plazo terminan de ejecutarse; todo lo que nadie decidió se cancela (`decision: none`, `status: expired`) y la
+ejecución termina con desenlace `expired`. **Nunca se aprueba por omisión**: la aprobación humana es
 la única autoridad sobre un efecto, una aprobación desatendida sería indistinguible de una forjada, y cuando el plazo vence
 la incidencia ya ha seguido su curso, así que no publicar ni abrir nada es el estado seguro. Los plazos se pueden acortar a
 segundos con `MESH_REVIEW_TIMERS_SECONDS` (solo `local` y `test`) para `make hitl-expiry-check`.

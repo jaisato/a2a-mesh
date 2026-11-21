@@ -413,3 +413,60 @@ async def test_an_approval_that_expired_before_the_agent_took_it_may_be_given_ag
     assert report["review"]["decisions"][0]["status"] == "published"
     assert len(comms.publish_calls) == 2  # the expired attempt and the fresh approval
     assert comms.publish_calls[0]["approval"] != comms.publish_calls[1]["approval"]
+
+
+@pytest.mark.anyio
+async def test_decisions_after_the_deadline_are_refused_while_pre_deadline_ones_finish(
+    env: WorkflowEnvironment, store: TaskStateStore
+) -> None:
+    """When applying a pre-deadline decision spans the deadline, later ones are stale."""
+    started, gate = asyncio.Event(), asyncio.Event()
+    comms = FakeComms(publish_started=started, publish_gate=gate)
+    ops, queue = FakeOps(), _queue()
+    deps = make_deps(comms, ops=ops)
+    async with running_worker(env.client, deps, store, task_queue=queue, review_timers=(1, 2, 10)):
+        runner, wid, ref, review = await _open(env, store, comms, ops, queue)
+        ca, es, ticket = review["actions"]
+        await runner.review(
+            wid,
+            {
+                "review_id": review["review_id"],
+                "decisions": [_item(review, ca, "approve", await env_now(env))],
+            },
+        )
+        async with asyncio.timeout(30):
+            await started.wait()  # _apply is now running ca's side effect
+        await env.sleep(timedelta(seconds=4))  # still before the 10 s deadline
+        await runner.review(
+            wid,
+            {
+                "review_id": review["review_id"],
+                "decisions": [_item(review, es, "approve", await env_now(env))],
+            },
+        )
+        await env.sleep(timedelta(seconds=7))  # past the 10 s deadline while _apply is still busy
+        with pytest.raises(ReviewRefused) as refused:
+            await runner.review(
+                wid,
+                {
+                    "review_id": review["review_id"],
+                    "decisions": [_item(review, ticket, "approve", await env_now(env))],
+                },
+            )
+        assert refused.value.code == "review_stale"
+        gate.set()
+        await env.client.get_workflow_handle(wid).result()
+    report = await _report(store, ref["task_id"])
+    assert report["outcome"] == "expired"
+    assert not report["review"]["reminded"]
+    assert not report["review"]["escalated"]
+    assert [(d["decision"], d["status"]) for d in report["review"]["decisions"]] == [
+        ("approve", "published"),
+        ("approve", "published"),
+        ("none", "expired"),
+    ]
+    assert [call["action_id"] for call in comms.publish_calls] == [
+        ca["action_id"],
+        es["action_id"],
+    ]
+    assert ops.open_calls == []

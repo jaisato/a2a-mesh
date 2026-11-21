@@ -204,16 +204,22 @@ def check_submission(
     An approval must still have ``min_remaining`` seconds before its ``exp`` when it is accepted,
     so it reaches the agent valid.
 
-    ``review``: the open review (``review_id``, ``incident_id``) or None once closed; ``actions``
-    every action of the review by id; ``decided`` the records already accepted. Repeating an
-    accepted decision exactly is not an error and adds nothing; deciding it otherwise is.
+    ``review``: the open review (``review_id``, ``incident_id``, optional ``expires_at`` epoch
+    seconds) or None once closed; ``actions`` every action of the review by id; ``decided`` the
+    records already accepted. Repeating an accepted decision exactly is not an error and adds
+    nothing; deciding it otherwise is.
     """
     try:
         validate("review-submission.v1", submission)
     except ContractError:
         raise ReviewRejected("submission_malformed") from None
     valid = cast("Mapping[str, Any]", submission)  # the schema guarantees the shape
-    if review is None or valid["review_id"] != review["review_id"]:
+    expires_at = review.get("expires_at") if review is not None else None
+    if (
+        review is None
+        or valid["review_id"] != review["review_id"]
+        or (expires_at is not None and now >= expires_at)
+    ):
         raise ReviewRejected("review_stale")
     seen: set[str] = set()
     jtis = {r["jti"]: r["action_id"] for r in decided.values() if r.get("jti")}

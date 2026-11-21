@@ -279,3 +279,18 @@ def test_an_edit_keeps_the_ai_act_label_and_an_approval_keeps_some_life() -> Non
     with pytest.raises(ReviewRejected, match="approval_expiring"):
         _check(submission, min_remaining=120)
     assert len(_check(submission, min_remaining=60)) == 1
+
+
+def test_a_review_past_its_deadline_takes_no_more_decisions() -> None:
+    action = ACTIONS[0]
+    now = time.time()
+    item = {
+        "review": {"action_id": action["action_id"], "decision": "approve"},
+        "approval": APPROVER.approve(REVIEW, action, now=now),
+    }
+    submission = {"review_id": REVIEW["review_id"], "decisions": [item]}
+    with pytest.raises(ReviewRejected, match="review_stale"):
+        _check(submission, review={**REVIEW, "expires_at": now}, now=now)
+    with pytest.raises(ReviewRejected, match="review_stale"):
+        _check(submission, review={**REVIEW, "expires_at": now - 1}, now=now)
+    assert len(_check(submission, review={**REVIEW, "expires_at": now + 1}, now=now)) == 1

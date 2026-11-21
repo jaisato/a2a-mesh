@@ -256,24 +256,31 @@ class IncidentResponseWorkflow:
         self._keys = parse_jwks(opened["jwks"])
         self._min_remaining = opened.get("min_approval_seconds", 0)  # absent before PR 7a review
         self._actions = {action["action_id"]: action for action in request["actions"]}
-        self._review = {"review_id": request["review_id"], "incident_id": request["incident_id"]}
         marks = [opened_at + timedelta(seconds=seconds) for seconds in opened["timers"]]
+        deadline = marks[-1]
+        self._review = {
+            "review_id": request["review_id"],
+            "incident_id": request["incident_id"],
+            "expires_at": deadline.timestamp(),
+        }
         stage, reached = "pending", 0  # reached: how many of remind, escalate, expire passed
         await self._publish_review(state, request, stage, AWAITING)
         while self._undecided() or self._queue:
             if self._queue:
                 await self._apply()
-                if self._undecided():
+                if self._undecided() and workflow.now() < deadline:
                     await self._publish_review(state, request, stage, AWAITING)
                 continue
+            if workflow.now() >= deadline:
+                break
             if self._fresh:
                 self._fresh = False
                 await self._publish_review(state, request, stage, AWAITING)
                 continue
             if await self._woken(marks[reached]) or self._queue:
-                continue  # a decision accepted as the time came is applied first
-            if reached == len(_STAGES):  # expire_after: cancel what nobody decided
-                break
+                continue  # a decision accepted before the deadline is applied first
+            if reached == len(_STAGES) or workflow.now() >= deadline:
+                break  # expire_after: cancel what nobody decided
             stage, text = _STAGES[reached]
             reached += 1
             await self._publish_review(state, request, stage, text)
