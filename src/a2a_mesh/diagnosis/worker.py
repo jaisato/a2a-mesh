@@ -9,9 +9,9 @@ LLM and ``MESH_FAULT_POINT`` are refused at startup unless ``MESH_ENV`` is ``loc
 import asyncio
 import logging
 import os
-from datetime import timedelta
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import timedelta
 
 import httpx
 import uvicorn
