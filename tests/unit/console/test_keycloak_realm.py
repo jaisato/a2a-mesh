@@ -114,7 +114,7 @@ def test_keycloak_entrypoint_renders_template_validates_and_unsets_secrets(tmp_p
     fake_kc = tmp_path / "kc.sh"
     fake_kc.write_text(
         "#!/usr/bin/env bash\n"
-        'printf \'%s\\n\' "$*"\n'
+        "printf '%s\\n' \"$*\"\n"
         'env | grep -E "^KEYCLOAK_.*_CLIENT_SECRET=" || true\n',
         encoding="utf-8",
     )

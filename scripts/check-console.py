@@ -222,11 +222,36 @@ def _verify_audit_via_compose(incident_id: str, task_id: str) -> None:
     )
 
 
+def _service_token(env: dict[str, str], keycloak_url: str, scope: str) -> str:
+    secret = (
+        os.environ.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or env.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or ""
+    ).strip()
+    if not secret:
+        raise SystemExit(
+            "KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET missing in .env.local: run make bootstrap"
+        )
+    resp = httpx.post(
+        f"{keycloak_url.rstrip('/')}/realms/mesh/protocol/openid-connect/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": "console-service",
+            "client_secret": secret,
+            "scope": scope,
+        },
+        timeout=15.0,
+    ).raise_for_status()
+    return str(resp.json()["access_token"])
+
+
 def main(argv: list[str] | None = None) -> int:
     console_port = os.environ.get("MESH_CONSOLE_PORT", "18087")
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
     parser = argparse.ArgumentParser(description="E2E verification of the HITL console + Keycloak")
     parser.add_argument("--console-url", default=f"http://127.0.0.1:{console_port}")
     parser.add_argument("--diagnosis-url", default="http://127.0.0.1:18092")
+    parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
     parser.add_argument("--key", type=Path, default=ROOT / ".local/keys/console-approver.pem")
     args = parser.parse_args(argv)
@@ -253,7 +278,12 @@ def main(argv: list[str] | None = None) -> int:
     # 2. Approver OIDC login through real Keycloak login form
     approver = oidc_login(console_url, "approver", approver_pw)
     viewer = oidc_login(console_url, "viewer", viewer_pw)
-    diag = httpx.Client(base_url=args.diagnosis_url.rstrip("/"), headers=VERSION, timeout=60.0)
+    diag_token = _service_token(env, args.keycloak_url, "a2a:review_incident")
+    diag = httpx.Client(
+        base_url=args.diagnosis_url.rstrip("/"),
+        headers={**VERSION, "Authorization": f"Bearer {diag_token}"},
+        timeout=60.0,
+    )
     try:
         # 3. CSRF-less POST refused
         no_csrf = approver.post(

@@ -26,8 +26,8 @@ LOCAL_APPROVER_JWKS := .local/keys/approver-local.jwks.json
 
 .PHONY: bootstrap sync lint lint-contracts lint-python lint-java lint-go test test-python test-java \
 	test-go contracts contracts-sync audit audit-python audit-go repo-checks lint-compose ci keys up \
-	down logs keycloak-users check check-console audit-chain-verify resume-check hitl-expiry-check \
-	conformance up-siblings down-siblings siblings-check \
+	down logs keycloak-users check check-console audit-chain-verify security-check resume-check \
+	hitl-expiry-check conformance up-siblings down-siblings siblings-check \
 	up-observability down-observability logs-observability trace-check
 
 bootstrap:
@@ -175,6 +175,12 @@ check-console:
 # Recomputes and verifies the entire hash-chained audit trail in mesh_console.
 audit-chain-verify:
 	$(COMPOSE) exec -T console mesh-audit-verify
+
+# Against `make up`: live OAuth2 negative security matrix (missing bearer, alg:none, forged RSA/HS,
+# wrong audience, wrong skill scope, least-privilege client scopes, cross-caller task isolation and
+# Temporal AES-256-GCM encrypted payload check).
+security-check:
+	$(UV) python scripts/check-security.py
 
 # Against `make up`: durable execution. diagnosis-worker is recreated with a fault point that stops
 # it after the diagnose activity; the check kills it there, again while the run waits for its review

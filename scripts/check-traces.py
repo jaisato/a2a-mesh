@@ -181,24 +181,75 @@ def _check_privacy(span: Mapping[str, Any], forbidden_values: Sequence[str]) -> 
                     raise ValueError(f"secret leaked in event field {key!r} on {op!r}")
 
 
-def _rpc(http: httpx.Client, method: str, params: dict[str, Any]) -> dict[str, Any]:
+def _fetch_token(env_file: Path, keycloak_url: str, scope: str) -> str:
+    values: dict[str, str] = {}
+    if env_file.is_file():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            values[key.strip()] = value.strip()
+    secret = (
+        os.environ.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or values.get("KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET")
+        or ""
+    ).strip()
+    if not secret:
+        raise SystemExit(
+            f"KEYCLOAK_CONSOLE_SERVICE_CLIENT_SECRET missing in {env_file}: run make bootstrap"
+        )
+    resp = httpx.post(
+        f"{keycloak_url.rstrip('/')}/realms/mesh/protocol/openid-connect/token",
+        data={
+            "grant_type": "client_credentials",
+            "client_id": "console-service",
+            "client_secret": secret,
+            "scope": scope,
+        },
+        timeout=15.0,
+    ).raise_for_status()
+    return str(resp.json()["access_token"])
+
+
+def _rpc(
+    http: httpx.Client,
+    method: str,
+    params: dict[str, Any],
+    *,
+    bearer_token: str,
+) -> dict[str, Any]:
     body = {"jsonrpc": "2.0", "id": str(uuid.uuid4()), "method": method, "params": params}
-    return dict(http.post("/", json=body).raise_for_status().json())
+    headers = {"Authorization": f"Bearer {bearer_token}"}
+    return dict(http.post("/", json=body, headers=headers).raise_for_status().json())
 
 
 def _wait_state(
-    http: httpx.Client, task_id: str, until_not: set[str], timeout: float = 120.0
+    http: httpx.Client,
+    task_id: str,
+    until_not: set[str],
+    *,
+    review_token: str,
+    timeout: float = 120.0,
 ) -> dict[str, Any]:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        task: dict[str, Any] = _rpc(http, "GetTask", {"id": task_id})["result"]
+        task: dict[str, Any] = _rpc(http, "GetTask", {"id": task_id}, bearer_token=review_token)[
+            "result"
+        ]
         if task["status"]["state"] not in until_not:
             return task
         time.sleep(0.5)
     raise SystemExit(f"task {task_id} did not advance within {timeout:.0f} s")
 
 
-def _run_incident(http: httpx.Client, approver: Any, approve_test: Any) -> tuple[str, list[str]]:
+def _run_incident(
+    http: httpx.Client,
+    approver: Any,
+    approve_test: Any,
+    *,
+    diagnose_token: str,
+    review_token: str,
+) -> tuple[str, list[str]]:
     scenario = json.loads(SCENARIO_PATH.read_text(encoding="utf-8"))
     incident = dict(scenario["incident"])
     incident["incident_id"] = f"{incident['incident_id']}:trace-{uuid.uuid4().hex[:8]}"
@@ -215,16 +266,18 @@ def _run_incident(http: httpx.Client, approver: Any, approve_test: Any) -> tuple
         "parts": [{"data": request, "mediaType": "application/json"}],
         "metadata": {"mesh.skill": "diagnose_incident"},
     }
-    started = _rpc(http, "SendMessage", {"message": message})
+    started = _rpc(http, "SendMessage", {"message": message}, bearer_token=diagnose_token)
     task: dict[str, Any] | None = started.get("result", {}).get("task")
     if task is None:
         raise SystemExit(f"SendMessage returned no task: {json.dumps(started)[:400]}")
 
-    waiting = _wait_state(http, task["id"], {"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"})
+    waiting = _wait_state(
+        http, task["id"], {"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"}, review_token=review_token
+    )
     review = approve_test.review_of(waiting)
     decisions = {action["action_id"]: ("approve", None) for action in review["actions"]}
     submission, signed = approve_test.decide(approver, review, decisions)
-    answer = approve_test.submit(http, waiting, submission)
+    answer = approve_test.submit(http, waiting, submission, bearer_token=review_token)
     if "error" in answer:
         raise SystemExit(f"review refused: {answer['error']['message']}")
 
@@ -232,6 +285,7 @@ def _run_incident(http: httpx.Client, approver: Any, approve_test: Any) -> tuple
         http,
         task["id"],
         {"TASK_STATE_SUBMITTED", "TASK_STATE_WORKING", "TASK_STATE_INPUT_REQUIRED"},
+        review_token=review_token,
     )
     if done["status"]["state"] != "TASK_STATE_COMPLETED":
         raise SystemExit(f"incident did not complete: {json.dumps(done)[:400]}")
@@ -250,7 +304,7 @@ def _run_incident(http: httpx.Client, approver: Any, approve_test: Any) -> tuple
         raise SystemExit(f"incident-report.v2 has no valid trace_id: {trace_id!r}")
 
     forbidden = [canary]
-    for token, _ in signed.values():
+    for token in (diagnose_token, review_token, *(tok for tok, _ in signed.values())):
         forbidden.append(token)
         parts = token.split(".")
         if len(parts) == 3:
@@ -282,19 +336,30 @@ def _poll_jaeger(
 
 def main() -> int:
     jaeger_port = os.environ.get("MESH_JAEGER_PORT", "18091")
+    kc_port = os.environ.get("MESH_KEYCLOAK_PORT", "18089")
     parser = argparse.ArgumentParser(description="make trace-check")
     parser.add_argument("--url", default="http://127.0.0.1:18092")
     parser.add_argument("--jaeger-url", default=f"http://127.0.0.1:{jaeger_port}")
+    parser.add_argument("--keycloak-url", default=f"http://127.0.0.1:{kc_port}")
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env.local")
     parser.add_argument("--timeout", type=float, default=45.0)
     args = parser.parse_args()
 
     approve_test = _load_approve_test()
     approver = approve_test.Approver()
+    diagnose_token = _fetch_token(args.env_file, args.keycloak_url, "a2a:diagnose_incident")
+    review_token = _fetch_token(args.env_file, args.keycloak_url, "a2a:review_incident")
     with (
         httpx.Client(base_url=args.url, headers=VERSION, timeout=120) as http,
         httpx.Client(base_url=args.jaeger_url, timeout=15) as jaeger,
     ):
-        trace_id, forbidden = _run_incident(http, approver, approve_test)
+        trace_id, forbidden = _run_incident(
+            http,
+            approver,
+            approve_test,
+            diagnose_token=diagnose_token,
+            review_token=review_token,
+        )
         counts = _poll_jaeger(jaeger, trace_id, forbidden, timeout=args.timeout)
     summary = ", ".join(f"{svc}={counts[svc]}" for svc in sorted(counts))
     print(f"trace-check ok: trace_id={trace_id} spans=({summary})")

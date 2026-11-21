@@ -121,23 +121,31 @@ async def _tools(url: str) -> None:
 
 async def _ticket(url: str, key: Path, approver: Path, tenant: str, p2_token: str) -> None:
     ops = _ops_helpers()
-    card = await ops._verified_card(url, key)
-    card.supported_interfaces[0].url = url
-    client = await create_client(card, client_config=ClientConfig(streaming=False))
+    tokens = ops.token_source(ROOT / ".env.local")
     try:
-        payload = json.loads(ops.FIXTURE.read_text(encoding="utf-8"))
-        proposal = ops._artifact(
-            await ops._send(client, "propose_ticket", payload), "propose_ticket"
-        )
-        request = {
-            "action_id": proposal["action_id"],
-            "proposal": proposal,
-            "approval": ops._approval(approver, proposal),
-        }
-        first = ops._artifact(await ops._send(client, "open_ticket", request), "open_ticket")
-        again = ops._artifact(await ops._send(client, "open_ticket", request), "open_ticket")
+        card = await ops._verified_card(url, key, tokens)
+        card.supported_interfaces[0].url = url
+        client = await create_client(card, client_config=ClientConfig(streaming=False))
+        try:
+            payload = json.loads(ops.FIXTURE.read_text(encoding="utf-8"))
+            proposal = ops._artifact(
+                await ops._send(client, "propose_ticket", payload, tokens), "propose_ticket"
+            )
+            request = {
+                "action_id": proposal["action_id"],
+                "proposal": proposal,
+                "approval": ops._approval(approver, proposal),
+            }
+            first = ops._artifact(
+                await ops._send(client, "open_ticket", request, tokens), "open_ticket"
+            )
+            again = ops._artifact(
+                await ops._send(client, "open_ticket", request, tokens), "open_ticket"
+            )
+        finally:
+            await client.close()
     finally:
-        await client.close()
+        await tokens.aclose()
     if first != again or first["port"] != "legacy-to-ai":
         raise SystemExit(f"open_ticket did not reach legacy-to-ai once: {first} then {again}")
     async with httpx.AsyncClient(timeout=10) as http:

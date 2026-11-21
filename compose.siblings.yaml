@@ -93,6 +93,8 @@ services:
     depends_on:
       siblings-relay:
         condition: service_started
+      keycloak:
+        condition: service_healthy
       diagnosis-agent:
         condition: service_healthy
     environment:
@@ -101,6 +103,9 @@ services:
       MESH_RODALIES_URL: http://siblings-gateway:18085
       MESH_DIAGNOSIS_URL: http://diagnosis-agent:8080
       MESH_TRUST_FILE: /run/secrets/mesh_trust
+      MESH_OIDC_TOKEN_URL: http://keycloak:8080/realms/mesh/protocol/openid-connect/token
+      MESH_OAUTH_CLIENT_ID: mesh-intake
+      MESH_OAUTH_CLIENT_SECRET: ${KEYCLOAK_INTAKE_CLIENT_SECRET:?run make bootstrap}
       MESH_INTAKE_INTERVAL_SECONDS: ${MESH_INTAKE_INTERVAL_SECONDS:-15}
       MESH_RODALIES_MAX_AGE_MINUTES: ${MESH_RODALIES_MAX_AGE_MINUTES:-720}
       MESH_INTAKE_MAX_PER_HOUR: ${MESH_INTAKE_MAX_PER_HOUR:-60}
