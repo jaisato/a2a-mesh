@@ -208,4 +208,5 @@ async def _serve(settings: IntakeSettings) -> None:  # pragma: no cover - wired 
 
 def main() -> None:  # pragma: no cover - process entry point, exercised by compose
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per poll and send otherwise
     asyncio.run(_serve(settings_from_env(os.environ)))
