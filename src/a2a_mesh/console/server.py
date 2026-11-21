@@ -15,6 +15,7 @@ from a2a_mesh.console.clients import CommsBoardClient, DiagnosisClient, Scenario
 from a2a_mesh.console.migrations import apply_migrations, database_engine
 from a2a_mesh.console.sessions import SessionStore
 from a2a_mesh.console.settings import ConsoleSettings
+from a2a_mesh.security import ClientCredentialsTokenSource
 from a2a_mesh.telemetry import configure as configure_telemetry
 
 __all__ = ["build_runtime", "main"]
@@ -24,6 +25,13 @@ async def build_runtime(settings: ConsoleSettings) -> tuple[FastAPI, AsyncEngine
     """Wire the console from environment settings and apply database migrations idempotently."""
     engine = database_engine(settings.db_url, settings.db_password)
     await apply_migrations(engine)
+    token_source: ClientCredentialsTokenSource | None = None
+    if settings.service_token_url and settings.service_client_secret:
+        token_source = ClientCredentialsTokenSource(
+            settings.service_token_url,
+            settings.service_client_id,
+            settings.service_client_secret,
+        )
     deps = ConsoleDeps(
         settings=settings,
         sessions=SessionStore(
@@ -38,7 +46,7 @@ async def build_runtime(settings: ConsoleSettings) -> tuple[FastAPI, AsyncEngine
             issuer=settings.approval_issuer,
             ttl_seconds=settings.approval_ttl_seconds,
         ),
-        diagnosis=DiagnosisClient(settings.diagnosis_url),
+        diagnosis=DiagnosisClient(settings.diagnosis_url, token_source=token_source),
         comms=CommsBoardClient(settings.comms_url),
         scenarios=ScenarioCatalog.load(settings.scenarios_dir),
     )

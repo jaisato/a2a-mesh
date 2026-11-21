@@ -1,11 +1,12 @@
 """The diagnosis worker: runs ``IncidentResponseWorkflow`` and its activities (queue ``diagnosis``).
 
 Same image as the A2A server, its own process (``diagnosis-worker``). It wires the graph's real
-adapters (LLM, mesh-tools, the signed-card registry, the A2A client towards comms) and the task
-store it publishes to, and serves ``/healthz`` on ``PORT`` for the Compose healthcheck. It pins
-the approver's public JWKS (``MESH_APPROVAL_JWKS_FILE``, required) that every approval of a review
-must verify against. The fake LLM, ``MESH_FAULT_POINT``, a test approver key and
-``MESH_REVIEW_TIMERS_SECONDS`` are refused at startup unless ``MESH_ENV`` is ``local`` or ``test``.
+adapters (LLM, mesh-tools, the signed-card registry, the OAuth2-authenticated A2A client towards
+comms and ops) and the task store it publishes to, and serves ``/healthz`` on ``PORT`` for the
+Compose healthcheck. It pins the approver's public JWKS (``MESH_APPROVAL_JWKS_FILE``, required)
+that every approval of a review must verify against. The fake LLM, ``MESH_FAULT_POINT``, a test
+approver key and ``MESH_REVIEW_TIMERS_SECONDS`` are refused at startup unless ``MESH_ENV`` is
+``local`` or ``test``.
 """
 
 import asyncio
@@ -39,11 +40,15 @@ from a2a_mesh.diagnosis.task_state import TaskStateStore
 from a2a_mesh.diagnosis.workflow import TASK_QUEUE, IncidentResponseWorkflow
 from a2a_mesh.policies import load_policy
 from a2a_mesh.registry import AgentRegistry, load_registry_config, load_trust
-from a2a_mesh.security import require_test_env
+from a2a_mesh.security import (
+    TEST_ENVIRONMENTS,
+    ClientCredentialsTokenSource,
+    mesh_env,
+    require_test_env,
+)
 from a2a_mesh.security.approvals import JwksError, is_test_only, parse_jwks
 from a2a_mesh.telemetry import configure
 from a2a_mesh.telemetry.spans import ainject_trace
-from a2a_mesh.telemetry.temporal import MeshTracingInterceptor
 
 __all__ = [
     "APPROVAL_JWKS_ENV",
@@ -117,10 +122,25 @@ class WorkerSettings:
     fault: str | None
     approver_jwks: dict[str, Any]
     review_timers: tuple[int, int, int] | None
+    oauth_token_url: str | None = None
+    oauth_client_id: str = "diagnosis-worker"
+    oauth_client_secret: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "WorkerSettings":
         values = os.environ if env is None else env
+        token_url = (values.get("MESH_OIDC_TOKEN_URL") or "").strip() or None
+        client_id = (values.get("MESH_OAUTH_CLIENT_ID") or "diagnosis-worker").strip()
+        client_secret = (values.get("MESH_OAUTH_CLIENT_SECRET") or "").strip() or None
+        if bool(token_url) != bool(client_secret):
+            raise ValueError(
+                "MESH_OIDC_TOKEN_URL and MESH_OAUTH_CLIENT_SECRET must be configured together"
+            )
+        if token_url is None and mesh_env(values) not in TEST_ENVIRONMENTS:
+            raise ValueError(
+                "MESH_OIDC_TOKEN_URL and MESH_OAUTH_CLIENT_SECRET are required "
+                "outside local or test"
+            )
         return cls(
             values.get("MESH_MCP_URL", "http://mesh-tools:8080/mcp"),
             int(values.get("PORT", "8080")),
@@ -128,12 +148,22 @@ class WorkerSettings:
             fault_point(values),
             approver_jwks(values),
             review_timers(values),
+            oauth_token_url=token_url,
+            oauth_client_id=client_id,
+            oauth_client_secret=client_secret,
         )
 
 
 def build_deps(settings: WorkerSettings) -> GraphDeps:
     """The graph's real adapters from the environment; every misconfiguration fails here."""
     llm = LlmSettings.from_env()
+    token_source: ClientCredentialsTokenSource | None = None
+    if settings.oauth_token_url and settings.oauth_client_secret:
+        token_source = ClientCredentialsTokenSource(
+            settings.oauth_token_url,
+            settings.oauth_client_id,
+            settings.oauth_client_secret,
+        )
     return GraphDeps(
         model=build_chat_model(llm),
         llm=llm,
@@ -143,7 +173,7 @@ def build_deps(settings: WorkerSettings) -> GraphDeps:
             load_trust(),
             httpx.AsyncClient(event_hooks={"request": [ainject_trace]}),
         ),
-        a2a=A2AClient(),
+        a2a=A2AClient(token_source=token_source),
         policy=load_policy(),
     )
 
@@ -184,11 +214,7 @@ async def _run(settings: WorkerSettings) -> None:  # pragma: no cover - exercise
     deps = build_deps(settings)
     if settings.fault is not None:
         _log.warning("fault point %s is active (test-only)", settings.fault)
-    client = await Client.connect(
-        settings.backends.temporal_address,
-        namespace=settings.backends.temporal_namespace,
-        interceptors=[MeshTracingInterceptor()],  # the workflow and activities continue the trace
-    )
+    client = await settings.backends.temporal(lazy=False)
     store = settings.backends.store(create_table=False)
     health = Starlette(routes=[Route("/healthz", _healthz, methods=["GET"])])
     server = uvicorn.Server(uvicorn.Config(health, host="0.0.0.0", port=settings.port))  # noqa: S104

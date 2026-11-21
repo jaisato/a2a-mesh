@@ -2,12 +2,16 @@
 
 The client always sends ``A2A-Version: 1.0`` (without it a server silently falls back to 0.3), so
 it builds the transport itself instead of letting ``ClientFactory`` pick the 0.3 compat transport
-for a card that advertises it; the registry only hands out 1.x interfaces anyway. One call sends
-one ``DataPart`` validated against the skill's input contract, waits for a terminal task state
-within a timeout, validates every returned artifact against the output contract and reads the
-agent's ``mesh.usage`` (``usage.v1``) from the task metadata. A caller that recorded the remote task
-id (a retried Temporal activity) passes it back: the client then follows that task with ``GetTask``
-and only sends the message again if the agent does not know it.
+for a card that advertises it; the registry only hands out 1.x interfaces anyway. When configured
+with an OAuth2 ``ClientCredentialsTokenSource``, every ``SendMessage`` and ``GetTask`` attaches a
+per-call ``Authorization: Bearer <token>`` scoped to ``a2a:<skill>`` via ``ClientCallContext``
+without mutating shared HTTP client headers across concurrent calls.
+
+One call sends one ``DataPart`` validated against the skill's input contract, waits for a terminal
+task state within a timeout, validates every returned artifact against the output contract and reads
+the agent's ``mesh.usage`` (``usage.v1``) from the task metadata. A caller that recorded the remote
+task id (a retried Temporal activity) passes it back: the client then follows that task with
+``GetTask`` and only sends the message again if the agent does not know it.
 """
 
 import asyncio
@@ -19,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import httpx
+from a2a.client.client import ClientCallContext
 from a2a.client.errors import A2AClientError
 from a2a.client.transports.jsonrpc import JsonRpcTransport
 from a2a.types import (
@@ -37,6 +42,7 @@ from google.protobuf import json_format, struct_pb2
 
 from a2a_mesh.contracts import ContractError, validate
 from a2a_mesh.registry import AgentEndpoint
+from a2a_mesh.security import ClientCredentialsTokenSource, OAuth2TokenError
 from a2a_mesh.telemetry.spans import a2a_client, ainject_trace
 
 __all__ = [
@@ -74,7 +80,7 @@ class AgentUnavailable(Exception):  # noqa: N818 - the delegation error names of
 
 
 class AgentRejected(Exception):  # noqa: N818 - the delegation error names of the design
-    """The agent answered with an A2A error or ended the task in a non-completed state.
+    """The agent answered with an A2A error, HTTP 401/403 or ended the task non-completed.
 
     ``reason`` is the agent's fixed reason code (task metadata ``mesh.reason``) when it sent one.
     """
@@ -114,10 +120,14 @@ def from_struct(message: struct_pb2.Value | struct_pb2.Struct) -> Any:
     return _integral(json_format.MessageToDict(message))
 
 
-async def _known(transport: JsonRpcTransport, task_id: str) -> Task | None:
+async def _known(
+    transport: JsonRpcTransport,
+    task_id: str,
+    context: ClientCallContext | None,
+) -> Task | None:
     """The remote task, or None when the agent does not know it (it never received the message)."""
     try:
-        return await transport.get_task(GetTaskRequest(id=task_id))
+        return await transport.get_task(GetTaskRequest(id=task_id), context=context)
     except TaskNotFoundError:
         return None
 
@@ -129,6 +139,7 @@ class A2AClient:
         self,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
+        token_source: ClientCredentialsTokenSource | None = None,
         timeout_seconds: float = 60.0,
         poll_seconds: float = 0.5,
         clock: Callable[[], float] = time.monotonic,
@@ -139,12 +150,24 @@ class A2AClient:
             timeout=timeout_seconds,
             event_hooks={"request": [ainject_trace]},  # W3C traceparent on every call
         )
+        self._token_source = token_source
         self._timeout = timeout_seconds
         self._poll = poll_seconds
         self._clock = clock
 
     async def aclose(self) -> None:
         await self._http.aclose()
+        if self._token_source is not None:
+            await self._token_source.aclose()
+
+    async def _call_context(self, endpoint: AgentEndpoint, skill: str) -> ClientCallContext | None:
+        if self._token_source is None:
+            return None
+        try:
+            bearer = await self._token_source.token(scope=f"a2a:{skill}")
+        except OAuth2TokenError as error:
+            raise AgentUnavailable(f"{endpoint.name} token unavailable: {error.code}") from None
+        return ClientCallContext(service_parameters={"Authorization": f"Bearer {bearer}"})
 
     async def call(
         self,
@@ -165,12 +188,17 @@ class A2AClient:
         deadline = self._clock() + self._timeout
         task = None
         if task_id is not None:
+            ctx = await self._call_context(endpoint, skill)
             task = await self._guard(
-                endpoint, functools.partial(_known, transport, task_id), deadline, "GetTask"
+                endpoint, lambda: _known(transport, task_id, ctx), deadline, "GetTask"
             )
         if task is None:
+            ctx = await self._call_context(endpoint, skill)
             response = await self._guard(
-                endpoint, lambda: transport.send_message(request), deadline, "SendMessage"
+                endpoint,
+                lambda: transport.send_message(request, context=ctx),
+                deadline,
+                "SendMessage",
             )
             if not response.HasField("task"):
                 raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
@@ -181,7 +209,8 @@ class A2AClient:
             if self._clock() >= deadline:
                 raise AgentUnavailable(f"{endpoint.name} did not finish {skill} in time")
             await asyncio.sleep(self._poll)
-            poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id))
+            ctx = await self._call_context(endpoint, skill)
+            poll = functools.partial(transport.get_task, GetTaskRequest(id=task.id), context=ctx)
             task = await self._guard(endpoint, poll, deadline, "GetTask")
         if task.status.state != TaskState.TASK_STATE_COMPLETED:
             reason = self._reason(task)
@@ -209,8 +238,12 @@ class A2AClient:
             endpoint, skill, payload, input_contract=input_contract, message_id=message_id
         )
         deadline = self._clock() + self._timeout
+        ctx = await self._call_context(endpoint, skill)
         response = await self._guard(
-            endpoint, lambda: transport.send_message(request), deadline, "SendMessage"
+            endpoint,
+            lambda: transport.send_message(request, context=ctx),
+            deadline,
+            "SendMessage",
         )
         if not response.HasField("task"):
             raise InvalidAgentOutput(f"{endpoint.name} answered without a task")
@@ -272,7 +305,19 @@ class A2AClient:
             # A JSON-RPC result that is not a SendMessageResponse/Task (a string, a list, wrong
             # field types) fails in the SDK's protobuf parsing.
             raise InvalidAgentOutput(f"{endpoint.name} sent a malformed result") from error
-        except (TimeoutError, A2AClientError) as error:
+        except A2AClientError as error:
+            cause = error.__cause__
+            if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in {
+                401,
+                403,
+            }:
+                code = cause.response.status_code
+                raise AgentRejected(
+                    f"{endpoint.name} rejected authentication ({code})",
+                    reason=f"http_{code}",
+                ) from None
+            raise AgentUnavailable(f"{endpoint.name} unavailable: {type(error).__name__}") from None
+        except TimeoutError as error:
             raise AgentUnavailable(
                 f"{endpoint.name} unavailable: {type(error).__name__}"
             ) from error

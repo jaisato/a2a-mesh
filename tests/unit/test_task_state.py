@@ -162,9 +162,17 @@ async def test_concurrent_writes_on_postgres_keep_the_highest_sequence(postgres:
 def test_the_backends_need_a_database_password() -> None:
     with pytest.raises(ValueError, match="MESH_DIAGNOSIS_DB_PASSWORD"):
         Backends.from_env({})
-    backends = Backends.from_env({"MESH_DIAGNOSIS_DB_PASSWORD": "pw"})
+    with pytest.raises(ValueError, match="MESH_TEMPORAL_CODEC_KEY"):
+        Backends.from_env({"MESH_DIAGNOSIS_DB_PASSWORD": "pw"})
+    backends = Backends.from_env(
+        {"MESH_DIAGNOSIS_DB_PASSWORD": "pw", "MESH_TEMPORAL_CODEC_KEY": "b" * 64}
+    )
     assert (backends.temporal_address, backends.temporal_namespace) == ("temporal:7233", "default")
     assert backends.db_url == "postgresql+asyncpg://mesh_diagnosis@postgres:5432/mesh_diagnosis"
+    assert backends.payload_codec is not None
+    assert backends.data_converter().payload_codec is backends.payload_codec
+    test_backends = Backends.from_env({"MESH_ENV": "test", "MESH_DIAGNOSIS_DB_PASSWORD": "pw"})
+    assert test_backends.payload_codec is None
 
 
 def test_the_password_never_appears_in_the_engine_url() -> None:

@@ -1,23 +1,21 @@
 """The diagnosis agent's A2A v1.0 server (``a2a-sdk``, JSON-RPC binding), port 8080 in-container.
 
 The Agent Card ``diagnosis-agent`` offers one skill, ``diagnose_incident`` (input
-``diagnose-incident-input.v1``), and is signed at startup with the ES256 key at
-``MESH_AGENT_SIGNING_KEY_PATH`` (``kid`` = RFC 7638 thumbprint, ``jku`` = the JWKS served at
-``/.well-known/jwks.json``). Requests without ``A2A-Version: 1.0`` are refused: the SDK's dispatcher
-reads a missing header as 0.3 and the 0.3 compat mode stays off. The executor validates the input,
-starts (or attaches to) the incident's Temporal workflow and returns the task as ``working`` at
-once; the workflow publishes every later state, ending with one artifact per contract (diagnosis,
-action plan, each notice draft, report), to the Postgres task store that ``GetTask`` reads, so a
-restart of this server loses no task (ADR-0005). While the run waits for its human review the task
-is ``input-required`` with a ``review-request.v1`` artifact; a ``SendMessage`` to that task with a
-``review-submission.v1`` data part goes to the run's ``review`` Update (ADR-0007): accepted, the
-call returns the task and the run goes on; refused, the call fails with ``InvalidParams`` and a
-fixed reason code, never with any part of the submission. ``DiagnosisRequestHandler`` does this
-before the SDK's task machinery, so a refusal leaves the task as it was and the submission, which
-carries approval tokens, never reaches the task history.
+``diagnose-incident-input.v1``), declares Keycloak OAuth2 ``clientCredentials`` security schemes
+(scopes ``a2a:diagnose_incident`` and ``a2a:review_incident``), and is signed at startup with the
+ES256 key at ``MESH_AGENT_SIGNING_KEY_PATH`` (``kid`` = RFC 7638 thumbprint, ``jku`` = the JWKS
+served at ``/.well-known/jwks.json``).
+
+``POST /`` requires an RS256 OAuth2 Bearer token for audience ``diagnosis-agent`` (unless
+``MESH_AUTH_DISABLED=true`` in ``MESH_ENV=local|test``) and ``A2A-Version: 1.0``. Starting a new
+incident requires ``a2a:diagnose_incident``; submitting a review requires ``a2a:review_incident``;
+``GetTask`` / ``ListTasks`` accept either scope, enforcing task ownership when the caller lacks
+``a2a:review_incident``. Public endpoints (``/.well-known/agent-card.json``,
+``/.well-known/jwks.json``, ``/healthz``) stay unauthenticated.
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -27,20 +25,28 @@ from pathlib import Path
 from typing import Any, Final, Protocol
 
 import uvicorn
+from a2a.auth.user import User
 from a2a.helpers.proto_helpers import new_task
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.context import ServerCallContext
 from a2a.server.events import EventQueue
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.routes.common import DefaultServerCallContextBuilder
 from a2a.server.tasks import TaskStore, TaskUpdater
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
     AgentInterface,
     AgentSkill,
+    ClientCredentialsOAuthFlow,
     Message,
+    OAuth2SecurityScheme,
+    OAuthFlows,
     Part,
+    SecurityRequirement,
+    SecurityScheme,
     SendMessageRequest,
+    StringList,
     Task,
     TaskState,
 )
@@ -62,6 +68,7 @@ from a2a_mesh.contracts import ContractError, validate
 from a2a_mesh.diagnosis.graph import AGENT_NAME
 from a2a_mesh.diagnosis.settings import Backends
 from a2a_mesh.diagnosis.task_state import (
+    CAN_REVIEW_STATE_KEY,
     SEQ_METADATA_KEY,
     WORKFLOW_METADATA_KEY,
     TaskRef,
@@ -70,13 +77,26 @@ from a2a_mesh.diagnosis.task_state import (
 from a2a_mesh.diagnosis.temporal_runner import ReviewRefused, TemporalRunner
 from a2a_mesh.diagnosis.workflow import workflow_id
 from a2a_mesh.policies import load_policy
-from a2a_mesh.security import load_private_key, public_jwk, sign_card
+from a2a_mesh.security import (
+    AuthenticatedCaller,
+    BearerAuthError,
+    BearerTokenVerifier,
+    load_private_key,
+    public_jwk,
+    require_any_scope,
+    require_test_env,
+    sign_card,
+)
 from a2a_mesh.telemetry import configure
 from a2a_mesh.telemetry.a2a import TracedRequestHandler
 from a2a_mesh.telemetry.metrics import A2A_ERRORS
 
 __all__ = [
+    "DEFAULT_AUDIENCE",
+    "DEFAULT_TOKEN_URL",
     "INPUT_CONTRACT",
+    "SCOPE_DIAGNOSE",
+    "SCOPE_REVIEW",
     "SKILL",
     "DiagnosisExecutor",
     "DiagnosisRequestHandler",
@@ -90,7 +110,12 @@ __all__ = [
 
 SKILL: Final = "diagnose_incident"
 INPUT_CONTRACT: Final = "diagnose-incident-input.v1"
+SCOPE_DIAGNOSE: Final = "a2a:diagnose_incident"
+SCOPE_REVIEW: Final = "a2a:review_incident"
+DEFAULT_AUDIENCE: Final = "diagnosis-agent"
+DEFAULT_TOKEN_URL: Final = "https://auth.mesh.jasato.com/realms/mesh/protocol/openid-connect/token"  # noqa: S105
 _JSON: Final = "application/json"
+_PROBLEM_JSON: Final = "application/problem+json"
 _VERSION: Final = re.compile(r"1(\.[0-9]{1,3}){0,2}")
 _VERSION_NOT_SUPPORTED: Final = JSON_RPC_ERROR_CODE_MAP[VersionNotSupportedError]
 _FINISHED: Final = frozenset(
@@ -104,8 +129,8 @@ _FINISHED: Final = frozenset(
 _log = logging.getLogger(__name__)
 
 
-def agent_card(public_url: str) -> AgentCard:
-    """The unsigned card; ``sign_card`` adds the signature at startup."""
+def agent_card(public_url: str, *, token_url: str = DEFAULT_TOKEN_URL) -> AgentCard:
+    """The unsigned card declaring OAuth2 security schemes; ``sign_card`` signs it at startup."""
     return AgentCard(
         name=AGENT_NAME,
         description=(
@@ -123,6 +148,26 @@ def agent_card(public_url: str) -> AgentCard:
         capabilities=AgentCapabilities(streaming=False, push_notifications=False),
         default_input_modes=[_JSON],
         default_output_modes=[_JSON],
+        security_schemes={
+            "oauth2": SecurityScheme(
+                oauth2_security_scheme=OAuth2SecurityScheme(
+                    description="Keycloak OAuth2 client credentials",
+                    flows=OAuthFlows(
+                        client_credentials=ClientCredentialsOAuthFlow(
+                            token_url=token_url,
+                            scopes={
+                                SCOPE_DIAGNOSE: "Start and poll own incident diagnoses",
+                                SCOPE_REVIEW: "Read incidents and submit human review decisions",
+                            },
+                        )
+                    ),
+                )
+            )
+        },
+        security_requirements=[
+            SecurityRequirement(schemes={"oauth2": StringList(list=[SCOPE_DIAGNOSE])}),
+            SecurityRequirement(schemes={"oauth2": StringList(list=[SCOPE_REVIEW])}),
+        ],
         skills=[
             AgentSkill(
                 id=SKILL,
@@ -148,6 +193,32 @@ def _data(message: Message | None) -> Any:
 
 def _first_data(context: RequestContext) -> Any:
     return _data(context.message)
+
+
+class _BearerUser(User):
+    def __init__(self, subject: str) -> None:
+        self._subject = subject
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def user_name(self) -> str:
+        return self._subject
+
+
+class _AuthContextBuilder(DefaultServerCallContextBuilder):
+    """Populates ``ServerCallContext.user`` and reviewer capability from the verified caller."""
+
+    def build(self, request: Request) -> ServerCallContext:
+        context = super().build(request)
+        caller = getattr(request.state, "caller", None)
+        if isinstance(caller, AuthenticatedCaller):
+            context.user = _BearerUser(caller.subject)
+            context.state["caller"] = caller
+            context.state[CAN_REVIEW_STATE_KEY] = SCOPE_REVIEW in caller.scopes
+        return context
 
 
 class IncidentStarter(Protocol):
@@ -241,12 +312,85 @@ class DiagnosisRequestHandler(TracedRequestHandler):
         return await self._store.get(task_id, context) or task
 
 
-def _require_version(
+def _problem(error: BearerAuthError) -> JSONResponse:
+    title = "Unauthorized" if error.status_code == 401 else "Forbidden"
+    www_auth = (
+        'Bearer realm="a2a-mesh"'
+        if error.status_code == 401
+        else 'Bearer error="insufficient_scope"'
+    )
+    return JSONResponse(
+        {
+            "type": "about:blank",
+            "title": title,
+            "status": error.status_code,
+            "code": error.code,
+        },
+        status_code=error.status_code,
+        media_type=_PROBLEM_JSON,
+        headers={"WWW-Authenticate": www_auth},
+    )
+
+
+def _required_scopes(raw_body: bytes) -> tuple[str, ...]:
+    try:
+        parsed = json.loads(raw_body)
+    except (ValueError, UnicodeDecodeError):
+        return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
+    if not isinstance(parsed, dict):
+        return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
+    if parsed.get("method") != "SendMessage":
+        return (SCOPE_DIAGNOSE, SCOPE_REVIEW)
+    params = parsed.get("params")
+    message = params.get("message") if isinstance(params, dict) else None
+    if not isinstance(message, dict):
+        return (SCOPE_DIAGNOSE,)
+    if message.get("taskId"):
+        return (SCOPE_REVIEW,)
+    for part in message.get("parts") or ():
+        if isinstance(part, dict):
+            data = part.get("data")
+            if isinstance(data, dict) and ("review_id" in data or "decisions" in data):
+                return (SCOPE_REVIEW,)
+    return (SCOPE_DIAGNOSE,)
+
+
+def _guard_rpc(
     endpoint: Callable[[Request], Awaitable[Response]],
+    verifier: BearerTokenVerifier | None,
 ) -> Callable[[Request], Awaitable[Response]]:
-    """Refuse anything but ``A2A-Version: 1.x`` before the SDK, whose error echoes the value."""
+    """Enforce OAuth2 Bearer + skill scope (when enabled) and ``A2A-Version: 1.x``."""
 
     async def guarded(request: Request) -> Response:
+        if verifier is not None:
+            try:
+                caller = await verifier.verify_header(request.headers.get("authorization"))
+            except BearerAuthError as error:
+                A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": error.code})
+                return _problem(error)
+            if not _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
+                A2A_ERRORS.add(
+                    1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"}
+                )
+                return JSONResponse(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {
+                            "code": _VERSION_NOT_SUPPORTED,
+                            "message": "A2A-Version 1.0 is required",
+                        },
+                    }
+                )
+            body = await request.body()
+            try:
+                require_any_scope(caller, _required_scopes(body))
+            except BearerAuthError as error:
+                A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": error.code})
+                return _problem(error)
+            request.state.caller = caller
+            return await endpoint(request)
+
         if _VERSION.fullmatch(request.headers.get(VERSION_HEADER, "")):
             return await endpoint(request)
         A2A_ERRORS.add(1, {"a2a.method.name": "unknown", "error.type": "VersionNotSupportedError"})
@@ -267,7 +411,12 @@ async def _healthz(_request: Request) -> JSONResponse:
 
 
 def build_app(
-    card: AgentCard, jwks: Mapping[str, Any], runner: IncidentStarter, store: TaskStore
+    card: AgentCard,
+    jwks: Mapping[str, Any],
+    runner: IncidentStarter,
+    store: TaskStore,
+    *,
+    verifier: BearerTokenVerifier | None = None,
 ) -> Starlette:
     handler = DiagnosisRequestHandler(runner, store, card)
     document = dict(jwks)
@@ -281,8 +430,13 @@ def build_app(
             Route("/.well-known/jwks.json", serve_jwks, methods=["GET"]),
             Route("/healthz", _healthz, methods=["GET"]),
             *(
-                Route(route.path, _require_version(route.endpoint), methods=["POST"])
-                for route in create_jsonrpc_routes(handler, rpc_url="/", enable_v0_3_compat=False)
+                Route(route.path, _guard_rpc(route.endpoint, verifier), methods=["POST"])
+                for route in create_jsonrpc_routes(
+                    handler,
+                    rpc_url="/",
+                    context_builder=_AuthContextBuilder(),
+                    enable_v0_3_compat=False,
+                )
             ),
         ]
     )
@@ -294,6 +448,11 @@ class ServerSettings:
     signing_key_path: Path
     port: int
     backends: Backends
+    auth_disabled: bool = False
+    auth_issuer: str | None = None
+    auth_jwks_url: str | None = None
+    auth_audience: str = DEFAULT_AUDIENCE
+    card_token_url: str = DEFAULT_TOKEN_URL
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "ServerSettings":
@@ -301,23 +460,61 @@ class ServerSettings:
         key = values.get("MESH_AGENT_SIGNING_KEY_PATH")
         if not key:
             raise ValueError("MESH_AGENT_SIGNING_KEY_PATH is required to sign the agent card")
+        auth_disabled = (values.get("MESH_AUTH_DISABLED") or "").strip().lower() == "true"
+        if auth_disabled:
+            require_test_env("MESH_AUTH_DISABLED=true", values)
+            auth_issuer = (values.get("MESH_AUTH_ISSUER") or "").strip() or None
+            auth_jwks_url = (values.get("MESH_AUTH_JWKS_URL") or "").strip() or None
+        else:
+            auth_issuer = (values.get("MESH_AUTH_ISSUER") or "").strip()
+            auth_jwks_url = (values.get("MESH_AUTH_JWKS_URL") or "").strip()
+            if not auth_issuer:
+                raise ValueError("MESH_AUTH_ISSUER is required when authentication is enabled")
+            if not auth_jwks_url:
+                raise ValueError("MESH_AUTH_JWKS_URL is required when authentication is enabled")
+        auth_audience = (values.get("MESH_AUTH_AUDIENCE") or DEFAULT_AUDIENCE).strip()
+        explicit_token_url = (values.get("MESH_AUTH_TOKEN_URL") or "").strip()
+        if explicit_token_url:
+            card_token_url = explicit_token_url
+        elif auth_issuer:
+            card_token_url = f"{auth_issuer.rstrip('/')}/protocol/openid-connect/token"
+        else:
+            card_token_url = DEFAULT_TOKEN_URL
         return cls(
             values.get("MESH_PUBLIC_URL", "http://diagnosis-agent:8080"),
             Path(key),
             int(values.get("PORT", "8080")),
             Backends.from_env(values),
+            auth_disabled=auth_disabled,
+            auth_issuer=auth_issuer,
+            auth_jwks_url=auth_jwks_url,
+            auth_audience=auth_audience,
+            card_token_url=card_token_url,
         )
 
 
 async def build_runtime(settings: ServerSettings) -> tuple[Starlette, TaskStateStore]:
-    """Wire the card, Temporal and the task store from the environment; misconfiguration fails."""
+    """Wire the card, auth verifier, Temporal and task store from the environment."""
     key_pem = settings.signing_key_path.read_bytes()
     jwk = public_jwk(load_private_key(settings.signing_key_path))
     public = settings.public_url.rstrip("/")
-    card = sign_card(agent_card(public), key_pem, f"{public}/.well-known/jwks.json")
+    card = sign_card(
+        agent_card(public, token_url=settings.card_token_url),
+        key_pem,
+        f"{public}/.well-known/jwks.json",
+    )
+    verifier: BearerTokenVerifier | None = None
+    if not settings.auth_disabled:
+        if not settings.auth_issuer or not settings.auth_jwks_url:
+            raise ValueError("MESH_AUTH_ISSUER and MESH_AUTH_JWKS_URL are required")
+        verifier = BearerTokenVerifier(
+            settings.auth_jwks_url,
+            settings.auth_issuer,
+            settings.auth_audience,
+        )
     store = settings.backends.store(create_table=True)
     runner = TemporalRunner(await settings.backends.temporal(), store, load_policy())
-    return build_app(card, {"keys": [jwk]}, runner, store), store
+    return build_app(card, {"keys": [jwk]}, runner, store, verifier=verifier), store
 
 
 async def _serve(settings: ServerSettings) -> None:  # pragma: no cover - exercised by compose

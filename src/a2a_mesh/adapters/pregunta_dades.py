@@ -25,11 +25,16 @@ from mcp.client.streamable_http import streamable_http_client
 from opentelemetry import propagate
 
 from a2a_mesh.adapters.mcp_client import MCP_PROTOCOL
+from a2a_mesh.security import OAuth2TokenError
 
 __all__ = [
+    "P4_CLIENT_ID_ENV",
+    "P4_CLIENT_SECRET_ENV",
+    "P4_SCOPE_ENV",
     "P4_TENANT_ENV",
     "P4_TOKEN_FILE_ENV",
     "P4_TOKEN_SOURCE_ENV",
+    "P4_TOKEN_URL_ENV",
     "P4_URL_ENV",
     "SOURCE",
     "P4Unavailable",
@@ -44,6 +49,10 @@ P4_URL_ENV: Final = "MESH_P4_URL"
 P4_TENANT_ENV: Final = "MESH_P4_TENANT_ID"
 P4_TOKEN_SOURCE_ENV: Final = "MESH_P4_TOKEN_SOURCE"  # noqa: S105 - a variable name
 P4_TOKEN_FILE_ENV: Final = "MESH_P4_TOKEN_FILE"  # noqa: S105 - a variable name
+P4_TOKEN_URL_ENV: Final = "MESH_P4_TOKEN_URL"  # noqa: S105 - a variable name
+P4_CLIENT_ID_ENV: Final = "MESH_P4_CLIENT_ID"
+P4_CLIENT_SECRET_ENV: Final = "MESH_P4_CLIENT_SECRET"  # noqa: S105 - a variable name
+P4_SCOPE_ENV: Final = "MESH_P4_SCOPE"
 SOURCE: Final = "pregunta-dades"
 _TIMEOUT_SECONDS: Final = 10.0
 # One P4 answer is a catalog page or at most 500 rows (its own limit): a few hundred KiB at most.
@@ -214,7 +223,10 @@ class PreguntaDades:
 
     async def call(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """One tool call; the structured answer, or ``P4Unavailable``."""
-        token = await self._tokens.token()
+        try:
+            token = await self._tokens.token()
+        except OAuth2TokenError:
+            raise P4Unavailable("token_unavailable") from None
         headers = {"Authorization": f"Bearer {token}", "X-Tenant-Id": self._tenant}
         guard = _Guard(self._transport or httpx2.AsyncHTTPTransport(), self._max_answer_bytes)
         try:

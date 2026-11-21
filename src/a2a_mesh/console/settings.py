@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import urlparse
 
-from a2a_mesh.security import mesh_env, require_test_env
+from a2a_mesh.security import TEST_ENVIRONMENTS, mesh_env, require_test_env
 
 __all__ = ["DEFAULT_SCENARIOS_DIR", "ConsoleSettings"]
 
@@ -76,6 +76,9 @@ class ConsoleSettings:
     scenarios_dir: Path
     session_idle_seconds: int
     session_absolute_seconds: int
+    service_client_id: str = "console-service"
+    service_client_secret: str | None = None
+    service_token_url: str | None = None
 
     @property
     def secure_cookies(self) -> bool:
@@ -104,6 +107,21 @@ class ConsoleSettings:
         client_secret = values.get("MESH_OIDC_CLIENT_SECRET") or ""
         if not client_secret:
             raise ValueError("MESH_OIDC_CLIENT_SECRET is required")
+        service_client_id = (
+            values.get("MESH_CONSOLE_SERVICE_CLIENT_ID") or "console-service"
+        ).strip()
+        service_client_secret = (
+            values.get("MESH_CONSOLE_SERVICE_CLIENT_SECRET") or ""
+        ).strip() or None
+        if service_client_secret is None and current_env not in TEST_ENVIRONMENTS:
+            raise ValueError("MESH_CONSOLE_SERVICE_CLIENT_SECRET is required")
+        token_raw = (
+            values.get("MESH_OIDC_TOKEN_URL")
+            or f"{oidc_internal_url}/protocol/openid-connect/token"
+        )
+        service_token_url = _clean_url(
+            "MESH_OIDC_TOKEN_URL", token_raw, require_https_in_prod=False, env=values
+        )
         key_raw = values.get("MESH_APPROVAL_SIGNING_KEY_PATH") or ""
         if not key_raw:
             raise ValueError("MESH_APPROVAL_SIGNING_KEY_PATH is required")
@@ -165,4 +183,7 @@ class ConsoleSettings:
             scenarios_dir=scenarios_dir,
             session_idle_seconds=idle,
             session_absolute_seconds=absolute,
+            service_client_id=service_client_id,
+            service_client_secret=service_client_secret,
+            service_token_url=service_token_url,
         )

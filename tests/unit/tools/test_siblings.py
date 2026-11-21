@@ -128,10 +128,46 @@ def test_production_serves_the_live_world_and_p4(tmp_path: Path) -> None:
     assert app_from_env(env) is not None
     assert isinstance(p4_from_env(env), PreguntaDades)
     assert p4_from_env({}) is None
+    kc_env = {
+        **env,
+        "MESH_P4_TOKEN_SOURCE": "keycloak",
+        "MESH_P4_TOKEN_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "MESH_P4_CLIENT_SECRET": "tools-secret",
+    }
+    assert isinstance(p4_from_env(kc_env), PreguntaDades)
     for broken, match in [
         ({"MESH_P4_TENANT_ID": ""}, "MESH_P4_TENANT_ID is required"),
         ({"MESH_P4_TOKEN_FILE": ""}, "MESH_P4_TOKEN_FILE is required"),
-        ({"MESH_P4_TOKEN_SOURCE": "keycloak"}, "MESH_P4_TOKEN_SOURCE must be static"),
+        ({"MESH_P4_TOKEN_SOURCE": "keycloak"}, "MESH_P4_TOKEN_URL is required"),
+        (
+            {
+                "MESH_P4_TOKEN_SOURCE": "keycloak",
+                "MESH_P4_TOKEN_URL": "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+            },
+            "MESH_P4_CLIENT_SECRET is required",
+        ),
+        ({"MESH_P4_TOKEN_SOURCE": "magic"}, "MESH_P4_TOKEN_SOURCE must be static or keycloak"),
     ]:
         with pytest.raises(ValueError, match=match):
             p4_from_env(env | broken)
+
+
+@pytest.mark.anyio
+async def test_p4_maps_keycloak_token_failure_to_token_unavailable() -> None:
+    from a2a_mesh.adapters.pregunta_dades import P4Unavailable
+    from a2a_mesh.security import ClientCredentialsTokenSource
+
+    tokens = ClientCredentialsTokenSource(
+        "http://keycloak:8080/realms/mesh/protocol/openid-connect/token",
+        "mesh-tools",
+        "tools-secret",
+        default_scope="metrics:read",
+        transport=httpx.MockTransport(lambda _: httpx.Response(503, text="down")),
+    )
+    client_p4 = PreguntaDades("http://p4.test/mcp", TENANT, tokens)
+    try:
+        with pytest.raises(P4Unavailable) as exc:
+            await client_p4.list_metrics(domain=None, search=None)
+        assert exc.value.reason == "token_unavailable"
+    finally:
+        await tokens.aclose()
