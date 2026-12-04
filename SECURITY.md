@@ -158,5 +158,6 @@ tests unitarios).
 
 ## 8. Reporte de vulnerabilidades
 
-Este repositorio es privado. Ante cualquier hallazgo de seguridad, repórtalo de forma privada al mantenedor sin incluir
-claves, tokens reales ni ficheros `.env.local` en issues o comentarios de PR.
+Ante cualquier hallazgo de seguridad, repórtalo de forma privada con un
+[aviso de seguridad de GitHub](https://github.com/jaisato/a2a-mesh/security/advisories/new), sin incluir claves, tokens
+reales ni ficheros `.env.local` en issues o comentarios de PR.
