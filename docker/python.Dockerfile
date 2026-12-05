@@ -9,8 +9,11 @@ FROM ${UV_IMAGE} AS uv
 
 FROM ${PYTHON_IMAGE} AS build
 COPY --from=uv /usr/local/bin/uv /usr/local/bin/uv
+# protobuf publishes no musllinux wheel and its pure-Python fallback costs each service about
+# 24 MiB of memory, so its locked sdist is compiled here (the C backend, as on glibc).
+RUN apk add --no-cache build-base
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/app/.venv
+    UV_PROJECT_ENVIRONMENT=/app/.venv UV_NO_BINARY_PACKAGE=protobuf
 WORKDIR /src
 # Dependencies first (cached while only the code changes), then the project itself, non-editable.
 COPY pyproject.toml uv.lock README.md LICENSE ./
@@ -21,8 +24,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
 FROM ${PYTHON_IMAGE}
-RUN groupadd --system --gid 10001 mesh \
- && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin mesh
+# Alpine fixes published after the pinned base, and no pip at runtime: nothing installs packages in
+# the running image, and the release scan reads the copies pip vendors (msgpack, urllib3).
+RUN apk upgrade --no-cache \
+ && pip uninstall --yes --root-user-action=ignore pip \
+ && addgroup --system --gid 10001 mesh \
+ && adduser --system --uid 10001 --ingroup mesh --no-create-home --shell /sbin/nologin mesh
 COPY --from=build /app/.venv /app/.venv
 COPY contracts/ /app/contracts/
 COPY policies/policies.yaml /app/policies/policies.yaml
