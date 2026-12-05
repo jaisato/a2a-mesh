@@ -184,7 +184,7 @@ objetivos que ejecutan tests (`test`, `package`, `verify`, `install`) reciben el
 `POSTGRES_IMAGE` fijada por digest: los tests del almacén levantan un Postgres desechable con Testcontainers.
 
 La imagen (`Dockerfile`, contexto en la raíz del repositorio) compila con la imagen de Maven de `docker/versions.env` y
-corre sobre `eclipse-temurin:25.0.4.1_1-jre-noble` fijada por digest, como uid 10001, con el sistema de ficheros raíz
+corre sobre `eclipse-temurin:25.0.5.1_2-jre-noble` fijada por digest, como uid 10001, con el sistema de ficheros raíz
 de solo lectura (solo escribe en `/tmp`), `HEALTHCHECK` sobre el probe de liveness y heap al 60 % del límite del
 contenedor. En local corre con tu uid (`compose.local.yaml`) para leer la clave `0600` montada como secreto; en
 producción (`compose.prod.yaml`), `scripts/prepare-prod-secrets.sh` fija el propietario `10001:10001` en
