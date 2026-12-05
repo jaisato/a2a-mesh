@@ -132,7 +132,7 @@ sequenceDiagram
 | Servicio | Imagen | Puerto local | Memoria (límite / RSS medido reposo–350 inc.) |
 |---|---|---|---|
 | `console` | `docker/python.Dockerfile`, `command: mesh-console` | `127.0.0.1:${MESH_CONSOLE_PORT:-18087}` | 256 MiB / ~84–103 MiB |
-| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-0` optimizada) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~516–592 MiB |
+| `keycloak` | `docker/keycloak/Dockerfile` (`keycloak:26.8.2-3` optimizada, con los parches de RHEL al día) | `127.0.0.1:${MESH_KEYCLOAK_PORT:-18089}` | 768 MiB / ~516–592 MiB |
 | `diagnosis-agent` | `docker/python.Dockerfile`, `command: diagnosis-agent` | 127.0.0.1:18092 | 320 MiB / ~153–165 MiB |
 | `diagnosis-worker` | misma imagen, `command: diagnosis-worker` | — (solo `/healthz` interno) | 320 MiB / ~163–233 MiB |
 | `mesh-tools` | misma imagen, `command: mesh-tools` | 127.0.0.1:18093 | 128 MiB / ~56–74 MiB |

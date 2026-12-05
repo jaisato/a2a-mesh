@@ -326,6 +326,7 @@ services:
       dockerfile: docker/keycloak/Dockerfile
       args:
         KEYCLOAK_IMAGE: ${KEYCLOAK_IMAGE:?pass --env-file docker/versions.env (use make)}
+        UBI_IMAGE: ${UBI_IMAGE:?pass --env-file docker/versions.env (use make)}
     image: a2a-mesh/keycloak:${COMPOSE_PROJECT_NAME:-a2a-mesh}
     mem_limit: 768m
     tmpfs:

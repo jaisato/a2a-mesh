@@ -94,7 +94,7 @@ docker build --build-arg "MAVEN_IMAGE=$MAVEN_IMAGE" --build-arg "JRE_IMAGE=$JRE_
   -f services/comms-agent/Dockerfile -t "ghcr.io/jaisato/a2a-mesh/comms-agent:${TAG}" .
 docker build --build-arg "GO_IMAGE=$GO_IMAGE" \
   -f services/ops-agent/Dockerfile -t "ghcr.io/jaisato/a2a-mesh/ops-agent:${TAG}" .
-docker build --build-arg "KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE" \
+docker build --build-arg "KEYCLOAK_IMAGE=$KEYCLOAK_IMAGE" --build-arg "UBI_IMAGE=$UBI_IMAGE" \
   -f docker/keycloak/Dockerfile -t "ghcr.io/jaisato/a2a-mesh/keycloak:${TAG}" .
 
 echo "[prod-smoke] booting standalone production stack (no compose.local.yaml, no host ports)..."
