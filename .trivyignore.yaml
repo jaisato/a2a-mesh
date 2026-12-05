@@ -1,0 +1,21 @@
+# Exceptions to the release Trivy gate (the `trivyignores` input of .github/workflows/release.yml).
+# One entry per CVE, limited to the package or file it was accepted for, with the reason and an
+# expiry date: once it passes, Trivy reports the finding again and the release fails until the
+# entry is fixed for real or justified anew. tests/unit/test_production_config.py checks this shape.
+vulnerabilities:
+  - id: CVE-2026-91403
+    purls:
+      - pkg:rpm/redhat/java-21-openjdk-headless
+    expired_at: 2027-03-06
+    statement: >-
+      Keycloak image. Red Hat will not fix it in the RHEL 9 OpenJDK packages: they carry no CA
+      bundle and get the distrust of the eMudhra intermediates from ca-certificates
+      (CVE-2026-114406), which the image has at the fixed 2026.2.92_v9.0.319-90.3.el9_8.
+  - id: CVE-2026-102554
+    paths:
+      - opt/keycloak/lib/lib/main/com.google.guava.guava-33.6.0-jre.jar
+    expired_at: 2027-01-31
+    statement: >-
+      Keycloak image. Keycloak 26.8.2, the latest release, bundles Guava 33.6.0 (fixed in 33.7.2).
+      The flaw needs Java deserialization of an untrusted stream, which this single-node Keycloak
+      does not expose. Drop the entry with the first Keycloak release that ships Guava 33.7.2.

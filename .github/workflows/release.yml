@@ -121,6 +121,8 @@ jobs:
           ignore-unfixed: false
           vuln-type: os,library
           severity: CRITICAL,HIGH
+          # Per-CVE exceptions, each limited to its package or file, with a reason and an expiry date.
+          trivyignores: .trivyignore.yaml
 
       - name: Generate SPDX SBOM from scanned image
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3

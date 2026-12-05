@@ -8,6 +8,7 @@ Docker, GHCR or Cloudflare credentials.
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -160,6 +161,24 @@ def test_release_workflow_hardening_single_build_and_sha_pinning() -> None:
     # Push tags and pushes the exact locally scanned image without rebuilding.
     assert "docker push" in steps[push_idx]["run"]
     assert "docker inspect" in steps[push_idx]["run"]
+
+
+def test_trivy_exceptions_are_scoped_dated_and_justified() -> None:
+    wf = _load_yaml(ROOT / ".github/workflows/release.yml")
+    trivy_step = next(s for s in wf["jobs"]["images"]["steps"] if "Trivy" in s.get("name", ""))
+    # The gate still fails on findings without a fix; exceptions only come from the reviewed file.
+    assert trivy_step["with"]["ignore-unfixed"] is False
+    assert trivy_step["with"]["trivyignores"] == ".trivyignore.yaml"
+
+    ignores = _load_yaml(ROOT / ".trivyignore.yaml")
+    assert set(ignores) == {"vulnerabilities"}
+    entries = ignores["vulnerabilities"]
+    assert len({entry["id"] for entry in entries}) == len(entries)
+    for entry in entries:
+        assert re.fullmatch(r"CVE-\d{4}-\d{4,}", entry["id"]), entry
+        assert entry.get("purls") or entry.get("paths"), f"{entry['id']} covers every package"
+        assert isinstance(entry.get("expired_at"), date), f"{entry['id']} never expires"
+        assert entry.get("statement", "").strip(), f"{entry['id']} has no reason"
 
 
 def test_terraform_cloudflare_config_invariants() -> None:

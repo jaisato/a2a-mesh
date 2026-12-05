@@ -44,6 +44,8 @@ git push origin v0.1.0
 
 Para comprobar el pipeline sin publicar nada ni tocar la caché de release, lanza `workflow_dispatch` en GitHub Actions con `dry_run=true`.
 
+Si Trivy falla, primero va el arreglo real: una base más nueva (o su digest al día) en `docker/versions.env`, o la dependencia en su lock. El CI de las PR no escanea imágenes (`make audit` solo cubre `uv.lock` y el alcance de `govulncheck`), así que conviene lanzar el ensayo antes de etiquetar. Las excepciones viven en [`.trivyignore.yaml`](../.trivyignore.yaml): una por CVE, acotada a su paquete o fichero, con motivo y `expired_at`; al caducar, el hallazgo vuelve a tumbar el release.
+
 ### 2.2 Aprovisionar Cloudflare Tunnel, DNS y Access (propietario)
 
 ```bash
