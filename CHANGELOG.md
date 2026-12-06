@@ -390,7 +390,9 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
   `docker/versions.env`:
   - `python`: base `python:3.13.18-alpine3.24` (Debian 12 y 13 arrastran CVE altas sin arreglo en `util-linux`, `sqlite3`,
     `ncurses`, `systemd`, `perl` y `acl`), `apk upgrade` en la etapa final, `pip` fuera de la imagen de ejecución y
-    `protobuf` compilado desde su sdist bloqueado para conservar el backend en C.
+    `protobuf` compilado desde su sdist bloqueado para conservar el backend en C. Límite: el `secdb` de Alpine solo
+    lista fallos ya corregidos, así que Trivy no ve ahí los que no tienen arreglo (hoy, tres CVE de `sqlite-libs` 3.53.4
+    que ningún servicio carga).
   - `comms-agent`: JRE Temurin 25.0.5.1 (`apt` corregido y versión de seguridad de OpenJDK).
   - `ops-agent`: `golang.org/x/net` 0.62.0.
   - `keycloak`: `26.8.2-3` (OpenJDK 21.0.13.1) y los parches de RHEL posteriores instalados con `dnf` sobre su propia
