@@ -382,3 +382,21 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 - `scripts/scan-secrets.sh` recorre el historial completo de `HEAD` en vez de todas las refs locales (local y CI
   escanean lo mismo) y se niega a correr en un clon superficial.
 - Regla de dos semanas como ventana móvil (`exclude-newer = "14 days"`): el lock guarda el intervalo, no una fecha.
+
+### Security
+
+- El ensayo del release (`release.yml` con `dry_run=true`) fallaba en Trivy en las cuatro imágenes; el CI de las PR no
+  las escanea (`make audit` cubre `uv.lock` y lo que `govulncheck` ve alcanzable). Arreglos, con las bases en
+  `docker/versions.env`:
+  - `python`: base `python:3.13.18-alpine3.24` (Debian 12 y 13 arrastran CVE altas sin arreglo en `util-linux`, `sqlite3`,
+    `ncurses`, `systemd`, `perl` y `acl`), `apk upgrade` en la etapa final, `pip` fuera de la imagen de ejecución y
+    `protobuf` compilado desde su sdist bloqueado para conservar el backend en C. Límite: el `secdb` de Alpine solo
+    lista fallos ya corregidos, así que Trivy no ve ahí los que no tienen arreglo (hoy, tres CVE de `sqlite-libs` 3.53.4
+    que ningún servicio carga).
+  - `comms-agent`: JRE Temurin 25.0.5.1 (`apt` corregido y versión de seguridad de OpenJDK).
+  - `ops-agent`: `golang.org/x/net` 0.62.0.
+  - `keycloak`: `26.8.2-3` (OpenJDK 21.0.13.1) y los parches de RHEL posteriores instalados con `dnf` sobre su propia
+    base de datos RPM (`sqlite-libs`).
+  - `.trivyignore.yaml`: dos excepciones de Keycloak acotadas a su paquete o fichero y con caducidad (CVE-2026-91403,
+    que Red Hat no corregirá en el paquete de OpenJDK porque lo resuelve `ca-certificates`, y CVE-2026-102554 en el
+    Guava que empaqueta Keycloak 26.8.2); un test impide excepciones sin alcance, motivo o fecha.

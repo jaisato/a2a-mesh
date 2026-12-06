@@ -61,7 +61,7 @@ jobs:
           IMAGE_SLUG: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          for var in UV_IMAGE PYTHON_IMAGE MAVEN_IMAGE JRE_IMAGE GO_IMAGE KEYCLOAK_IMAGE; do
+          for var in UV_IMAGE PYTHON_IMAGE MAVEN_IMAGE JRE_IMAGE GO_IMAGE KEYCLOAK_IMAGE UBI_IMAGE; do
             val="$(sed -n "s/^${var}=//p" docker/versions.env)"
             if [[ "$val" != *@sha256:* ]]; then
               echo "${var} must be pinned by digest in docker/versions.env" >&2
@@ -108,6 +108,7 @@ jobs:
             JRE_IMAGE=${{ steps.versions.outputs.JRE_IMAGE }}
             GO_IMAGE=${{ steps.versions.outputs.GO_IMAGE }}
             KEYCLOAK_IMAGE=${{ steps.versions.outputs.KEYCLOAK_IMAGE }}
+            UBI_IMAGE=${{ steps.versions.outputs.UBI_IMAGE }}
           cache-from: type=gha,scope=release-${{ matrix.name }}
           cache-to: ${{ env.SHOULD_PUSH == 'true' && format('type=gha,mode=max,scope=release-{0}', matrix.name) || '' }}
 
@@ -120,6 +121,8 @@ jobs:
           ignore-unfixed: false
           vuln-type: os,library
           severity: CRITICAL,HIGH
+          # Per-CVE exceptions, each limited to its package or file, with a reason and an expiry date.
+          trivyignores: .trivyignore.yaml
 
       - name: Generate SPDX SBOM from scanned image
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
