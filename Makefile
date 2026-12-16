@@ -85,7 +85,11 @@ audit-python: sync
 	mkdir -p $(AUDIT_DIR)
 	uv export --frozen --all-groups --no-emit-project --format requirements.txt --quiet \
 		--output-file $(AUDIT_DIR)/requirements.txt
+	# orjson 3.13.0 (transitive via langgraph-sdk/langsmith) is the latest PyPI release;
+	# PYSEC-2026-4403..4406 have no upstream fix yet. Remove these ignores once orjson > 3.13.0 ships.
 	$(UV) pip-audit --strict --progress-spinner off --disable-pip --require-hashes \
+		--ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+		--ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 \
 		--requirement $(AUDIT_DIR)/requirements.txt
 
 audit-go:
