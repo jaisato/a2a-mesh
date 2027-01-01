@@ -4,12 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -88,6 +90,17 @@ class ContractFixturesTest {
                 }));
   }
 
+  private static boolean expectsReject(byte[] document) {
+    try {
+      return "reject".equals(JSON.readTree(document).path("expect").asString(""));
+    } catch (JacksonException e) {
+      if (new String(document, StandardCharsets.UTF_8).contains("\"expect\": \"reject\"")) {
+        return true;
+      }
+      throw e;
+    }
+  }
+
   @TestFactory
   Stream<DynamicTest> hashFixturesMatchJcsSha256OrAreRefused() throws IOException {
     return fixtures("hash/*.json").stream()
@@ -95,12 +108,12 @@ class ContractFixturesTest {
             DynamicTest.dynamicTest(
                 name(path),
                 () -> {
-                  JsonNode fixture = read(path);
                   byte[] document = Files.readAllBytes(path);
-                  if ("reject".equals(fixture.path("expect").asString(""))) {
+                  if (expectsReject(document)) {
                     assertThatThrownBy(() -> hashOfPayload(document))
                         .isInstanceOf(NonCanonicalJsonException.class);
                   } else {
+                    JsonNode fixture = read(path);
                     assertThat(hashOfPayload(document)).isEqualTo(fixture.get("sha256").asString());
                   }
                 }));
