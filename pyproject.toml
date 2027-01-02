@@ -26,7 +26,7 @@ dependencies = [
     "mcp==2.3.0",
     # sdk pins api exactly and the OTLP exporter pins sdk to the same minor, so these three
     # must move together. Compatible ranges let uv raise the siblings when Dependabot bumps one.
-    "opentelemetry-api>=1.45.2,<2",
+    "opentelemetry-api>=1.46.2,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
     "protobuf==7.37.0",
