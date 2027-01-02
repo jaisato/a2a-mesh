@@ -10,8 +10,15 @@ updates:
     cooldown:
       default-days: 14
     groups:
+      # First match wins: keep OpenTelemetry out of the catch-all python group so api, sdk and
+      # the OTLP exporter land in one PR. Their versions are coupled (sdk pins api exactly).
+      opentelemetry:
+        patterns: ["opentelemetry-*"]
       python:
         patterns: ["*"]
+      opentelemetry-security:
+        applies-to: security-updates
+        patterns: ["opentelemetry-*"]
       python-security:
         applies-to: security-updates
         patterns: ["*"]
