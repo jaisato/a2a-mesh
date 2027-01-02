@@ -41,6 +41,12 @@ evaluación con un LLM real (`make eval-live`).
 corre siempre; `ci-ok` es el único check obligatorio de `main` y falla si algún job necesario no acaba en `success` o
 `skipped`.
 
+**Dependabot uv / OpenTelemetry (2027-01-02)**: el job `uv in /. - Update #1845840769` falló porque cada
+`opentelemetry-*` se intentó subir solo contra pines `==1.45.2`. Los tres paquetes directos quedan en
+`>=1.45.2,<2` y en el grupo `opentelemetry` de `.github/dependabot.yml`; el lock sigue en 1.45.2 hasta la
+siguiente PR agrupada. `make ci` en local: pytest 1176 tests con 97,25 % de ramas, Maven en verde, Go 93,6 %
+de sentencias, 40/40 evals, `repo-checks` sin fugas; `make audit` sin vulnerabilidades.
+
 **Contratos (PR 3)**: 13 esquemas JSON Schema 2020-12 en `contracts/` con sus fixtures; Python, Java y Go validan y
 hashean las mismas como biblioteca, lista para las fronteras A2A de las PR 4, 5 y 8. El hash de aprobación es inyectivo en
 los tres: rechazan números que un double no lleva exactos, enteros fuera de ±(2^53 − 1), NaN, infinito y claves

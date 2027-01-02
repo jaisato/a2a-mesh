@@ -5,6 +5,13 @@ Todos los cambios relevantes de este proyecto se documentan aquí. El formato si
 
 ## [Unreleased]
 
+### Fixed
+
+- Dependabot no podía actualizar OpenTelemetry en uv: `opentelemetry-api`, `opentelemetry-sdk` y
+  `opentelemetry-exporter-otlp-proto-http` estaban fijados por separado a `==1.45.2`, y el SDK exige la misma
+  versión de la API. Los tres pasan a rangos compatibles `>=1.45.2,<2` y Dependabot los agrupa en
+  `.github/dependabot.yml` para que suban en una sola PR.
+
 ### Added
 
 - Cierre de portfolio y documentación técnica final (PR 16 del plan):
